@@ -9,6 +9,10 @@
  *   METRA_LLM_BASE_URL      default https://api.groq.com/openai/v1  (OpenAI: https://api.openai.com/v1,
  *                           Claude: https://api.anthropic.com/v1/ with METRA_LLM_API_KEY and a Claude model id)
  *   METRA_LLM_API_KEY       overrides GROQ_API_KEY for another provider
+ *   METRA_HARD_MODEL        a stronger model for hard questions (agent.ts isHard), e.g. anthropic/claude-haiku-5.5;
+ *                           empty = every question goes to METRA_MODEL as before
+ *   METRA_HARD_BASE_URL     where it is served, default https://openrouter.ai/api/v1
+ *   METRA_HARD_API_KEY      its key, default OPENROUTER_API_KEY (or METRA_LLM_API_KEY when METRA_LLM_BASE_URL is the same)
  */
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -23,15 +27,29 @@ export const llmKey = () => process.env.METRA_LLM_API_KEY || process.env.GROQ_AP
 export const llmModel = () => process.env.METRA_MODEL || 'openai/gpt-oss-120b'
 export const llmReady = (): boolean => !!llmKey()
 
+/** The stronger model for hard questions, when one is set up with a key (null: every question uses METRA_MODEL). */
+export function hardEndpoint(): { id: string; base: string; key: string; model: string } | null {
+  const model = (process.env.METRA_HARD_MODEL ?? '').trim()
+  if (!model) return null
+  const base = (process.env.METRA_HARD_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')
+  const key = process.env.METRA_HARD_API_KEY || process.env.OPENROUTER_API_KEY || (base === llmBase() ? llmKey() : '')
+  return key ? { id: `${base}#${model}`, base, key, model } : null
+}
+/** Claude models (through OpenRouter) take no temperature and think before answering, so they get room for both. */
+const isClaude = (model: string) => /claude|^anthropic\//i.test(model)
+
 export class LlmError extends Error { constructor(message: string, public status = 0) { super(message) } }
 
 export type LlmEvent =
   | { type: 'delta'; text: string }
   | { type: 'tool_calls'; calls: ToolCall[] }
-  | { type: 'done'; finish: string | null; tokensIn: number; tokensOut: number }
+  | { type: 'done'; finish: string | null; tokensIn: number; tokensOut: number; /** The model that served this turn. */ model: string; /** Prompt tokens the provider served from its cache (when it says). */ cached: number }
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
-/** The model that served the last turn (main or fallback), for the answer's record. */
+/**
+ * The model that served the last turn, anywhere in the server. Two answers at once share it, so an answer takes its
+ * own model from its turns' `done` events instead (agent.ts); this stays for anything that only wants a hint.
+ */
 export let modelUsed = ''
 
 /**
@@ -62,11 +80,13 @@ let usedId = ''
 export function resetModelBusy(): void { busyUntil.clear() }
 
 /** One streamed model turn. On a rate limit or an outage it moves to the next endpoint; when all are busy it waits (up to 30 s). */
-export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string }): AsyncGenerator<LlmEvent> {
-  const list = o.model && o.model !== llmModel() ? [{ id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model }, ...endpoints()] : endpoints()
+export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
+  const strong = o.hard ? hardEndpoint() : null
+  const list = strong ? [strong, ...endpoints()] : o.model && o.model !== llmModel() ? [{ id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model }, ...endpoints()] : endpoints()
   const bodyFor = (model: string) => JSON.stringify({
-    model, messages: o.messages, stream: true, temperature: 0.2, max_completion_tokens: o.maxTokens ?? 1800, max_tokens: o.maxTokens ?? 1800,
-    ...(o.tools?.length ? { tools: o.tools, tool_choice: o.toolChoice ?? 'auto', parallel_tool_calls: true } : {}),
+    model, messages: o.messages, stream: true,
+    ...(isClaude(model) ? { max_tokens: Math.max(4000, o.maxTokens ?? 1800) } : { temperature: 0.2, max_completion_tokens: o.maxTokens ?? 1800, max_tokens: o.maxTokens ?? 1800 }),
+    ...(o.tools?.length ? { tools: o.tools, tool_choice: o.toolChoice ?? 'auto', ...(isClaude(model) ? {} : { parallel_tool_calls: true }) } : {}),
     ...(/gpt-oss/.test(model) ? { reasoning_effort: process.env.METRA_REASONING || 'low' } : {}),
     stream_options: { include_usage: true },
   })
@@ -105,6 +125,17 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
       res = null
       continue
     }
+    // 401/402/403: this provider will not serve us now (a wrong key, no credit left: OpenRouter answered 402 to the
+    // stronger model on 1 Dec 2026). It is left alone for 10 minutes and the next model answers, so a hard question
+    // falls back to the usual model instead of failing.
+    if ((res.status === 401 || res.status === 402 || res.status === 403) && list.some((e) => e.id !== used.id && (busyUntil.get(e.id) ?? 0) <= Date.now())) {
+      busyUntil.set(used.id, Date.now() + 10 * 60_000)
+      // eslint-disable-next-line no-console
+      console.warn(`[metra] ${used.model} at ${used.base.replace(/^https?:\/\//, '')} refused (${res.status}); using the next model for 10 minutes`)
+      await res.text().catch(() => '')
+      res = null
+      continue
+    }
     if (res.status !== 429 && res.status < 500) break
     const ra = Number(res.headers.get('retry-after'))
     busyUntil.set(used.id, Date.now() + (Number.isFinite(ra) && ra > 0 ? ra * 1000 + 250 : 4000 * 2 ** Math.min(attempt, 3)))
@@ -121,7 +152,7 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
   }
 
   const calls = new Map<number, ToolCall>()
-  let finish: string | null = null, tokensIn = 0, tokensOut = 0
+  let finish: string | null = null, tokensIn = 0, tokensOut = 0, cached = 0
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''
@@ -136,7 +167,8 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
       if (!line.startsWith('data:')) continue
       const data = line.slice(5).trim()
       if (data === '[DONE]') continue
-      let j: { choices?: { delta?: { content?: string | null; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[]; usage?: { prompt_tokens?: number; completion_tokens?: number }; x_groq?: { usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } }; error?: { message?: string; code?: string } }
+      type Usage = { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
+      let j: { choices?: { delta?: { content?: string | null; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[]; usage?: Usage; x_groq?: { usage?: Usage; error?: { message?: string } }; error?: { message?: string; code?: string } }
       try { j = JSON.parse(data) } catch { continue }
       // An error sent inside the stream (Groq does this for limits hit mid-answer): mark the model busy and report it.
       const streamErr = j.error ?? j.x_groq?.error
@@ -145,7 +177,7 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
         throw new LlmError(`The AI model stopped: ${streamErr.message ?? 'error'}`, 429)
       }
       const u = j.usage ?? j.x_groq?.usage
-      if (u) { tokensIn = u.prompt_tokens ?? tokensIn; tokensOut = u.completion_tokens ?? tokensOut }
+      if (u) { tokensIn = u.prompt_tokens ?? tokensIn; tokensOut = u.completion_tokens ?? tokensOut; cached = u.prompt_tokens_details?.cached_tokens ?? cached }
       const c = j.choices?.[0]
       if (!c) continue
       if (c.delta?.content) yield { type: 'delta', text: c.delta.content }
@@ -160,7 +192,7 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
     }
   }
   if (calls.size) yield { type: 'tool_calls', calls: [...calls.values()].map((c, i) => ({ ...c, id: c.id || `call_${i}` })) }
-  yield { type: 'done', finish, tokensIn, tokensOut }
+  yield { type: 'done', finish, tokensIn, tokensOut, model: used.model, cached }
 }
 
 /** A short non-streamed answer (titles, the daily brief). */

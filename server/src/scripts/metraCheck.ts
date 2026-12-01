@@ -603,7 +603,7 @@ async function main() {
     asked++
     const who = people[c.as]
     const t0 = Date.now()
-    let text = '', problems: string[] = [], tools = '', tokens = 0, calls = 0
+    let text = '', problems: string[] = [], tools = '', tokens = 0, calls = 0, tier = ''
     // A test key allows few tokens a minute: when the model is busy the question waits for the next minute and is
     // asked again (up to five times), so a rate limit is never counted as a wrong answer.
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -613,6 +613,7 @@ async function main() {
       text = plain(r.content)
       tokens = r.tokensIn + r.tokensOut
       calls = r.tools.length
+      tier = r.tier ?? ''
       tools = r.tools.map((x) => `${x.name}${x.ok ? '' : ' (FAILED: ' + (x.error ?? '').slice(0, 80) + ')'} ${JSON.stringify(x.args)}`).join(' ; ')
       for (const n of c.numbers?.(truth) ?? []) if (!hasNumber(text, n) && !(n === 0 && NONE.test(text)) && !inWords(text, n)) problems.push(`the number ${n.toLocaleString('en-US')} is missing`)
       // A name counts when its letters and digits are there in order: "Samsung 256 GB SSD" is "Samsung 256GB SSD".
@@ -630,7 +631,7 @@ async function main() {
     // Still busy after five tries: the question was never answered. That is not a wrong answer, and not a pass either.
     const busy = !ok && problems.every((p) => /rate limit|model is busy/i.test(p))
     if (busy) unasked.push(i + 1); else if (!ok) failed++
-    console.log(`${ok ? 'PASS' : busy ? 'BUSY' : 'FAIL'}  ${String(i + 1).padStart(2)}. [${c.as}] ${c.ask}   (${c.note}; ${((Date.now() - t0) / 1000).toFixed(1)} s${tokens ? `, ${calls} lookup${calls === 1 ? '' : 's'}, ${tokens.toLocaleString('en-US')} tokens` : ''})`)
+    console.log(`${ok ? 'PASS' : busy ? 'BUSY' : 'FAIL'}  ${String(i + 1).padStart(2)}. [${c.as}] ${c.ask}   (${c.note}; ${((Date.now() - t0) / 1000).toFixed(1)} s${tokens ? `, ${calls} lookup${calls === 1 ? '' : 's'}, ${tokens.toLocaleString('en-US')} tokens` : ''}${tier ? `, tier ${tier}` : ''})`)
     if (!ok || flag('--show')) console.log(`      ${problems.join('; ') || 'ok'}\n      lookups: ${tools || 'none'}\n      answer: ${text.replace(/\s+/g, ' ').slice(0, 600)}\n`)
   }
   const passed = asked - failed - unasked.length

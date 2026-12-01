@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The agent loop with a simulated model (no network, no database): Groq-style streamed chunks, a tool call to
 // search_metriq, an action proposal, then the final answer citing the numbered source.
@@ -23,6 +23,8 @@ const sse = (chunks: unknown[]) => new Response(new ReadableStream({
 
 const asker: Asker = { id: 'agent', name: 'Danyal Ahmed', role: 'MEMBER', companyId: 'company-1', departmentId: 'd1', departmentName: 'ITAD', kinds: ['ITAD'], principals: new Set(['u:agent']), sources: new Set(['DIALER_NOTE', 'DIALER_LEAD']) }
 
+// One model only here, whatever a developer's server/.env says (the two-model router has its own tests).
+beforeEach(() => { delete process.env.METRA_HARD_MODEL; delete process.env.METRA_HARD_API_KEY; delete process.env.OPENROUTER_API_KEY })
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.GROQ_API_KEY; resetModelBusy() })
 
 describe('Metra agent loop', () => {
