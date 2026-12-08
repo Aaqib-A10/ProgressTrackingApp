@@ -92,3 +92,28 @@ export function shiftDayString(shift: ShiftWindow, now: Date = new Date()): Date
   }
   return local.toISODate()!
 }
+
+/**
+ * The shift `now` falls in, read on that shift's own clock: the day it belongs to, that day's weekday
+ * and times, and `at(d)`, a moment as minutes from that day's midnight. After midnight on a night shift
+ * `at` is past 1440; a check-in before the shift began is below `start`. One clock for the late alert
+ * and the reminders, so they agree with the day the attendance is filed on.
+ *
+ * Reading the weekday and the minutes from the wall clock instead went wrong twice (8 Dec 2026): Monday
+ * 00:00 counted as a working night although it was still Sunday's shift (a day off), so everyone on
+ * nights was told "late"; and a check-in before a 19:00 start was pushed to the next day and told "late".
+ */
+export function shiftClock(shift: ShiftWindow & { dayTimes?: DayTimes }, now: Date = new Date()): { day: DateString; weekday: number; start: number; end: number; at: (d: Date) => number } {
+  const zone = shift.timeZone || companyTz()
+  const day = shiftDayString(shift, now)
+  const weekday = weekdayOfDate(day)
+  const t = timesForWeekday(shift, shift.dayTimes, weekday)
+  const start = shiftMinutes(t.startTime)
+  const end = shiftMinutes(t.endTime)
+  const midnight = DateTime.fromISO(day, { zone })
+  const at = (d: Date) => {
+    const l = DateTime.fromJSDate(d).setZone(zone)
+    return Math.round(l.startOf('day').diff(midnight, 'days').days) * 1440 + l.hour * 60 + l.minute
+  }
+  return { day, weekday, start, end: end <= start ? end + 1440 : end, at }
+}

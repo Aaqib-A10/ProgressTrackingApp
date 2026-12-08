@@ -58,6 +58,21 @@ describe('reminderDue — overnight shift', () => {
   })
 })
 
+// Night shift on the Pakistan clock. December 2026: Fri 4, Sat 5, Sun 6, Mon 7.
+describe('reminderDue, night shift and days off', () => {
+  const night = utcShift({ startTime: '19:00', endTime: '04:00', timeZone: 'Asia/Karachi' })
+  const pk = (iso: string) => new Date(`${iso}:00+05:00`)
+  it('no check-in nudge at midnight after a day off (Sunday night is not a shift)', () => {
+    expect(reminderDue(night, pk('2026-12-07T00:05'), fresh)).toBeNull()
+  })
+  it('check-out nudge on Saturday morning for the shift that began on Friday', () => {
+    expect(reminderDue(night, pk('2026-12-05T04:05'), { ...fresh, checkedIn: true })).toBe('CHECK_OUT')
+  })
+  it('check-in nudge after midnight on Saturday is for the shift that began on Friday', () => {
+    expect(reminderDue(night, pk('2026-12-05T00:30'), fresh)).toBe('CHECK_IN')
+  })
+})
+
 describe('reminderDue — timezone', () => {
   it('honors the shift timezone (NY start 09:00 = 13:00 UTC in summer)', () => {
     const ny = utcShift({ timeZone: 'America/New_York' })

@@ -2,7 +2,7 @@ import cron from 'node-cron'
 import { DateTime } from 'luxon'
 import { prisma } from './prisma'
 import { companyTz, dbDateFromString, dateStringFromDb } from './time'
-import { shiftDayString, timesForWeekday, type DayTimes } from './shiftDay'
+import { shiftDayString, shiftClock, type DayTimes } from './shiftDay'
 import { notifyAttendance } from './notify'
 import { runTracked } from './health/jobs'
 import { forEachCompany } from './company'
@@ -32,11 +32,6 @@ export interface ViolationShift {
 }
 type BreakLike = { type: 'BREAK' | 'BRB' | 'OFF'; startAt: Date; endAt: Date | null }
 
-function toMin(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number)
-  return h * 60 + m
-}
-
 /** Break minutes for a type; an open break is counted up to `now`. Pure. */
 export function breakMinutesByType(breaks: BreakLike[], type: 'BREAK' | 'BRB', now: Date): number {
   let ms = 0
@@ -53,28 +48,19 @@ export const breakOverrunDue = (regularMin: number, allowance: number) => allowa
 /**
  * Is a late-sign-in violation due at `now`? True when, on a working day and
  * within the shift window, the agent is past start+grace and either hasn't
- * checked in or checked in after grace. Overnight-aware. Pure.
+ * checked in or checked in after grace. Pure.
+ *
+ * Everything is read on the clock of the shift in progress (shiftClock): the working day is the day the
+ * shift began (after midnight on a night shift it is still last evening's), and a check-in before the
+ * shift began is early, never late.
  */
 export function lateSigninDue(shift: ViolationShift, now: Date, checkInAt: Date | null): boolean {
-  const tz = shift.timeZone || companyTz()
-  const zoned = DateTime.fromJSDate(now).setZone(tz)
-  const weekday = zoned.weekday % 7 // Luxon 1=Mon..7=Sun → 0=Sun..6=Sat
-  if (!shift.workingDays.includes(weekday)) return false
-  const t = timesForWeekday(shift, shift.dayTimes, weekday) // per-day start/end
-  const start = toMin(t.startTime)
-  const end = toMin(t.endTime)
-  const overnight = end <= start
-  const endAxis = overnight ? end + 1440 : end
-  let nowMin = zoned.hour * 60 + zoned.minute
-  if (overnight && nowMin < start) nowMin += 1440
+  const c = shiftClock(shift, now)
+  if (!shift.workingDays.includes(c.weekday)) return false
+  const nowMin = c.at(now)
   // Only evaluate once we're past grace and still within the shift window.
-  if (nowMin < start + shift.graceMin || nowMin >= endAxis) return false
-  if (checkInAt) {
-    const ci = DateTime.fromJSDate(checkInAt).setZone(tz)
-    let ciMin = ci.hour * 60 + ci.minute
-    if (overnight && ciMin < start) ciMin += 1440
-    return ciMin > start + shift.graceMin
-  }
+  if (nowMin < c.start + shift.graceMin || nowMin >= c.end) return false
+  if (checkInAt) return c.at(checkInAt) > c.start + shift.graceMin
   return true // past grace, not checked in
 }
 
@@ -178,23 +164,32 @@ export async function runAttendanceViolationTick(now: Date = new Date()): Promis
     }
 
     // Late sign-in.
+    let lateNow = false
     if (lateSigninDue(shift, now, day?.checkInAt ?? null) && !claimedToday.has(`${u.id}:LATE_SIGNIN`)) {
       if (await claim(u.id, dayStr, 'LATE_SIGNIN')) {
         out.late++
+        lateNow = true
         lateByUser.set(u.id, (lateByUser.get(u.id) ?? new Set()).add(dayStr))
-        await notifyAttendance({ recipientIds: recipients, type: 'GRACE_EXCEEDED', title: 'Late sign-in', body: `${u.name} exceeded the ${shift.graceMin}m sign-in grace today.` })
       }
     }
 
     // Monthly 3-day limit.
     const lateCount = lateByUser.get(u.id)?.size ?? 0
+    let limitNow = false
     if (lateCount > LATE_MONTHLY_LIMIT && !limitClaimed.has(u.id)) {
       if (await claim(u.id, monthStartStr, 'LATE_LIMIT', lateCount)) {
         out.limit++
+        limitNow = true
         limitClaimed.add(u.id)
-        const tlOnly = u.departmentId ? tlByDept.get(u.departmentId) ?? [] : []
-        await notifyAttendance({ recipientIds: [...tlOnly, u.id], type: 'GRACE_LIMIT', title: 'Late sign-in limit exceeded', body: `${u.name} has ${lateCount} late sign-ins this month (limit ${LATE_MONTHLY_LIMIT}).` })
       }
+    }
+
+    // One notification for one late sign-in. The one that crosses the month's limit says both things;
+    // it used to arrive as two notifications in the same second (8 Dec 2026).
+    if (limitNow) {
+      await notifyAttendance({ recipientIds: recipients, type: 'GRACE_LIMIT', title: 'Late sign-in limit exceeded', body: `${lateNow ? `${u.name} exceeded the ${shift.graceMin}m sign-in grace today: ` : `${u.name} has `}${lateCount} late sign-ins this month (limit ${LATE_MONTHLY_LIMIT}).` })
+    } else if (lateNow) {
+      await notifyAttendance({ recipientIds: recipients, type: 'GRACE_EXCEEDED', title: 'Late sign-in', body: `${u.name} exceeded the ${shift.graceMin}m sign-in grace today.` })
     }
   }
   return out

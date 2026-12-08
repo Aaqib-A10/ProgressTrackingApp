@@ -50,6 +50,35 @@ describe('lateSigninDue', () => {
   })
 })
 
+// Night shift, 19:00 to 04:00 on the Pakistan clock (8 Dec 2026, from the live alerts). December 2026:
+// Fri 4, Sat 5, Sun 6, Mon 7.
+describe('lateSigninDue, night shift', () => {
+  const night: ViolationShift = { ...shift, startTime: '19:00', endTime: '04:00', timeZone: 'Asia/Karachi' }
+  const pk = (iso: string) => new Date(`${iso}:00+05:00`)
+
+  it('someone who checked in before the shift began is not late', () => {
+    expect(lateSigninDue(night, pk('2026-12-07T19:10'), pk('2026-12-07T13:52'))).toBe(false) // in at 1:52 PM
+    expect(lateSigninDue(night, pk('2026-12-07T19:15'), pk('2026-12-07T18:45'))).toBe(false)
+    expect(lateSigninDue(night, pk('2026-12-08T01:00'), pk('2026-12-07T18:45'))).toBe(false) // still not late after midnight
+  })
+  it('late when in after the grace, before or after midnight', () => {
+    expect(lateSigninDue(night, pk('2026-12-07T19:30'), pk('2026-12-07T19:25'))).toBe(true)
+    expect(lateSigninDue(night, pk('2026-12-08T00:30'), pk('2026-12-08T00:20'))).toBe(true)
+  })
+  it('late when past the grace and not in', () => {
+    expect(lateSigninDue(night, pk('2026-12-07T19:09'), null)).toBe(false)
+    expect(lateSigninDue(night, pk('2026-12-07T19:11'), null)).toBe(true)
+  })
+  it('midnight after a day off is not a shift: Sunday night is not a late sign-in on Monday at 00:00', () => {
+    expect(lateSigninDue(night, pk('2026-12-07T00:00'), null)).toBe(false)
+    expect(lateSigninDue(night, pk('2026-12-07T03:30'), null)).toBe(false)
+  })
+  it('after midnight on Saturday it is still the shift that began on Friday', () => {
+    expect(lateSigninDue(night, pk('2026-12-05T00:30'), null)).toBe(true)
+    expect(lateSigninDue(night, pk('2026-12-05T04:10'), null)).toBe(false) // the shift is over
+  })
+})
+
 describe('per-weekday custom times', () => {
   const base = { startTime: '09:00', endTime: '18:00' }
   const dayTimes = { '2': { startTime: '12:00', endTime: '21:00' } } // Tuesday only

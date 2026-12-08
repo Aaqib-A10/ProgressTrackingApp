@@ -1,8 +1,7 @@
 import cron from 'node-cron'
-import { DateTime } from 'luxon'
 import { prisma } from './prisma'
-import { companyTz, dbDateFromString, dateStringFromDb } from './time'
-import { shiftDayString, timesForWeekday, type DayTimes } from './shiftDay'
+import { dbDateFromString, dateStringFromDb } from './time'
+import { shiftDayString, shiftClock, type DayTimes } from './shiftDay'
 import { sendAttendanceReminderEmail } from './mail'
 import { runTracked } from './health/jobs'
 import { forEachCompany } from './company'
@@ -39,28 +38,17 @@ export interface ReminderState {
 /** How long after shift end we still nudge someone who forgot to check out. */
 const CHECKOUT_WINDOW_MIN = 180
 
-function toMin(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number)
-  return h * 60 + m
-}
-
 /**
- * Is a reminder due for this shift at `now`? Pure and unit-tested. Evaluates the
- * clock in the shift's timezone and is overnight-aware. Returns the kind or null.
+ * Is a reminder due for this shift at `now`? Pure and unit-tested. Read on the clock of the shift in
+ * progress (shiftClock): the working day is the day the shift began, so after midnight a night shift is
+ * still last evening's, and midnight after a day off is nobody's shift. Returns the kind or null.
  */
 export function reminderDue(shift: ReminderShift, now: Date, state: ReminderState): ReminderKind | null {
-  const zoned = DateTime.fromJSDate(now).setZone(shift.timeZone || companyTz())
-  // Luxon weekday: 1=Mon … 7=Sun → 0=Sun … 6=Sat
-  const weekday = zoned.weekday % 7
-  if (!shift.workingDays.includes(weekday)) return null
-
-  const t = timesForWeekday(shift, shift.dayTimes, weekday) // per-day start/end
-  const start = toMin(t.startTime)
-  const end = toMin(t.endTime)
-  const overnight = end <= start
-  const endAxis = overnight ? end + 1440 : end
-  let nowMin = zoned.hour * 60 + zoned.minute
-  if (overnight && nowMin < start) nowMin += 1440
+  const c = shiftClock(shift, now)
+  if (!shift.workingDays.includes(c.weekday)) return null
+  const start = c.start
+  const endAxis = c.end
+  const nowMin = c.at(now)
 
   // Check-in: past start+grace, still within the shift, not yet in, not yet nudged.
   if (!state.checkedIn && !state.checkInSent && nowMin >= start + shift.graceMin && nowMin < endAxis) {
