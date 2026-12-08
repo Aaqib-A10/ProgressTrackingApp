@@ -106,6 +106,22 @@ describe('overtime set by the team lead', () => {
   })
 })
 
+// 9 Dec 2026: an admin checking out someone who worked past midnight on an 11:00 to 20:00 shift
+// (in 18:42, out 04:24) was refused with "Check-out must be after check-in".
+describe('check-out after midnight, set by the team lead', () => {
+  const NIGHT = '2026-10-26'
+  const fix = (body: object) => request(app).patch(`/api/attendance/${w.itadMember.id}/${NIGHT}`).set(...auth(w.itadLead)).send(body)
+  it('a check-out earlier than the check-in is the next morning', async () => {
+    await prisma.attendanceDay.create({ data: { userId: w.itadMember.id, date: new Date(`${NIGHT}T00:00:00Z`), checkInAt: pk(`${NIGHT}T18:42`) } })
+    expect((await fix({ checkOut: '04:24' }).expect(200)).body.day).toMatchObject({ checkIn: '18:42', checkOut: '04:24' })
+    const d = await prisma.attendanceDay.findUniqueOrThrow({ where: { userId_date: { userId: w.itadMember.id, date: new Date(`${NIGHT}T00:00:00Z`) } } })
+    expect(d.checkOutAt?.toISOString()).toBe(pk('2026-10-27T04:24').toISOString())
+  })
+  it('still refuses a typo that would make a day of almost 24 hours', async () => {
+    expect((await fix({ checkOut: '18:00' }).expect(400)).body.error).toMatch(/after check-in/i)
+  })
+})
+
 describe('break cut-off', () => {
   it('ends a forgotten break at the cut-off and tells the person and their team lead', async () => {
     const date = '2026-10-21'

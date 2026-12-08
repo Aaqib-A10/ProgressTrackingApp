@@ -1391,6 +1391,18 @@ export function instantFrom(dateStr: string, hhmmStr: string, baseShift: Shift):
 }
 
 /**
+ * A check-out (or overtime start) typed earlier than the check-in is the next morning: in 18:42,
+ * out 04:24 on an 11:00 to 20:00 shift (9 Dec 2026, Junaid Awan; the correction was refused with
+ * "Check-out must be after check-in"). Only when the session then stays within MAX_LIVE_HOURS, so a
+ * typo like out 18:00 for in 18:42 is still refused instead of becoming a 23 hour day.
+ */
+export function afterCheckIn(t: Date, checkIn: Date | null, shift: Shift): Date {
+  if (!checkIn || t >= checkIn) return t
+  const next = DateTime.fromJSDate(t).setZone(shift.timeZone || companyTz()).plus({ days: 1 }).toJSDate()
+  return next.getTime() - checkIn.getTime() <= MAX_LIVE_HOURS * 3600_000 ? next : t
+}
+
+/**
  * PATCH /api/attendance/:userId/:date — TL/Admin correction of check-in/out.
  * Times are "HH:mm" (company tz); "" or null clears. Audited.
  */
@@ -1450,6 +1462,9 @@ export async function applyDayCorrection(
   if (input.note !== undefined) data.note = input.note?.trim() || null
 
   const finalIn = data.checkInAt !== undefined ? data.checkInAt : existing?.checkInAt ?? null
+  // Times after midnight on a day shift (in 18:42, out 04:24) are the next morning.
+  if (data.checkOutAt) data.checkOutAt = afterCheckIn(data.checkOutAt, finalIn, shift)
+  if (data.overtimeAt) data.overtimeAt = afterCheckIn(data.overtimeAt, finalIn, shift)
   const finalOut = data.checkOutAt !== undefined ? data.checkOutAt : existing?.checkOutAt ?? null
   if (finalIn && finalOut && finalOut <= finalIn) return { error: 'Check-out must be after check-in.' }
   const finalOt = data.overtimeAt !== undefined ? data.overtimeAt : existing?.overtimeAt ?? null

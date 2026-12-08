@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { dbDateFromString, dateStringFromDb } from '../lib/time'
 import { shiftDayString } from '../lib/shiftDay'
-import { resolveShift, isWorkingDate, instantFrom, applyDayCorrection } from './attendanceController'
+import { resolveShift, isWorkingDate, instantFrom, applyDayCorrection, afterCheckIn } from './attendanceController'
 import { approversFor, canDecide } from './wfhRequestController'
 
 /**
@@ -88,7 +88,8 @@ export async function createFixRequest(req: AuthedRequest, res: Response): Promi
     res.status(400).json({ error: 'That is not one of your working days.' })
     return
   }
-  if (checkOut && instantFrom(date, checkOut, shift) <= instantFrom(date, checkIn, shift)) {
+  const inAt = instantFrom(date, checkIn, shift)
+  if (checkOut && afterCheckIn(instantFrom(date, checkOut, shift), inAt, shift) <= inAt) {
     res.status(400).json({ error: 'Check-out must be after check-in.' })
     return
   }
