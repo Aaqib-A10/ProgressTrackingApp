@@ -186,6 +186,7 @@ const TABLE_NOTES: Record<string, string> = {
   PmFolderAccess: 'who may open a locked project folder: a setting, applied to what Metra reads (pfl: labels)',
   PmFileVersion: 'earlier versions of a project file: Metra reads the current one (PM_FILE)',
   PmFileLink: 'outside links to project files: tokens and settings, not data to ask about',
+  PmFileCategory: "a project's own file categories: each file Metra reads says its category (PM_FILE)",
   PmRecurrence: 'a repeating task of a project (Project settings): the tasks it makes are ordinary tickets',
   PmTaskDependency: '"this task waits on that one": shown in the task window',
   PmChecklistItem: "a ticket's checklist: get_ticket gives it",

@@ -319,3 +319,52 @@ describe('links for people outside the company', () => {
     await request(app).get('/api/shared-files/not-a-real-token-at-all-xxxxx').expect(404)
   })
 })
+
+describe('status, approval and categories', () => {
+  const patch = (who: Who, id: string, body: object) => request(app).patch(`/api/projects/files/${id}`).set(...auth(who)).send(body)
+  let doc = ''
+  let blogs = ''
+
+  it('members make categories; a file goes in one; the list filters by it across folders', async () => {
+    const sub = await folder(w.itadMember, 'Drafts 2027')
+    doc = (await upload(w.itadMember, 'status-test.pdf', sub).expect(201)).body.file.id
+    await request(app).post(`/api/projects/${K}/files/categories`).set(...auth(w.inventoryMember)).send({ name: 'Blogs' }).expect(403) // viewer
+    blogs = (await request(app).post(`/api/projects/${K}/files/categories`).set(...auth(w.itadMember)).send({ name: 'Blogs' }).expect(201)).body.category.id
+    await request(app).post(`/api/projects/${K}/files/categories`).set(...auth(w.itadLead)).send({ name: 'blogs' }).expect(409) // same name
+    await patch(w.itadMember, doc, { categoryId: blogs }).expect(200)
+    const top = (await request(app).get(`/api/projects/${K}/files?category=${blogs}`).set(...auth(w.itadMember)).expect(200)).body
+    expect(names(top.files)).toEqual(['status-test.pdf']) // found from the top, though it is in a folder
+    expect(top.files[0].category).toMatchObject({ id: blogs, name: 'Blogs' })
+    expect(top.categories.find((c: { id: string }) => c.id === blogs)).toMatchObject({ count: 1, canEdit: true })
+    await request(app).post(`/api/projects`).set(...auth(w.superAdmin)).send({ name: 'Other docs', key: 'OTH', members: [{ userId: w.itadMember.id, role: 'MEMBER' }] }).expect(201)
+    const otherCat = (await request(app).post(`/api/projects/OTH/files/categories`).set(...auth(w.itadMember)).send({ name: 'Elsewhere' }).expect(201)).body.category.id
+    await patch(w.itadMember, doc, { categoryId: otherCat }).expect(422) // another project's category
+  })
+
+  it('members set Draft, Pending, In review; only a project admin approves, and that records who', async () => {
+    const r = (await patch(w.itadMember, doc, { status: 'IN_REVIEW' }).expect(200)).body.file
+    expect(r).toMatchObject({ status: 'IN_REVIEW', statusBy: { id: w.itadMember.id }, approvedBy: null, canApprove: false })
+    await patch(w.itadMember, doc, { status: 'APPROVED' }).expect(403)
+    await patch(w.itadMember, doc, { status: 'LIVE' }).expect(403)
+    const ok = (await patch(w.itadLead, doc, { status: 'APPROVED' }).expect(200)).body.file
+    expect(ok).toMatchObject({ status: 'APPROVED', approvedBy: { id: w.itadLead.id }, canApprove: true })
+    expect(ok.approvedAt).toBeTruthy()
+    await patch(w.itadMember, doc, { status: 'DRAFT' }).expect(403) // an approved file stays as the admin left it
+    const live = (await patch(w.superAdmin, doc, { status: 'LIVE' }).expect(200)).body.file
+    expect(live.approvedBy.id).toBe(w.itadLead.id) // live keeps who approved it
+    const back = (await patch(w.itadLead, doc, { status: 'CHANGES' }).expect(200)).body.file
+    expect(back).toMatchObject({ status: 'CHANGES', approvedBy: null, approvedAt: null })
+    const byStatus = (await request(app).get(`/api/projects/${K}/files?status=CHANGES`).set(...auth(w.itadMember)).expect(200)).body
+    expect(names(byStatus.files)).toEqual(['status-test.pdf'])
+    const log = await prisma.auditLog.findMany({ where: { entityId: doc }, select: { after: true } })
+    expect(log.map((l) => (l.after as { summary?: string } | null)?.summary)).toContain(`Approved "status-test.pdf" in ${K} Files`)
+  })
+
+  it('removing a category keeps its files, with no category; only its maker or an admin may', async () => {
+    await request(app).delete(`/api/projects/files/categories/${blogs}`).set(...auth(w.inventoryMember)).expect(403) // a viewer, not its maker
+    await request(app).delete(`/api/projects/files/categories/${blogs}`).set(...auth(w.leadgenLead)).expect(404) // not in the project
+    await request(app).patch(`/api/projects/files/categories/${blogs}`).set(...auth(w.itadLead)).send({ name: 'Blog posts', color: 'teal' }).expect(200)
+    await request(app).delete(`/api/projects/files/categories/${blogs}`).set(...auth(w.itadMember)).expect(204)
+    expect((await prisma.pmFile.findUniqueOrThrow({ where: { id: doc } })).categoryId).toBeNull()
+  })
+})

@@ -9,6 +9,7 @@ import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type PmFileItem, 
 import { cn } from '../../../lib/cn'
 import { Act, Actions, DetailsDialog, LinkDialog, MoreMenu, NameDialog, PreviewDialog, TypeIcon, Who } from './FilesView'
 import { VersionsDialog, apiUrl } from './FileSharing'
+import { StatusPicker } from './FileStatus'
 
 /**
  * /app/projects/shared — files and folders colleagues shared with me from projects I am not in (or
@@ -183,6 +184,7 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
                       <span className="truncate font-medium text-ink">{f.name}</span>
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted">v{f.version}</span>}
                     </button>
+                    {f.status && <div className="ml-7 mt-1"><StatusPicker file={f} onChanged={load} /></div>}
                     {f.description && <p className="ml-7 truncate text-body-sm text-ink-muted">{f.description}</p>}
                   </td>
                   <td className="hidden w-48 px-3 py-2.5 md:table-cell"><Who person={f.uploadedBy} /></td>

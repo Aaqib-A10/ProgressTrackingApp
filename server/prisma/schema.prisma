@@ -320,6 +320,9 @@ model User {
   pmFileSharesByMe       PmFileShare[]          @relation("PmFileShareBy")
   pmFileVersions         PmFileVersion[]        @relation("PmFileVersionUploader")
   pmFileLinks            PmFileLink[]           @relation("PmFileLinkCreator")
+  pmFilesApproved        PmFile[]               @relation("PmFileApprover")
+  pmFileStatusSet        PmFile[]               @relation("PmFileStatusBy")
+  pmFileCategoriesMade   PmFileCategory[]       @relation("PmFileCategoryCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
   pmExtDecided           PmExtensionRequest[]   @relation("PmExtDecider")
@@ -2335,6 +2338,7 @@ model PmProject {
   files        PmFile[]
   fileShares   PmFileShare[]
   fileLinks    PmFileLink[]
+  fileCategories PmFileCategory[]
 
   @@unique([companyId, name])
   @@unique([companyId, key])
@@ -2621,14 +2625,47 @@ model PmFile {
   /// The words inside (PDFs and text files), for search and for Metra; textAt = when it was read (even if nothing was found).
   textContent  String?
   textAt       DateTime?
+  /// Where it stands: DRAFT, PENDING, IN_REVIEW, CHANGES, APPROVED, LIVE, ARCHIVED (null = not set).
+  /// statusBy/At: who set it last. approvedBy/At: the project admin who approved it (kept while APPROVED, LIVE or ARCHIVED).
+  status       String?
+  statusById   String?
+  statusBy     User?           @relation("PmFileStatusBy", fields: [statusById], references: [id])
+  statusAt     DateTime?
+  approvedById String?
+  approvedBy   User?           @relation("PmFileApprover", fields: [approvedById], references: [id])
+  approvedAt   DateTime?
+  /// The project's own category (Case studies, Blogs...); null = none.
+  categoryId   String?
+  category     PmFileCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   versions     PmFileVersion[]
   shares       PmFileShare[]
   links        PmFileLink[]
 
+  @@index([projectId, categoryId])
   @@index([projectId, folderId])
   @@index([trashRoot])
+  @@index([companyId])
+}
+
+/// A category of a project's files, made by its members (Case studies, Blogs, Proposals...).
+model PmFileCategory {
+  id          String    @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId   String    @default("")
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId   String
+  project     PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  /// One of the fixed tones of the app (slate, indigo, teal, green, amber, red, pink, violet).
+  color       String    @default("slate")
+  createdById String
+  createdBy   User      @relation("PmFileCategoryCreator", fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now())
+  files       PmFile[]
+
+  @@unique([projectId, name])
   @@index([companyId])
 }
 
@@ -4047,6 +4084,7 @@ model Company {
   pmFileShareRows          PmFileShare[]
   pmFileVersionRows        PmFileVersion[]
   pmFileLinkRows           PmFileLink[]
+  pmFileCategoryRows       PmFileCategory[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
   pmDispatchLogRows        PmDispatchLog[]

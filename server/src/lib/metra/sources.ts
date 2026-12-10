@@ -371,6 +371,8 @@ const PM_FILE: Source = {
   type: 'PM_FILE', label: 'Project file', area: 'projects',
   watch: {
     PmFile: same,
+    // A category renamed (or removed): its files are read again.
+    PmFileCategory: async (ids) => (await prisma.pmFile.findMany({ where: { categoryId: { in: ids } }, select: { id: true } })).map((x) => x.id),
     // A folder locked, unlocked, renamed or moved: its files are labelled again.
     PmFolder: async (ids) => {
       const out: string[] = []
@@ -394,7 +396,10 @@ const PM_FILE: Source = {
   all: (c, t) => page(prisma.pmFile.findMany({ ...cursorArgs(c, t), where: { deletedAt: null }, select: { id: true } })),
   async build(ids) {
     const out = result(ids)
-    const rows = await prisma.pmFile.findMany({ where: { id: { in: ids }, deletedAt: null }, include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } } } })
+    const rows = await prisma.pmFile.findMany({
+      where: { id: { in: ids }, deletedAt: null },
+      include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } }, approvedBy: { select: { name: true } }, category: { select: { name: true } } },
+    })
     const trees = new Map<string, Tree>()
     const sharesOf = new Map<string, ShareRow[]>()
     for (const f of rows) {
@@ -412,6 +417,9 @@ const PM_FILE: Source = {
         `In project ${f.project.key} ${f.project.name}, Files${where ? ` / ${where}` : ''}.`,
         f.kind === 'LINK' ? `A web link: ${f.url}` : `A ${extOf(f.name).toUpperCase() || 'file'} of ${Math.max(1, Math.round(f.size / 1024))} KB${f.version > 1 ? `, version ${f.version}` : ''}.`,
         `Added by ${f.uploadedBy.name} on ${day(f.createdAt)}${f.versionAt ? `, last new version ${day(f.versionAt)}` : ''}.`,
+        f.category && `Category: ${f.category.name}.`,
+        f.status && `Status: ${FILE_STATUS_WORD[f.status] ?? f.status}${f.statusAt ? ` (since ${day(f.statusAt)})` : ''}.`,
+        f.approvedBy && `Approved by ${f.approvedBy.name}${f.approvedAt ? ` on ${day(f.approvedAt)}` : ''}.`,
         f.description && `Note: ${f.description}`, f.tags.length && `Tags: ${f.tags.join(', ')}`,
         f.textContent && `What it says:
 ${f.textContent}`,
@@ -424,6 +432,8 @@ ${f.textContent}`,
     return out
   },
 }
+
+const FILE_STATUS_WORD: Record<string, string> = { DRAFT: 'Draft', PENDING: 'Pending', IN_REVIEW: 'In review', CHANGES: 'Changes needed', APPROVED: 'Approved', LIVE: 'Live', ARCHIVED: 'Archived' }
 
 // ------------------------------------------------------------------ My To-Do
 

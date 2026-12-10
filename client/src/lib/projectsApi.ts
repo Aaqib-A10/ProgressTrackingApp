@@ -138,7 +138,18 @@ export interface PmFileItem {
   match?: string | null
   /** "From tasks": the task the file is attached to. */
   task?: { code: string; title: string }
+  /** Where it stands, who set it, who approved it (absent for task files). */
+  status?: FileStatus | null
+  statusBy?: PersonRef | null
+  statusAt?: string | null
+  approvedBy?: PersonRef | null
+  approvedAt?: string | null
+  category?: { id: string; name: string; color: string } | null
+  /** May approve it or put it live (project admins). */
+  canApprove?: boolean
 }
+export type FileStatus = 'DRAFT' | 'PENDING' | 'IN_REVIEW' | 'CHANGES' | 'APPROVED' | 'LIVE' | 'ARCHIVED'
+export interface FileCategory { id: string; name: string; color: string; count: number; canEdit: boolean }
 export interface PmFolderItem {
   id: string; name: string; parentId: string | null; locked: boolean; createdBy: PersonRef; createdAt: string; updatedAt: string; items: number
   canEdit: boolean; canDelete: boolean; canMove: boolean; canLock: boolean; canShare: boolean; canLink: boolean; shares: number; links: number
@@ -146,14 +157,19 @@ export interface PmFolderItem {
 }
 export interface FilesListing {
   project: { id: string; key: string; name: string; status: string }
-  perms: { canAdd: boolean; canManage: boolean; linksOn: boolean }
+  perms: { canAdd: boolean; canManage: boolean; linksOn: boolean; canApprove: boolean }
   trashCount: number
+  categories: FileCategory[]
+  /** The status and category the list is filtered by ('NONE' = without one), or null. */
+  filter: { status: FileStatus | 'NONE' | null; category: string | null }
+  /** Across every folder: a search, or a filter by status or category. */
+  filtered?: boolean
   folder: { id: string; name: string; locked?: boolean } | null
   path: { id: string; name: string }[]
   folders: PmFolderItem[]
   files: PmFileItem[]
   taskFiles: number
-  search?: string
+  search?: string | null
 }
 export interface FolderLock { locked: boolean; createdBy: PersonRef; canEdit: boolean; people: PersonRef[]; members: (PersonRef & { role: string })[] }
 export interface SharePerson { id: string; name: string; department: string | null }
@@ -272,10 +288,12 @@ export const projectsApi = {
   deleteChecklist: (id: string) => api.del(`/projects/checklist/${id}`),
   uploadAttachment: (code: string, file: File) => api.postRaw<{ attachment: TaskAttachment }>(`/projects/tasks/${k(code)}/attachments?name=${encodeURIComponent(file.name)}`, file, file.type || 'application/octet-stream'),
   deleteAttachment: (id: string) => api.del(`/projects/attachments/${id}`),
-  files: (key: string, opts: { folder?: string | null; q?: string } = {}) => {
+  files: (key: string, opts: { folder?: string | null; q?: string; status?: string | null; category?: string | null } = {}) => {
     const p = new URLSearchParams()
     if (opts.folder) p.set('folder', opts.folder)
     if (opts.q) p.set('q', opts.q)
+    if (opts.status) p.set('status', opts.status)
+    if (opts.category) p.set('category', opts.category)
     const qs = p.toString()
     return api.get<FilesListing>(`/projects/${k(key)}/files${qs ? `?${qs}` : ''}`)
   },
@@ -285,7 +303,10 @@ export const projectsApi = {
   trashFolder: (id: string) => api.del(`/projects/files/folders/${id}`),
   uploadFile: (key: string, file: File, folderId: string | null) => api.postRaw<{ file: PmFileItem }>(`/projects/${k(key)}/files/upload?name=${encodeURIComponent(file.name)}${folderId ? `&folder=${encodeURIComponent(folderId)}` : ''}`, file, file.type || 'application/octet-stream'),
   addLink: (key: string, body: { url: string; name?: string; description?: string; folderId: string | null }) => api.post<{ file: PmFileItem }>(`/projects/${k(key)}/files/links`, body),
-  updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
+  createCategory: (key: string, body: { name: string; color?: string }) => api.post<{ category: FileCategory }>(`/projects/${k(key)}/files/categories`, body),
+  updateCategory: (id: string, body: { name?: string; color?: string }) => api.patch<{ category: FileCategory }>(`/projects/files/categories/${id}`, body),
+  deleteCategory: (id: string) => api.del(`/projects/files/categories/${id}`),
+  updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string; status?: FileStatus | null; categoryId?: string | null }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
   // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)
   folderLock: (id: string) => api.get<FolderLock>(`/projects/files/folders/${id}/access`),

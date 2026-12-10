@@ -5,7 +5,8 @@ import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../components/projects/pmUi'
-import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory, type FileStatus, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf } from './FileStatus'
 import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
 import { cn } from '../../../lib/cn'
 
@@ -34,6 +35,8 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const { addToast } = useToast()
   const [params, setParams] = useSearchParams()
   const folder = params.get('folder')
+  const status = params.get('status') as FileStatus | 'NONE' | null
+  const category = params.get('category')
   const [data, setData] = useState<FilesListing | null>(null)
   const [error, setError] = useState('')
   const [q, setQ] = useState('')
@@ -51,13 +54,14 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const [linking, setLinking] = useState<ItemRef | null>(null)
   const [locking, setLocking] = useState<PmFolderItem | null>(null)
   const [versions, setVersions] = useState<PmFileItem | null>(null)
+  const [managing, setManaging] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
 
   const load = useCallback(async () => {
     const n = ++seq.current
     try {
-      const r = await projectsApi.files(projectKey, search ? { q: search } : { folder })
+      const r = await projectsApi.files(projectKey, search || status || category ? { q: search, status, category } : { folder })
       if (n === seq.current) { setData(r); setError('') }
     } catch (e) {
       if (n !== seq.current) return
@@ -65,7 +69,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       if (folder && /does not exist/.test(errMsg(e))) { openFolder(null); return }
       setError(errMsg(e, 'Could not load the files'))
     }
-  }, [projectKey, folder, search]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectKey, folder, search, status, category]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t) }, [q])
@@ -73,13 +77,25 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   function openFolder(id: string | null) {
     const n = new URLSearchParams(params)
     if (id) n.set('folder', id); else n.delete('folder')
+    n.delete('status'); n.delete('category')
     setParams(n, { replace: false })
     setQ(''); setSearch('')
   }
+  /** Filter by status or category (across every folder). */
+  function setFilter(key: 'status' | 'category', value: string | null) {
+    const n = new URLSearchParams(params)
+    if (value) n.set(key, value); else n.delete(key)
+    n.delete('folder')
+    setParams(n, { replace: true })
+  }
 
-  const inTasks = folder === TASKS && !search
-  const canAdd = !!data?.perms.canAdd && !inTasks && !search
-  const here = inTasks ? null : folder
+  const filtered = !!search || !!status || !!category
+  const inTasks = folder === TASKS && !filtered
+  // While a category is picked, new files go to the top of Files, in that category.
+  const pickedCategory = category && category !== 'NONE' ? data?.categories.find((c) => c.id === category) ?? null : null
+  const canAdd = !!data?.perms.canAdd && !inTasks && !search && !status && (!category || !!pickedCategory)
+  const here = inTasks || category ? null : folder
+  const intoCategory = async (f: PmFileItem) => { if (pickedCategory) await projectsApi.updateFile(f.id, { categoryId: pickedCategory.id }) }
 
   async function uploadMany(list: File[]) {
     if (!list.length || !canAdd) return
@@ -88,7 +104,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       const label = `Uploading ${done + 1} of ${list.length}: ${f.name}`
       setBusy(label)
       if (f.size > MAX_FILE_BYTES) { addToast({ type: 'error', message: `${f.name} is over 250 MB` }); done++; continue }
-      try { await sendProjectFile(f, { key: projectKey, folderId: here }, (p) => p < 1 && setBusy(`${label} (${Math.round(p * 100)}%)`)) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
+      try { await intoCategory(await sendProjectFile(f, { key: projectKey, folderId: here }, (p) => p < 1 && setBusy(`${label} (${Math.round(p * 100)}%)`))) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
       done++
     }
     setBusy('')
@@ -102,21 +118,22 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   if (error) return <p className="rounded-card border border-danger/30 bg-danger/5 p-4 text-body-md text-danger-ink">{error}</p>
   if (!data) return <div className="h-48 animate-pulse rounded-card bg-slate-100" />
 
-  const empty = !data.folders.length && !data.files.length && !(data.taskFiles && !folder && !search)
+  const empty = !data.folders.length && !data.files.length && !(data.taskFiles && !folder && !filtered)
+  const filterWords = [search && `"${search}"`, category && (category === 'NONE' ? 'no category' : pickedCategory?.name), status && (status === 'NONE' ? 'no status' : statusOf(status)?.label)].filter(Boolean).join(' · ')
 
   return (
     <div className="space-y-3">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
         <nav aria-label="Folder" className="flex min-w-0 flex-wrap items-center gap-1 text-body-md">
-          <button type="button" onClick={() => openFolder(null)} className={cn('rounded px-1 font-medium', data.path.length || search ? 'text-ink-muted hover:text-ink' : 'text-ink')}>Files</button>
-          {!search && data.path.map((p, i) => (
+          <button type="button" onClick={() => openFolder(null)} className={cn('rounded px-1 font-medium', data.path.length || filtered ? 'text-ink-muted hover:text-ink' : 'text-ink')}>Files</button>
+          {!filtered && data.path.map((p, i) => (
             <span key={p.id} className="flex items-center gap-1">
               <ChevronRight size={14} className="text-ink-faint" />
               <button type="button" onClick={() => openFolder(p.id)} className={cn('flex max-w-[220px] items-center gap-1 truncate rounded px-1 font-medium', i === data.path.length - 1 ? 'text-ink' : 'text-ink-muted hover:text-ink')}>{i === data.path.length - 1 && data.folder?.locked && <Lock size={12} className="shrink-0 text-ink-muted" />}<span className="truncate">{p.name}</span></button>
             </span>
           ))}
-          {search && <span className="flex items-center gap-1"><ChevronRight size={14} className="text-ink-faint" /><span className="font-medium text-ink">Search: "{search}"</span></span>}
+          {filtered && <span className="flex items-center gap-1"><ChevronRight size={14} className="text-ink-faint" /><span className="font-medium text-ink">{search ? 'Search: ' : ''}{filterWords}</span></span>}
         </nav>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-56">
@@ -132,6 +149,14 @@ export function FilesView({ projectKey }: { projectKey: string }) {
         </div>
       </div>
 
+      {!inTasks && (
+        <FilterBar
+          categories={data.categories} status={status} category={category} canAddCategory={data.perms.canAdd && data.project.status === 'ACTIVE'}
+          onStatus={(v) => setFilter('status', v)} onCategory={(v) => setFilter('category', v)} onManage={() => setManaging(true)}
+        />
+      )}
+      {pickedCategory && canAdd && <p className="text-body-sm text-ink-muted">Showing <b className="font-medium text-ink">{pickedCategory.name}</b> from every folder. Files you upload or links you add now go into this category.</p>}
+
       {busy && <p className="rounded-lg border border-primary/25 bg-primary/[0.05] px-3 py-2 text-body-sm text-primary-ink">{busy}</p>}
       {data.project.status !== 'ACTIVE' && <p className="text-body-sm text-ink-muted">This project is archived: its files can be opened, not changed.</p>}
 
@@ -146,25 +171,26 @@ export function FilesView({ projectKey }: { projectKey: string }) {
         {empty ? (
           <div className="flex flex-col items-center gap-2 py-14 text-center">
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-ink-muted"><Folder size={20} /></span>
-            <p className="text-body-md font-medium text-ink">{search ? 'Nothing matches that search' : inTasks ? 'No task has a file yet' : folder ? 'This folder is empty' : 'No files yet'}</p>
-            {!search && canAdd && <p className="text-body-sm text-ink-muted">Drag files here, or use Upload. Make folders for case studies, proposals, contracts and designs.</p>}
-            {!search && !canAdd && !inTasks && <p className="text-body-sm text-ink-muted">Files the team saves for this project will appear here.</p>}
+            <p className="text-body-md font-medium text-ink">{search ? 'Nothing matches that search' : filtered ? 'No file here yet' : inTasks ? 'No task has a file yet' : folder ? 'This folder is empty' : 'No files yet'}</p>
+            {!filtered && canAdd && <p className="text-body-sm text-ink-muted">Drag files here, or use Upload. Make folders for case studies, proposals, contracts and designs.</p>}
+            {!filtered && !canAdd && !inTasks && <p className="text-body-sm text-ink-muted">Files the team saves for this project will appear here.</p>}
           </div>
         ) : (
           <table className="w-full table-fixed text-left text-body-md">
             <thead className="border-b border-line bg-slate-50 text-[12px] font-medium text-ink-muted">
               <tr>
                 <th className="px-4 py-2 font-medium">Name</th>
-                <th className="hidden w-48 px-3 py-2 font-medium md:table-cell">{inTasks ? 'Task' : 'Added by'}</th>
+                {!inTasks && <th className="hidden w-40 px-3 py-2 font-medium sm:table-cell">Status</th>}
+                <th className="hidden w-44 px-3 py-2 font-medium md:table-cell">{inTasks ? 'Task' : 'Added by'}</th>
                 <th className="hidden w-32 px-3 py-2 font-medium sm:table-cell">Changed</th>
                 <th className="hidden w-20 px-3 py-2 text-right font-medium sm:table-cell">Size</th>
                 <th className="w-36 px-3 py-2"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {!folder && !search && data.taskFiles > 0 && (
+              {!folder && !filtered && data.taskFiles > 0 && (
                 <tr className="group hover:bg-slate-50">
-                  <td className="px-4 py-2.5" colSpan={5}>
+                  <td className="px-4 py-2.5" colSpan={6}>
                     <button type="button" onClick={() => openFolder(TASKS)} className="flex items-center gap-2.5 text-left">
                       <Paperclip size={18} className="text-ink-muted" />
                       <span className="font-medium text-ink">From tasks</span>
@@ -187,6 +213,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                     </button>
                     {f.location !== undefined && <p className="ml-7 truncate text-body-sm text-ink-muted">in {f.location || 'Files'}</p>}
                   </td>
+                  <td className="hidden px-3 py-2.5 sm:table-cell" />
                   <td className="hidden px-3 py-2.5 md:table-cell"><Who person={f.createdBy} /></td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
                   <td className="hidden px-3 py-2.5 sm:table-cell" />
@@ -210,9 +237,11 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                     <button type="button" onClick={() => (f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
+                      <CategoryChip category={f.category} onClick={() => f.category && setFilter('category', f.category.id)} />
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted" title={`Version ${f.version}`}>v{f.version}</span>}
                       <SharedBadges shares={f.shares} links={f.links} />
                     </button>
+                    {!f.task && f.status && <div className="ml-7 mt-1 sm:hidden"><StatusPicker file={f} onChanged={load} /></div>}
                     {f.match && <p className="ml-7 mt-0.5 line-clamp-2 text-body-sm text-ink-muted"><span className="font-medium text-ink">In the file:</span> {f.match}</p>}
                     {(f.description || f.tags.length > 0 || f.location !== undefined) && (
                       <div className="ml-7 mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink-muted">
@@ -222,6 +251,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                       </div>
                     )}
                   </td>
+                  {!inTasks && <td className="hidden px-3 py-2.5 sm:table-cell">{!f.task && <StatusPicker file={f} onChanged={load} />}</td>}
                   <td className="hidden px-3 py-2.5 md:table-cell">{f.task ? <span className="truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
                   <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : fmtBytes(f.size)}</td>
@@ -249,9 +279,9 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       {inTasks && <p className="text-body-sm text-ink-muted">These are the files attached to this project's tasks. Add or remove them in the task itself.</p>}
 
       {newFolder && <NameDialog title="New folder" label="Folder name" placeholder="e.g. Case studies" onClose={() => setNewFolder(false)} onSave={async (name) => { await projectsApi.createFolder(projectKey, name, here); setNewFolder(false); await load() }} />}
-      {newLink && <LinkDialog onClose={() => setNewLink(false)} onSave={async (b) => { await projectsApi.addLink(projectKey, { ...b, folderId: here }); setNewLink(false); await load() }} />}
+      {newLink && <LinkDialog onClose={() => setNewLink(false)} onSave={async (b) => { const r = await projectsApi.addLink(projectKey, { ...b, folderId: here }); await intoCategory(r.file); setNewLink(false); await load() }} />}
       {editing?.kind === 'folder' && <NameDialog title="Rename folder" label="Folder name" initial={editing.item.name} onClose={() => setEditing(null)} onSave={async (name) => { await projectsApi.updateFolder(editing.item.id, { name }); setEditing(null); await load() }} />}
-      {editing?.kind === 'file' && <DetailsDialog file={editing.item} onClose={() => setEditing(null)} onSave={async (b) => { await projectsApi.updateFile(editing.item.id, b); setEditing(null); await load() }} />}
+      {editing?.kind === 'file' && <DetailsDialog file={editing.item} categories={data.categories} onClose={() => setEditing(null)} onSave={async (b) => { await projectsApi.updateFile(editing.item.id, b); setEditing(null); await load() }} />}
       {moving && <MoveDialog projectKey={projectKey} moving={moving} onClose={() => setMoving(null)} onMove={async (to) => {
         await (moving.kind === 'folder' ? projectsApi.updateFolder(moving.item.id, { parentId: to }) : projectsApi.updateFile(moving.item.id, { folderId: to }))
         setMoving(null); addToast({ type: 'success', message: `Moved "${moving.item.name}"` }); await load()
@@ -267,6 +297,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       {linking && <OutsideLinksDialog item={linking} onClose={() => setLinking(null)} onChanged={load} />}
       {locking && <LockDialog folder={locking} onClose={() => setLocking(null)} onChanged={load} />}
       {versions && <VersionsDialog file={versions} onClose={() => setVersions(null)} onChanged={load} />}
+      {managing && <CategoriesDialog projectKey={projectKey} categories={data.categories} onClose={() => setManaging(false)} onChanged={load} />}
     </div>
   )
 }
@@ -285,22 +316,24 @@ export function SharedBadges({ shares, links }: { shares: number; links: number 
 type MenuItem = { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean }
 /** The less used actions of a row, in a small menu. */
 export function MoreMenu({ label, items }: { label: string; items: (MenuItem | false | null | undefined)[] }) {
-  const [open, setOpen] = useState(false)
+  // Drawn over the page, so the list's edges never cut it off (the list hides what overflows it).
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const shown = items.filter((x): x is MenuItem => !!x)
   if (!shown.length) return null
   return (
-    <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false) }}>
-      <button type="button" onClick={() => setOpen((o) => !o)} title="More" aria-label={label} aria-haspopup="menu" aria-expanded={open} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={15} /></button>
-      {open && (
-        <div role="menu" className="absolute right-0 top-8 z-20 min-w-[200px] rounded-lg border border-line bg-card py-1 shadow-lg" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
-          {shown.map((m) => (
-            <button key={m.label} type="button" role="menuitem" onClick={() => { setOpen(false); m.onClick() }} className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-left text-body-md hover:bg-slate-50', m.danger ? 'text-danger-ink' : 'text-ink')}>
-              <span className="text-ink-muted">{m.icon}</span>{m.label}
-            </button>
+    <>
+      <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} title="More" aria-label={label} aria-haspopup="menu" aria-expanded={!!anchor} className={cn('flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink', anchor && 'bg-slate-100 text-ink')}><MoreHorizontal size={15} /></button>
+      {anchor && (
+        <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={210}>
+          {shown.map((m, i) => (
+            <span key={m.label}>
+              {m.danger && i > 0 && <div className="my-1 border-t border-line" />}
+              <MenuButton danger={m.danger} onClick={() => { setAnchor(null); m.onClick() }}><span className={m.danger ? '' : 'text-ink-muted'}>{m.icon}</span>{m.label}</MenuButton>
+            </span>
           ))}
-        </div>
+        </FloatingMenu>
       )}
-    </div>
+    </>
   )
 }
 
@@ -360,15 +393,28 @@ export function LinkDialog({ onClose, onSave }: { onClose: () => void; onSave: (
   )
 }
 
-export function DetailsDialog({ file, onClose, onSave }: { file: PmFileItem; onClose: () => void; onSave: (b: { name: string; description: string | null; tags: string[]; url?: string }) => Promise<void> }) {
+export function DetailsDialog({ file, categories, onClose, onSave }: {
+  file: PmFileItem
+  /** The project's categories (members); absent where they cannot be chosen (shared with me). */
+  categories?: FileCategory[]
+  onClose: () => void
+  onSave: (b: { name: string; description: string | null; tags: string[]; url?: string; status?: FileStatus | null; categoryId?: string | null }) => Promise<void>
+}) {
   const [name, setName] = useState(file.name)
+  const [status, setStatus] = useState<FileStatus | ''>(file.status ?? '')
+  const [categoryId, setCategoryId] = useState(file.category?.id ?? '')
+  const choices = statusChoices(file)
   const [description, setDescription] = useState(file.description ?? '')
   const [tags, setTags] = useState(file.tags.join(', '))
   const [url, setUrl] = useState(file.url ?? '')
   const { saving, run } = useSaving()
   const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 20)
   return (
-    <Modal open onClose={onClose} title="Details" size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => run(() => onSave({ name: name.trim(), description: description.trim() || null, tags: tagList, ...(file.kind === 'LINK' ? { url: url.trim() } : {}) }))} disabled={!name.trim() || saving}>Save</Button></>}>
+    <Modal open onClose={onClose} title="Details" size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => run(() => onSave({
+      name: name.trim(), description: description.trim() || null, tags: tagList, ...(file.kind === 'LINK' ? { url: url.trim() } : {}),
+      ...((status || null) !== (file.status ?? null) ? { status: status || null } : {}),
+      ...(categories && (categoryId || null) !== (file.category?.id ?? null) ? { categoryId: categoryId || null } : {}),
+    }))} disabled={!name.trim() || saving}>Save</Button></>}>
       <div className="space-y-3">
         <label className="block text-body-sm font-medium text-ink">Name
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={200} className={cn(fieldCls, 'mt-1.5')} />
@@ -378,6 +424,24 @@ export function DetailsDialog({ file, onClose, onSave }: { file: PmFileItem; onC
             <input value={url} onChange={(e) => setUrl(e.target.value)} className={cn(fieldCls, 'mt-1.5')} />
           </label>
         )}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-body-sm font-medium text-ink">Status
+            <select value={status} onChange={(e) => setStatus(e.target.value as FileStatus | '')} disabled={!choices.length} className={cn(fieldCls, 'mt-1.5')}>
+              <option value="">No status</option>
+              {STATUSES.filter((x) => choices.includes(x.key) || x.key === file.status).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            </select>
+          </label>
+          {categories && (
+            <label className="block text-body-sm font-medium text-ink">Category
+              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className={cn(fieldCls, 'mt-1.5')}>
+                <option value="">No category</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        {!file.canApprove && <p className="-mt-1 text-[11.5px] text-ink-faint">{choices.length ? 'Approved and Live are set by a project admin.' : 'This file is approved: only a project admin can change its status.'}</p>}
+        <ApprovedBy file={file} />
         <label className="block text-body-sm font-medium text-ink">Note
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} placeholder="What it is, for whom, which version" className={cn(fieldCls, 'mt-1.5 h-auto py-2')} />
         </label>

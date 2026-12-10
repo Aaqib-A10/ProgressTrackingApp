@@ -29,6 +29,17 @@ const TASKS_FOLDER = 'tasks' // the read-only folder that shows the files attach
 
 type Person = { id: string; name: string }
 const PERSON = { select: { id: true, name: true } } as const
+/** What a file comes with: who added it, who set its status and approved it, its category. */
+const FILE_INCLUDE = { uploadedBy: PERSON, statusBy: PERSON, approvedBy: PERSON, category: { select: { id: true, name: true, color: true } } } as const
+type FileRow = PmFile & { uploadedBy: Person; statusBy?: Person | null; approvedBy?: Person | null; category?: { id: string; name: string; color: string } | null }
+
+/** Where a file stands. APPROVED and LIVE are set by project admins only, and record who approved it. */
+export const FILE_STATUSES = ['DRAFT', 'PENDING', 'IN_REVIEW', 'CHANGES', 'APPROVED', 'LIVE', 'ARCHIVED'] as const
+const NEEDS_ADMIN = new Set<string>(['APPROVED', 'LIVE'])
+/** These keep the approval (who and when); any other status clears it. */
+const KEEPS_APPROVAL = new Set<string>(['APPROVED', 'LIVE', 'ARCHIVED'])
+const STATUS_WORD: Record<string, string> = { DRAFT: 'Draft', PENDING: 'Pending', IN_REVIEW: 'In review', CHANGES: 'Changes needed', APPROVED: 'Approved', LIVE: 'Live', ARCHIVED: 'Archived' }
+export const CATEGORY_COLORS = ['slate', 'indigo', 'teal', 'green', 'amber', 'red', 'pink', 'violet'] as const
 
 // ---------- Who is asking, and what they may do ----------
 
@@ -126,6 +137,8 @@ const mayLock = (a: Access, f: PmFolder) => memberSees(a, f.id) && canAdd(a.ctx!
 const mayShare = (a: Access, loc: string | null) => memberSees(a, loc) && canAdd(a.ctx!)
 /** Links for people outside the company: switch on; project admins, and members for what they added. */
 const mayLink = (a: Access, loc: string | null, item: { createdById?: string; uploadedById?: string }) => a.linksOn && memberSees(a, loc) && canChange(a.ctx!, item)
+/** Approve a file or put it live (and change the status of one that is): project admins. */
+const mayApprove = (a: Access, f: { folderId: string | null }) => active(a) && memberSees(a, f.folderId) && !!a.ctx?.canManage
 
 // ---------- Output ----------
 
@@ -147,7 +160,7 @@ async function itemCounts(a: Access, fileIds: string[], folderIds: string[]): Pr
   return { shares, links }
 }
 
-function fileOut(f: PmFile & { uploadedBy: Person }, a: Access, n?: Counts) {
+function fileOut(f: FileRow, a: Access, n?: Counts) {
   const ext = extOf(f.name)
   const edit = mayEditFile(a, f)
   return {
@@ -160,6 +173,9 @@ function fileOut(f: PmFile & { uploadedBy: Person }, a: Access, n?: Counts) {
     canEdit: edit, canDelete: mayDeleteFile(a, f), canMove: mayMoveFile(a, f), canVersion: f.kind === 'FILE' && edit,
     canShare: mayShare(a, f.folderId), canLink: mayLink(a, f.folderId, f),
     shares: n?.shares.get(f.id) ?? 0, links: n?.links.get(f.id) ?? 0,
+    status: f.status, statusBy: f.statusBy ?? null, statusAt: f.statusAt?.toISOString() ?? null,
+    approvedBy: f.approvedBy ?? null, approvedAt: f.approvedAt?.toISOString() ?? null,
+    category: f.category ?? null, canApprove: edit && mayApprove(a, f),
   }
 }
 
@@ -212,11 +228,17 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
   const pid = a.project.id
   const q = String(req.query.q ?? '').trim().slice(0, 100)
   const folderParam = String(req.query.folder ?? '')
-  const trash = await trashRoots(a)
+  const statusParam = String(req.query.status ?? '')
+  const status = statusParam === 'NONE' ? null : (FILE_STATUSES as readonly string[]).includes(statusParam) ? statusParam : undefined
+  const categoryParam = String(req.query.category ?? '')
+  const [trash, categories] = await Promise.all([trashRoots(a), categoriesOf(a)])
+  const categoryId = categoryParam === 'NONE' ? null : categories.some((c) => c.id === categoryParam) ? categoryParam : undefined
   const base = {
     project: { id: pid, key: a.project.key, name: a.project.name, status: a.project.status },
-    perms: { canAdd: canAdd(ctx), canManage: ctx.canManage, linksOn: a.linksOn },
+    perms: { canAdd: canAdd(ctx), canManage: ctx.canManage, linksOn: a.linksOn, canApprove: active(a) && ctx.canManage },
     trashCount: trash.size,
+    categories,
+    filter: { status: status === undefined ? null : status ?? 'NONE', category: categoryId === undefined ? null : categoryId ?? 'NONE' },
   }
   const openable = (id: string) => !a.hidden.has(id)
 
@@ -237,30 +259,36 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
   }
 
   const hiddenIds = [...a.hidden]
-  if (q) {
+  // A search, or a filter by status or category: across every folder this member may open.
+  if (q || status !== undefined || categoryId !== undefined) {
     const words = q.split(/\s+/).filter(Boolean).slice(0, 6)
     const [files, folders] = await Promise.all([
       prisma.pmFile.findMany({
         where: {
           projectId: pid, deletedAt: null,
+          ...(status !== undefined ? { status } : {}),
+          ...(categoryId !== undefined ? { categoryId } : {}),
           // (written with OR: "not in" would also drop the files at the top, whose folder is empty)
           ...(hiddenIds.length ? { OR: [{ folderId: null }, { folderId: { notIn: hiddenIds } }] } : {}),
           AND: words.map((w) => ({ OR: [{ name: textMatch(w) }, { description: textMatch(w) }, { tags: { has: w.toLowerCase() } }, { textContent: textMatch(w) }] })),
         },
-        orderBy: { updatedAt: 'desc' }, take: 200, include: { uploadedBy: PERSON },
+        orderBy: { updatedAt: 'desc' }, take: 200, include: FILE_INCLUDE,
       }),
-      prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: null, id: { notIn: hiddenIds }, AND: words.map((w) => ({ name: textMatch(w) })) }, orderBy: { name: 'asc' }, take: 50, include: { createdBy: PERSON } }),
+      words.length && status === undefined && categoryId === undefined
+        ? prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: null, id: { notIn: hiddenIds }, AND: words.map((w) => ({ name: textMatch(w) })) }, orderBy: { name: 'asc' }, take: 50, include: { createdBy: PERSON } })
+        : Promise.resolve([]),
     ])
     const [n, ic] = await Promise.all([counts(a, folders.map((f) => f.id), openable), itemCounts(a, files.map((f) => f.id), folders.map((f) => f.id))])
     // Found by the words inside a PDF only: say so, with the words around the hit.
     const inside = (f: PmFile) => {
+      if (!words.length) return null
       const own = words.every((w) => [f.name, f.description ?? '', f.tags.join(' ')].join(' ').toLowerCase().includes(w.toLowerCase()))
       if (own || !f.textContent) return null
       const at = f.textContent.toLowerCase().indexOf(words[0].toLowerCase())
       return at < 0 ? null : `…${f.textContent.slice(Math.max(0, at - 60), at + 100).replace(/\s+/g, ' ').trim()}…`
     }
     res.json({
-      ...base, folder: null, path: [], search: q,
+      ...base, folder: null, path: [], search: q || null, filtered: true,
       folders: folders.map((f) => ({ ...folderOut(f, a, n.get(f.id) ?? 0, ic), location: locationOf(a, f.parentId) })),
       files: files.map((f) => ({ ...fileOut(f, a, ic), location: locationOf(a, f.folderId), match: inside(f) })),
       taskFiles: 0,
@@ -271,7 +299,7 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
   const folderId = memberFolder(a, folderParam)
   const [folders, files, taskFiles] = await Promise.all([
     prisma.pmFolder.findMany({ where: { projectId: pid, parentId: folderId, deletedAt: null, id: { notIn: hiddenIds } }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }),
-    prisma.pmFile.findMany({ where: { projectId: pid, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { uploadedBy: PERSON } }),
+    prisma.pmFile.findMany({ where: { projectId: pid, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: FILE_INCLUDE }),
     folderId ? Promise.resolve(0) : prisma.pmAttachment.count({ where: taskFilesWhere(pid) }),
   ])
   const [n, ic] = await Promise.all([counts(a, folders.map((f) => f.id), openable), itemCounts(a, files.map((f) => f.id), [...folders.map((f) => f.id), ...(folderId ? [folderId] : [])])])
@@ -285,6 +313,73 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
     files: files.map((f) => fileOut(f, a, ic)),
     taskFiles,
   })
+}
+
+/** The project's categories, each with how many files (not in the Trash, not in folders this member cannot open). */
+async function categoriesOf(a: Access) {
+  if (!a.ctx) return []
+  const hiddenIds = [...a.hidden]
+  const [rows, used] = await Promise.all([
+    prisma.pmFileCategory.findMany({ where: { projectId: a.project.id }, orderBy: { name: 'asc' } }),
+    prisma.pmFile.groupBy({
+      by: ['categoryId'],
+      where: { projectId: a.project.id, deletedAt: null, categoryId: { not: null }, ...(hiddenIds.length ? { OR: [{ folderId: null }, { folderId: { notIn: hiddenIds } }] } : {}) },
+      _count: { _all: true },
+    }),
+  ])
+  const n = new Map(used.map((u) => [u.categoryId, u._count._all]))
+  const mine = (c: { createdById: string }) => active(a) && (a.ctx!.canManage || c.createdById === a.me.id)
+  return rows.map((c) => ({ id: c.id, name: c.name, color: c.color, count: n.get(c.id) ?? 0, canEdit: mine(c) }))
+}
+
+const categorySchema = z.object({ name: z.string().trim().min(1, 'Give the category a name').max(60), color: z.enum(CATEGORY_COLORS).optional() })
+
+/** POST /api/projects/:key/files/categories — a new category (members who can add files). */
+export async function createCategory(req: AuthedRequest, res: Response): Promise<void> {
+  const a = await memberAccess(req, req.params.key)
+  if (!active(a) || !canAdd(a.ctx)) throw new HttpError(403, active(a) ? 'Viewers cannot add categories' : 'This project is archived')
+  const body = parse(categorySchema, req.body)
+  const name = cleanName(body.name, 60)
+  if (!name) throw new HttpError(422, 'Give the category a name')
+  const all = await prisma.pmFileCategory.findMany({ where: { projectId: a.project.id }, select: { name: true } })
+  if (all.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There is already a category called "${name}"`)
+  if (all.length >= 50) throw new HttpError(422, 'A project can have up to 50 categories')
+  const c = await prisma.pmFileCategory.create({ data: { projectId: a.project.id, name, color: body.color ?? CATEGORY_COLORS[all.length % CATEGORY_COLORS.length], createdById: a.me.id } })
+  await recordActivity(a.me.id, 'CREATE', 'PmFileCategory', c.id, { after: { summary: `Made the category "${name}" in ${a.project.key} Files` } })
+  res.status(201).json({ category: { id: c.id, name: c.name, color: c.color, count: 0, canEdit: true } })
+}
+
+async function categoryAccess(req: AuthedRequest) {
+  const c = await prisma.pmFileCategory.findUnique({ where: { id: req.params.id } })
+  if (!c) throw new HttpError(404, 'That category does not exist any more')
+  const a = await memberAccess(req, c.projectId)
+  if (!active(a) || !(a.ctx.canManage || c.createdById === a.me.id)) throw new HttpError(403, 'Only the person who made this category or a project admin can change it')
+  return { c, a }
+}
+
+/** PATCH /api/projects/files/categories/:id — rename, or another colour. */
+export async function updateCategory(req: AuthedRequest, res: Response): Promise<void> {
+  const { c, a } = await categoryAccess(req)
+  const body = parse(categorySchema.partial(), req.body)
+  const name = body.name !== undefined ? cleanName(body.name, 60) : c.name
+  if (!name) throw new HttpError(422, 'Give the category a name')
+  if (name.toLowerCase() !== c.name.toLowerCase()) {
+    const taken = await prisma.pmFileCategory.findFirst({ where: { projectId: c.projectId, id: { not: c.id }, name: { equals: name, mode: 'insensitive' } } })
+    if (taken) throw new HttpError(409, `There is already a category called "${name}"`)
+  }
+  const u = await prisma.pmFileCategory.update({ where: { id: c.id }, data: { name, ...(body.color ? { color: body.color } : {}) } })
+  if (name !== c.name) await recordActivity(a.me.id, 'UPDATE', 'PmFileCategory', c.id, { before: { summary: c.name }, after: { summary: `Renamed the category "${c.name}" to "${name}" in ${a.project.key} Files` } })
+  res.json({ category: { id: u.id, name: u.name, color: u.color } })
+}
+
+/** DELETE /api/projects/files/categories/:id — the category goes; its files stay, with no category. */
+export async function deleteCategory(req: AuthedRequest, res: Response): Promise<void> {
+  const { c, a } = await categoryAccess(req)
+  // Its files first (a change Metra sees, so they are read again without the category); then the category.
+  await prisma.pmFile.updateMany({ where: { categoryId: c.id }, data: { categoryId: null } })
+  await prisma.pmFileCategory.delete({ where: { id: c.id } })
+  await recordActivity(a.me.id, 'DELETE', 'PmFileCategory', c.id, { before: { summary: `Removed the category "${c.name}" from ${a.project.key} Files (its files were kept)` } })
+  res.status(204).end()
 }
 
 /** GET /api/projects/:key/files/folders — every folder this member may open (for "Move to"). */
@@ -305,7 +400,7 @@ export async function sharedWithMe(req: AuthedRequest, res: Response): Promise<v
     include: {
       project: { select: { id: true, key: true, name: true, status: true, companyId: true } },
       sharedBy: PERSON,
-      file: { include: { uploadedBy: PERSON } },
+      file: { include: FILE_INCLUDE },
       folder: { select: { id: true, name: true, deletedAt: true } },
     },
   })
@@ -341,7 +436,7 @@ export async function browseShared(req: AuthedRequest, res: Response): Promise<v
   const project = { id: a.project.id, key: a.project.key, name: a.project.name, status: a.project.status }
   const shareInfo = { id: share.id, canEdit: share.canEdit }
   if (share.fileId) {
-    const f = await prisma.pmFile.findFirst({ where: { id: share.fileId, deletedAt: null }, include: { uploadedBy: PERSON } })
+    const f = await prisma.pmFile.findFirst({ where: { id: share.fileId, deletedAt: null }, include: FILE_INCLUDE })
     if (!f) throw new HttpError(404, 'This file was deleted')
     res.json({ project, share: shareInfo, folder: null, path: [], folders: [], files: [fileOut(f, a)], perms: { canAdd: false } })
     return
@@ -353,7 +448,7 @@ export async function browseShared(req: AuthedRequest, res: Response): Promise<v
   const opens = (id: string) => !!shareOfFolder(a, id)
   const [folders, files] = await Promise.all([
     prisma.pmFolder.findMany({ where: { projectId: a.project.id, parentId: folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }),
-    prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { uploadedBy: PERSON } }),
+    prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: FILE_INCLUDE }),
   ])
   const visible = folders.filter((f) => opens(f.id))
   const n = await counts(a, visible.map((f) => f.id), opens)
@@ -426,7 +521,7 @@ async function createFileRow(a: Access, folderId: string | null, asked: string, 
   const name = await freeFileName(a.project.id, folderId, asked)
   const f = await prisma.pmFile.create({
     data: { projectId: a.project.id, folderId, kind: 'FILE', name, storedName, mimeType: mime.slice(0, 120), size, uploadedById: a.me.id },
-    include: { uploadedBy: PERSON },
+    include: FILE_INCLUDE,
   })
   readFileTextLater(f.id)
   await recordActivity(a.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Uploaded "${name}" to ${a.project.key} Files` } })
@@ -448,7 +543,7 @@ export async function addLink(req: AuthedRequest, res: Response): Promise<void> 
   const name = cleanName(body.name || new URL(body.url).hostname, 200) || 'Link'
   const f = await prisma.pmFile.create({
     data: { projectId: a.project.id, folderId, kind: 'LINK', name, url: body.url, description: body.description || null, uploadedById: a.me.id },
-    include: { uploadedBy: PERSON },
+    include: FILE_INCLUDE,
   })
   await recordActivity(a.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Added the link "${name}" to ${a.project.key} Files` } })
   res.status(201).json({ file: fileOut(f, a) })
@@ -540,7 +635,7 @@ export async function setFolderLock(req: AuthedRequest, res: Response): Promise<
 // ---------- One file ----------
 
 async function fileAccess(req: AuthedRequest) {
-  const file = await prisma.pmFile.findUnique({ where: { id: req.params.id }, include: { uploadedBy: PERSON } })
+  const file = await prisma.pmFile.findUnique({ where: { id: req.params.id }, include: FILE_INCLUDE })
   if (!file) throw new HttpError(404, 'File not found')
   const a = await anyAccess(req, file.projectId)
   if (!seesFile(a, file)) throw new HttpError(404, 'File not found')
@@ -553,6 +648,8 @@ const fileUpdateSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   folderId: z.string().nullable().optional(),
   url: webUrl.optional(),
+  status: z.enum(FILE_STATUSES).nullable().optional(),
+  categoryId: z.string().nullable().optional(),
 })
 
 export async function updateFile(req: AuthedRequest, res: Response): Promise<void> {
@@ -574,16 +671,36 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
     if (file.kind === 'FILE' && BLOCKED_EXT.has(extOf(name))) throw new HttpError(415, 'That file type is not allowed')
   }
   if (name !== file.name || folderId !== file.folderId) name = await freeFileName(a.project.id, folderId, name, file.id)
+  // Category: one of this project's own.
+  if (body.categoryId && !(await prisma.pmFileCategory.findFirst({ where: { id: body.categoryId, projectId: a.project.id }, select: { id: true } }))) {
+    throw new HttpError(422, 'That category does not exist any more')
+  }
+  // Status: approving, putting live, or changing an approved file is for project admins.
+  const statusChange = body.status !== undefined && (body.status ?? null) !== file.status
+  if (statusChange && (NEEDS_ADMIN.has(body.status ?? '') || NEEDS_ADMIN.has(file.status ?? '')) && !mayApprove(a, file)) {
+    throw new HttpError(403, NEEDS_ADMIN.has(body.status ?? '') ? 'Only a project admin can approve a file or put it live' : 'This file is approved: only a project admin can change its status')
+  }
+  const now = new Date()
+  const statusData = !statusChange ? {} : {
+    status: body.status ?? null, statusById: a.me.id, statusAt: now,
+    ...(NEEDS_ADMIN.has(body.status ?? '') ? (file.approvedById ? {} : { approvedById: a.me.id, approvedAt: now }) : KEEPS_APPROVAL.has(body.status ?? '') ? {} : { approvedById: null, approvedAt: null }),
+  }
   const f = await prisma.pmFile.update({
     where: { id: file.id },
     data: {
-      name, folderId,
+      name, folderId, ...statusData,
+      ...(body.categoryId !== undefined ? { categoryId: body.categoryId || null } : {}),
       ...(body.description !== undefined ? { description: body.description || null } : {}),
       ...(body.tags !== undefined ? { tags: [...new Set(body.tags.map((t) => t.toLowerCase()))] } : {}),
       ...(body.url !== undefined && file.kind === 'LINK' ? { url: body.url } : {}),
     },
-    include: { uploadedBy: PERSON },
+    include: FILE_INCLUDE,
   })
+  if (statusChange) {
+    const word = body.status ? STATUS_WORD[body.status] : 'no status'
+    const summary = body.status === 'APPROVED' ? `Approved "${f.name}" in ${a.project.key} Files` : `Set "${f.name}" in ${a.project.key} Files to ${word}`
+    await recordActivity(a.me.id, 'UPDATE', 'PmFile', f.id, { before: { summary: file.status ? STATUS_WORD[file.status] : 'no status' }, after: { summary } })
+  }
   res.json({ file: fileOut(f, a) })
 }
 
@@ -666,7 +783,7 @@ async function addVersion(a: Access, file: PmFile, next: { storedName: string; s
     prisma.pmFile.update({
       where: { id: file.id },
       data: { name, storedName: next.storedName, size: next.size, mimeType: (next.mime || 'application/octet-stream').slice(0, 120), version: file.version + 1, versionById: a.me.id, versionAt: new Date(), textContent: null, textAt: null },
-      include: { uploadedBy: PERSON },
+      include: FILE_INCLUDE,
     }),
   ])
   readFileTextLater(f.id)

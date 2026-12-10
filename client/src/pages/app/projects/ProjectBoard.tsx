@@ -267,7 +267,7 @@ export default function ProjectBoard() {
         <ListView projectKey={project.key} tasks={filtered} columns={data.columns} members={data.members} canManage={perms.canManage} onOpen={(c) => setParam('task', c)} onChanged={() => load()} />
       )}
 
-      {data.hiddenDoneCount > 0 || showOld ? (
+      {view !== 'files' && view !== 'reviews' && (data.hiddenDoneCount > 0 || showOld) ? (
         <button type="button" className="text-[12.5px] text-ink-muted hover:text-ink hover:underline" onClick={() => setShowOld((s) => !s)}>
           {showOld ? 'Hide older completed tasks' : `Show ${data.hiddenDoneCount} completed task${data.hiddenDoneCount === 1 ? '' : 's'} older than 14 days`}
         </button>

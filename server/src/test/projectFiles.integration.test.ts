@@ -59,7 +59,7 @@ describe('project files', () => {
     await upload(w.inventoryMember, 'x.pdf', folderId).expect(403)
     const top = await request(app).get(`/api/projects/${K}/files`).set(...auth(w.inventoryMember)).expect(200)
     expect(top.body.folders).toEqual([expect.objectContaining({ name: 'Case studies', items: 2, canEdit: false })])
-    expect(top.body.perms).toEqual({ canAdd: false, canManage: false, linksOn: false })
+    expect(top.body.perms).toEqual({ canAdd: false, canManage: false, linksOn: false, canApprove: false })
     const inside = await request(app).get(`/api/projects/${K}/files?folder=${folderId}`).set(...auth(w.itadMember)).expect(200)
     expect(inside.body.path).toEqual([{ id: folderId, name: 'Case studies' }])
     expect(inside.body.files.map((f: { name: string }) => f.name)).toEqual(['Acme case study (2).pdf', 'Acme case study.pdf'])
