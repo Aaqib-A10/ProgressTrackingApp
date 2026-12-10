@@ -313,6 +313,8 @@ model User {
   meetingsOrganized      Meeting[]              @relation("MeetingsOrganized")
   meetingAttendance      MeetingAttendee[]      @relation("MeetingAttendance")
   pmAttachments          PmAttachment[]         @relation("PmAttachmentUploader")
+  pmFolders              PmFolder[]             @relation("PmFolderCreator")
+  pmFiles                PmFile[]               @relation("PmFileUploader")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
   pmExtDecided           PmExtensionRequest[]   @relation("PmExtDecider")
@@ -2322,6 +2324,8 @@ model PmProject {
   labels       PmLabel[]
   conversation ChatConversation?
   meetings     Meeting[]
+  fileFolders  PmFolder[]
+  files        PmFile[]
 
   @@unique([companyId, name])
   @@unique([companyId, key])
@@ -2539,6 +2543,67 @@ model PmComment {
   createdAt DateTime  @default(now())
 
   @@index([taskId, createdAt])
+  @@index([companyId])
+}
+
+/// The Files tab of a project: its own folders, kept with the project and seen only by its members.
+model PmFolder {
+  id          String     @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId   String     @default("")
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId   String
+  project     PmProject  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// The folder it sits in (none = the top of the project's files).
+  parentId    String?
+  parent      PmFolder?  @relation("PmFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children    PmFolder[] @relation("PmFolderTree")
+  name        String
+  createdById String
+  createdBy   User       @relation("PmFolderCreator", fields: [createdById], references: [id])
+  /// In the Trash since (kept 30 days). trashRoot: the item that was deleted (this folder, or a folder it was in).
+  deletedAt   DateTime?
+  deletedById String?
+  trashRoot   String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  files       PmFile[]
+
+  @@index([projectId, parentId])
+  @@index([trashRoot])
+  @@index([companyId])
+}
+
+/// A file or a link in a project's Files tab.
+model PmFile {
+  id           String    @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String    @default("")
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folderId     String?
+  folder       PmFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  /// FILE (uploaded, kept in uploads/project-files) or LINK (a web address).
+  kind         String    @default("FILE")
+  name         String
+  description  String?
+  tags         String[]  @default([])
+  url          String?
+  storedName   String?
+  mimeType     String?
+  size         Int       @default(0)
+  uploadedById String
+  uploadedBy   User      @relation("PmFileUploader", fields: [uploadedById], references: [id])
+  /// In the Trash since (kept 30 days). trashRoot: the item that was deleted (this file, or a folder it was in).
+  deletedAt    DateTime?
+  deletedById  String?
+  trashRoot    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([projectId, folderId])
+  @@index([trashRoot])
   @@index([companyId])
 }
 
@@ -3854,6 +3919,8 @@ model Company {
   pmReviewRows             PmReview[]
   pmCommentRows            PmComment[]
   pmAttachmentRows         PmAttachment[]
+  pmFolderRows             PmFolder[]
+  pmFileRows               PmFile[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
   pmDispatchLogRows        PmDispatchLog[]

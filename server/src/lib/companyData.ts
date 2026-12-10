@@ -43,5 +43,5 @@ export async function streamCompanyExport(res: Response, c: { id: string; slug: 
 /** Remove a company and everything it has, for good: its records (they hang off the company) and its files. */
 export async function removeCompany(companyId: string): Promise<void> {
   await prisma.company.delete({ where: { id: companyId } })
-  for (const area of ['', 'chat', 'projects', 'docs']) await fs.rm(path.resolve('uploads', area, companyId), { recursive: true, force: true }).catch(() => undefined)
+  for (const area of ['', 'chat', 'projects', 'project-files', 'docs']) await fs.rm(path.resolve('uploads', area, companyId), { recursive: true, force: true }).catch(() => undefined)
 }

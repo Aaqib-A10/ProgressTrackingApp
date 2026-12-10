@@ -101,6 +101,43 @@ export interface ProjectReview extends TaskReview { task: { code: string; title:
 export interface TaskComment { id: string; body: string; mentions: string[]; author: PersonRef; createdAt: string; editedAt: string | null }
 export interface TaskAttachment { id: string; originalName: string; mimeType: string; size: number; uploadedBy: PersonRef; createdAt: string; downloadUrl: string }
 export interface ChecklistItem { id: string; text: string; isDone: boolean; position: number }
+
+// ---------- Files tab (folders, files and links of one project) ----------
+export interface PmFileItem {
+  id: string
+  kind: 'FILE' | 'LINK'
+  name: string
+  description: string | null
+  tags: string[]
+  url: string | null
+  mimeType: string | null
+  size: number
+  ext: string
+  folderId: string | null
+  uploadedBy: PersonRef
+  createdAt: string
+  updatedAt: string
+  downloadUrl: string | null
+  previewUrl: string | null
+  canEdit: boolean
+  /** Search results: the folders it sits in ("Proposals / 2026"). */
+  location?: string
+  /** "From tasks": the task the file is attached to. */
+  task?: { code: string; title: string }
+}
+export interface PmFolderItem { id: string; name: string; parentId: string | null; createdBy: PersonRef; createdAt: string; updatedAt: string; items: number; canEdit: boolean; location?: string }
+export interface FilesListing {
+  project: { id: string; key: string; name: string; status: string }
+  perms: { canAdd: boolean; canManage: boolean }
+  trashCount: number
+  folder: { id: string; name: string } | null
+  path: { id: string; name: string }[]
+  folders: PmFolderItem[]
+  files: PmFileItem[]
+  taskFiles: number
+  search?: string
+}
+export interface TrashItem { id: string; kind: 'FOLDER' | 'FILE' | 'LINK'; name: string; deletedAt: string; deletedBy: PersonRef | null; daysLeft: number; inside: number; canRestore: boolean; canPurge: boolean }
 export interface ExtensionRequest {
   id: string
   status: 'PENDING' | 'APPROVED' | 'REJECTED'
@@ -195,6 +232,24 @@ export const projectsApi = {
   deleteChecklist: (id: string) => api.del(`/projects/checklist/${id}`),
   uploadAttachment: (code: string, file: File) => api.postRaw<{ attachment: TaskAttachment }>(`/projects/tasks/${k(code)}/attachments?name=${encodeURIComponent(file.name)}`, file, file.type || 'application/octet-stream'),
   deleteAttachment: (id: string) => api.del(`/projects/attachments/${id}`),
+  files: (key: string, opts: { folder?: string | null; q?: string } = {}) => {
+    const p = new URLSearchParams()
+    if (opts.folder) p.set('folder', opts.folder)
+    if (opts.q) p.set('q', opts.q)
+    const qs = p.toString()
+    return api.get<FilesListing>(`/projects/${k(key)}/files${qs ? `?${qs}` : ''}`)
+  },
+  allFolders: (key: string) => api.get<{ folders: { id: string; name: string; parentId: string | null }[] }>(`/projects/${k(key)}/files/folders`),
+  createFolder: (key: string, name: string, parentId: string | null) => api.post<{ folder: PmFolderItem }>(`/projects/${k(key)}/files/folders`, { name, parentId }),
+  updateFolder: (id: string, body: { name?: string; parentId?: string | null }) => api.patch<{ folder: PmFolderItem }>(`/projects/files/folders/${id}`, body),
+  trashFolder: (id: string) => api.del(`/projects/files/folders/${id}`),
+  uploadFile: (key: string, file: File, folderId: string | null) => api.postRaw<{ file: PmFileItem }>(`/projects/${k(key)}/files/upload?name=${encodeURIComponent(file.name)}${folderId ? `&folder=${encodeURIComponent(folderId)}` : ''}`, file, file.type || 'application/octet-stream'),
+  addLink: (key: string, body: { url: string; name?: string; description?: string; folderId: string | null }) => api.post<{ file: PmFileItem }>(`/projects/${k(key)}/files/links`, body),
+  updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
+  trashFile: (id: string) => api.del(`/projects/files/${id}`),
+  trash: (key: string) => api.get<{ items: TrashItem[]; days: number; perms: { canManage: boolean } }>(`/projects/${k(key)}/files/trash`),
+  restoreTrash: (id: string) => api.post(`/projects/files/trash/${id}/restore`),
+  purgeTrash: (id: string) => api.del(`/projects/files/trash/${id}`),
   requestExtension: (code: string, requestedDueAt: string, reason: string) => api.post(`/projects/tasks/${k(code)}/extension-requests`, { requestedDueAt, reason }),
   decideExtension: (id: string, decision: 'approve' | 'reject', note?: string) => api.post(`/projects/extension-requests/${id}/decide`, { decision, note }),
   bulk: (key: string, body: { taskIds: string[]; columnId?: string; priority?: PmPriority; assigneeId?: string | null; delete?: boolean }) => api.post<{ updated: number }>(`/projects/${k(key)}/tasks/bulk`, body),

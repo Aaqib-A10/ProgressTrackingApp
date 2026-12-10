@@ -5,6 +5,7 @@ import * as P from '../controllers/projectsController'
 import * as T from '../controllers/pmTasksController'
 import * as R from '../controllers/pmReportsController'
 import * as X from '../controllers/pmExtrasController'
+import * as F from '../controllers/pmFilesController'
 
 /**
  * /api/projects — project management. Static paths are registered before the
@@ -49,6 +50,15 @@ projectsRouter.get('/attachments/:id/download', h(T.downloadAttachment))
 projectsRouter.delete('/attachments/:id', h(T.deleteAttachment))
 projectsRouter.post('/extension-requests/:id/decide', h(T.decideExtension))
 
+// Files tab (folders, files, links, Trash) by id
+projectsRouter.get('/files/:id/download', h(F.downloadFile))
+projectsRouter.patch('/files/folders/:id', h(F.updateFolder))
+projectsRouter.delete('/files/folders/:id', h(F.trashFolder))
+projectsRouter.post('/files/trash/:id/restore', h(F.restoreItem))
+projectsRouter.delete('/files/trash/:id', h(F.purgeTrashItem))
+projectsRouter.patch('/files/:id', h(F.updateFile))
+projectsRouter.delete('/files/:id', h(F.trashFile))
+
 // Extras: "waits on", time on a task, repeating tasks
 projectsRouter.get('/tasks/:code/dependencies', h(X.listDependencies))
 projectsRouter.post('/tasks/:code/dependencies', h(X.addDependency))
@@ -75,6 +85,12 @@ projectsRouter.patch('/:key', h(P.updateProject))
 projectsRouter.post('/:key/archive', h(P.archiveProject))
 projectsRouter.get('/:key/board', h(P.getBoard))
 projectsRouter.get('/:key/reviews', h(T.listProjectReviews))
+projectsRouter.get('/:key/files', h(F.listFiles))
+projectsRouter.get('/:key/files/folders', h(F.listAllFolders))
+projectsRouter.get('/:key/files/trash', h(F.listTrash))
+projectsRouter.post('/:key/files/folders', h(F.createFolder))
+projectsRouter.post('/:key/files/links', h(F.addLink))
+projectsRouter.post('/:key/files/upload', raw({ type: () => true, limit: '26mb' }), h(F.uploadFile))
 projectsRouter.get('/:key/members', h(P.listMembers))
 projectsRouter.post('/:key/members', h(P.addMembers))
 projectsRouter.patch('/:key/members/:userId', h(P.updateMember))

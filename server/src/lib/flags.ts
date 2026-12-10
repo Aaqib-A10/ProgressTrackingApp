@@ -139,6 +139,13 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'project-files': {
+    label: 'Projects: Files tab',
+    description: "Each project has its own Files tab: folders, files and links (case studies, proposals, contracts), seen only by the project's members, with a 30-day Trash. Off: the tab is hidden and its files cannot be opened (they stay saved).",
+    default: true,
+    client: true,
+    scope: 'company',
+  },
   'metra-proactive': {
     label: 'Metra speaks first',
     description: "Metra tells people what needs them without being asked (a deal nobody touched, a lead gone quiet, a person with too much overdue work, a number that fell), sends team leads and admins their week every Monday (in Metriq and by email), and shows what it noticed on the dashboard. Off: Metra only answers when asked, as before. Off for 99 Technologies until you want them to have it.",

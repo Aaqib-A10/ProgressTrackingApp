@@ -1,0 +1,421 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { ChevronRight, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Link2, Paperclip, Pencil, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react'
+import { Button } from '../../../components/ui/Button'
+import { Modal } from '../../../components/ui/Modal'
+import { useToast } from '../../../components/ui/Toast'
+import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../components/projects/pmUi'
+import { errMsg, projectsApi, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { cn } from '../../../lib/cn'
+
+/**
+ * The Files tab of a project: its own folders, files and links (case studies, proposals,
+ * contracts), seen only by the project's members. ?folder=<id> in the URL is the open folder, so
+ * a folder can be shared as a link. Files attached to tasks show in "From tasks", read only.
+ */
+
+const MAX_BYTES = 25 * 1024 * 1024
+const TASKS = 'tasks'
+const apiUrl = (u: string) => (import.meta.env.VITE_API_URL ?? '/api') + u.replace(/^\/api/, '')
+
+function TypeIcon({ item, size = 18 }: { item: Pick<PmFileItem, 'kind' | 'ext'>; size?: number }) {
+  if (item.kind === 'LINK') return <Link2 size={size} className="text-teal-600" />
+  if (item.ext === 'pdf') return <FileText size={size} className="text-danger" />
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(item.ext)) return <FileImage size={size} className="text-primary" />
+  if (['xls', 'xlsx', 'csv'].includes(item.ext)) return <FileSpreadsheet size={size} className="text-success" />
+  if (['doc', 'docx', 'txt', 'rtf', 'ppt', 'pptx', 'md'].includes(item.ext)) return <FileText size={size} className="text-primary" />
+  return <FileIcon size={size} className="text-ink-muted" />
+}
+
+type Editing = { kind: 'file'; item: PmFileItem } | { kind: 'folder'; item: PmFolderItem }
+
+export function FilesView({ projectKey }: { projectKey: string }) {
+  const { addToast } = useToast()
+  const [params, setParams] = useSearchParams()
+  const folder = params.get('folder')
+  const [data, setData] = useState<FilesListing | null>(null)
+  const [error, setError] = useState('')
+  const [q, setQ] = useState('')
+  const [search, setSearch] = useState('')
+  const [busy, setBusy] = useState<string>('')
+  const [dragOver, setDragOver] = useState(false)
+  const [newFolder, setNewFolder] = useState(false)
+  const [newLink, setNewLink] = useState(false)
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [moving, setMoving] = useState<Editing | null>(null)
+  const [deleting, setDeleting] = useState<Editing | null>(null)
+  const [preview, setPreview] = useState<PmFileItem | null>(null)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const seq = useRef(0)
+
+  const load = useCallback(async () => {
+    const n = ++seq.current
+    try {
+      const r = await projectsApi.files(projectKey, search ? { q: search } : { folder })
+      if (n === seq.current) { setData(r); setError('') }
+    } catch (e) {
+      if (n !== seq.current) return
+      // The open folder was deleted by someone else: go back to the top.
+      if (folder && /does not exist/.test(errMsg(e))) { openFolder(null); return }
+      setError(errMsg(e, 'Could not load the files'))
+    }
+  }, [projectKey, folder, search]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { load() }, [load])
+  useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t) }, [q])
+
+  function openFolder(id: string | null) {
+    const n = new URLSearchParams(params)
+    if (id) n.set('folder', id); else n.delete('folder')
+    setParams(n, { replace: false })
+    setQ(''); setSearch('')
+  }
+
+  const inTasks = folder === TASKS && !search
+  const canAdd = !!data?.perms.canAdd && !inTasks && !search
+  const here = inTasks ? null : folder
+
+  async function uploadMany(list: File[]) {
+    if (!list.length || !canAdd) return
+    let done = 0
+    for (const f of list) {
+      setBusy(`Uploading ${done + 1} of ${list.length}: ${f.name}`)
+      if (f.size > MAX_BYTES) { addToast({ type: 'error', message: `${f.name} is over 25 MB` }); done++; continue }
+      try { await projectsApi.uploadFile(projectKey, f, here) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
+      done++
+    }
+    setBusy('')
+    await load()
+  }
+
+  async function act(fn: () => Promise<unknown>, ok?: string) {
+    try { await fn(); if (ok) addToast({ type: 'success', message: ok }); await load() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+  }
+
+  if (error) return <p className="rounded-card border border-danger/30 bg-danger/5 p-4 text-body-md text-danger-ink">{error}</p>
+  if (!data) return <div className="h-48 animate-pulse rounded-card bg-slate-100" />
+
+  const empty = !data.folders.length && !data.files.length && !(data.taskFiles && !folder && !search)
+
+  return (
+    <div className="space-y-3">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <nav aria-label="Folder" className="flex min-w-0 flex-wrap items-center gap-1 text-body-md">
+          <button type="button" onClick={() => openFolder(null)} className={cn('rounded px-1 font-medium', data.path.length || search ? 'text-ink-muted hover:text-ink' : 'text-ink')}>Files</button>
+          {!search && data.path.map((p, i) => (
+            <span key={p.id} className="flex items-center gap-1">
+              <ChevronRight size={14} className="text-ink-faint" />
+              <button type="button" onClick={() => openFolder(p.id)} className={cn('max-w-[220px] truncate rounded px-1 font-medium', i === data.path.length - 1 ? 'text-ink' : 'text-ink-muted hover:text-ink')}>{p.name}</button>
+            </span>
+          ))}
+          {search && <span className="flex items-center gap-1"><ChevronRight size={14} className="text-ink-faint" /><span className="font-medium text-ink">Search: "{search}"</span></span>}
+        </nav>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-56">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes and tags" aria-label="Search files" className={cn(fieldCls, 'h-8 pl-8 text-[12.5px]')} />
+            {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"><X size={13} /></button>}
+          </div>
+          {canAdd && <Button size="sm" variant="secondary" leadingIcon={<FolderPlus size={15} />} onClick={() => setNewFolder(true)}>New folder</Button>}
+          {canAdd && <Button size="sm" variant="secondary" leadingIcon={<Link2 size={15} />} onClick={() => setNewLink(true)}>Add link</Button>}
+          {canAdd && <Button size="sm" leadingIcon={<Upload size={15} />} onClick={() => fileInput.current?.click()} disabled={!!busy}>Upload</Button>}
+          <Button size="sm" variant="ghost" leadingIcon={<Trash2 size={15} />} onClick={() => setTrashOpen(true)}>Trash{data.trashCount ? ` (${data.trashCount})` : ''}</Button>
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ''; uploadMany(l) }} />
+        </div>
+      </div>
+
+      {busy && <p className="rounded-lg border border-primary/25 bg-primary/[0.05] px-3 py-2 text-body-sm text-primary-ink">{busy}</p>}
+      {data.project.status !== 'ACTIVE' && <p className="text-body-sm text-ink-muted">This project is archived: its files can be opened, not changed.</p>}
+
+      {/* List (also the drop zone) */}
+      <div
+        onDragOver={(e) => { if (canAdd && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true) } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false) }}
+        onDrop={(e) => { if (!canAdd) return; e.preventDefault(); setDragOver(false); uploadMany(Array.from(e.dataTransfer.files)) }}
+        className={cn('relative overflow-hidden rounded-card border bg-card', dragOver ? 'border-primary ring-[3px] ring-primary/15' : 'border-line')}
+      >
+        {dragOver && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/[0.06] text-body-md font-semibold text-primary-ink"><Upload size={18} className="mr-2" /> Drop to upload here</div>}
+        {empty ? (
+          <div className="flex flex-col items-center gap-2 py-14 text-center">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-ink-muted"><Folder size={20} /></span>
+            <p className="text-body-md font-medium text-ink">{search ? 'Nothing matches that search' : inTasks ? 'No task has a file yet' : folder ? 'This folder is empty' : 'No files yet'}</p>
+            {!search && canAdd && <p className="text-body-sm text-ink-muted">Drag files here, or use Upload. Make folders for case studies, proposals, contracts and designs.</p>}
+            {!search && !canAdd && !inTasks && <p className="text-body-sm text-ink-muted">Files the team saves for this project will appear here.</p>}
+          </div>
+        ) : (
+          <table className="w-full table-fixed text-left text-body-md">
+            <thead className="border-b border-line bg-slate-50 text-[12px] font-medium text-ink-muted">
+              <tr>
+                <th className="px-4 py-2 font-medium">Name</th>
+                <th className="hidden w-48 px-3 py-2 font-medium md:table-cell">{inTasks ? 'Task' : 'Added by'}</th>
+                <th className="hidden w-32 px-3 py-2 font-medium sm:table-cell">Changed</th>
+                <th className="hidden w-20 px-3 py-2 text-right font-medium sm:table-cell">Size</th>
+                <th className="w-36 px-3 py-2"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {!folder && !search && data.taskFiles > 0 && (
+                <tr className="group hover:bg-slate-50">
+                  <td className="px-4 py-2.5" colSpan={5}>
+                    <button type="button" onClick={() => openFolder(TASKS)} className="flex items-center gap-2.5 text-left">
+                      <Paperclip size={18} className="text-ink-muted" />
+                      <span className="font-medium text-ink">From tasks</span>
+                      <span className="text-body-sm text-ink-muted">{data.taskFiles} file{data.taskFiles === 1 ? '' : 's'} attached to tasks</span>
+                    </button>
+                  </td>
+                </tr>
+              )}
+              {data.folders.map((f) => (
+                <tr key={f.id} className="group hover:bg-slate-50">
+                  <td className="px-4 py-2.5">
+                    <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
+                      <Folder size={18} className="shrink-0 fill-amber-200/70 text-amber-500" />
+                      <span className="truncate font-medium text-ink">{f.name}</span>
+                      <span className="shrink-0 text-body-sm text-ink-faint">{f.items} item{f.items === 1 ? '' : 's'}</span>
+                    </button>
+                    {f.location !== undefined && <p className="ml-7 truncate text-body-sm text-ink-muted">in {f.location || 'Files'}</p>}
+                  </td>
+                  <td className="hidden px-3 py-2.5 md:table-cell"><Who person={f.createdBy} /></td>
+                  <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
+                  <td className="hidden px-3 py-2.5 sm:table-cell" />
+                  <td className="px-3 py-2.5">
+                    <Actions>
+                      {f.canEdit && <Act label="Rename" onClick={() => setEditing({ kind: 'folder', item: f })}><Pencil size={15} /></Act>}
+                      {f.canEdit && <Act label="Move" onClick={() => setMoving({ kind: 'folder', item: f })}><FolderInput size={15} /></Act>}
+                      {f.canEdit && <Act label="Delete" onClick={() => setDeleting({ kind: 'folder', item: f })} danger><Trash2 size={15} /></Act>}
+                    </Actions>
+                  </td>
+                </tr>
+              ))}
+              {data.files.map((f) => (
+                <tr key={f.id} className="group hover:bg-slate-50">
+                  <td className="px-4 py-2.5">
+                    <button type="button" onClick={() => (f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
+                      <span className="shrink-0"><TypeIcon item={f} /></span>
+                      <span className="truncate font-medium text-ink">{f.name}</span>
+                    </button>
+                    {(f.description || f.tags.length > 0 || f.location !== undefined) && (
+                      <div className="ml-7 mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink-muted">
+                        {f.location !== undefined && <span className="truncate">in {f.location || 'Files'}</span>}
+                        {f.description && <span className="truncate">{f.description}</span>}
+                        {f.tags.map((t) => <button key={t} type="button" onClick={() => setQ(t)} className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-medium text-ink-muted hover:text-ink">{t}</button>)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="hidden px-3 py-2.5 md:table-cell">{f.task ? <span className="truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
+                  <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
+                  <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : fmtBytes(f.size)}</td>
+                  <td className="px-3 py-2.5">
+                    <Actions>
+                      {f.previewUrl && <Act label="Open" onClick={() => setPreview(f)}><Eye size={15} /></Act>}
+                      {f.downloadUrl && <a href={apiUrl(f.downloadUrl)} title="Download" aria-label={`Download ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Download size={15} /></a>}
+                      {f.kind === 'LINK' && <a href={f.url!} target="_blank" rel="noreferrer noopener" title="Open link" aria-label={`Open ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Link2 size={15} /></a>}
+                      {f.canEdit && <Act label="Details" onClick={() => setEditing({ kind: 'file', item: f })}><Pencil size={15} /></Act>}
+                      {f.canEdit && <Act label="Move" onClick={() => setMoving({ kind: 'file', item: f })}><FolderInput size={15} /></Act>}
+                      {f.canEdit && <Act label="Delete" onClick={() => setDeleting({ kind: 'file', item: f })} danger><Trash2 size={15} /></Act>}
+                    </Actions>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {inTasks && <p className="text-body-sm text-ink-muted">These are the files attached to this project's tasks. Add or remove them in the task itself.</p>}
+
+      {newFolder && <NameDialog title="New folder" label="Folder name" placeholder="e.g. Case studies" onClose={() => setNewFolder(false)} onSave={async (name) => { await projectsApi.createFolder(projectKey, name, here); setNewFolder(false); await load() }} />}
+      {newLink && <LinkDialog onClose={() => setNewLink(false)} onSave={async (b) => { await projectsApi.addLink(projectKey, { ...b, folderId: here }); setNewLink(false); await load() }} />}
+      {editing?.kind === 'folder' && <NameDialog title="Rename folder" label="Folder name" initial={editing.item.name} onClose={() => setEditing(null)} onSave={async (name) => { await projectsApi.updateFolder(editing.item.id, { name }); setEditing(null); await load() }} />}
+      {editing?.kind === 'file' && <DetailsDialog file={editing.item} onClose={() => setEditing(null)} onSave={async (b) => { await projectsApi.updateFile(editing.item.id, b); setEditing(null); await load() }} />}
+      {moving && <MoveDialog projectKey={projectKey} moving={moving} onClose={() => setMoving(null)} onMove={async (to) => {
+        await (moving.kind === 'folder' ? projectsApi.updateFolder(moving.item.id, { parentId: to }) : projectsApi.updateFile(moving.item.id, { folderId: to }))
+        setMoving(null); addToast({ type: 'success', message: `Moved "${moving.item.name}"` }); await load()
+      }} />}
+      {deleting && (
+        <Modal open onClose={() => setDeleting(null)} title={`Delete "${deleting.item.name}"?`} size="sm" footer={<><Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button><Button variant="danger" onClick={() => { const d = deleting; setDeleting(null); act(() => (d.kind === 'folder' ? projectsApi.trashFolder(d.item.id) : projectsApi.trashFile(d.item.id)), `"${d.item.name}" moved to the Trash`) }}>Move to Trash</Button></>}>
+          <p className="text-body-md text-ink">{deleting.kind === 'folder' ? 'The folder and everything in it go to the Trash.' : 'It goes to the Trash.'} It can be put back for 30 days, then it is deleted for good.</p>
+        </Modal>
+      )}
+      {preview && <PreviewDialog file={preview} onClose={() => setPreview(null)} />}
+      {trashOpen && <TrashDialog projectKey={projectKey} onClose={() => setTrashOpen(false)} onChanged={load} />}
+    </div>
+  )
+}
+
+function Who({ person }: { person: { id: string; name: string } }) {
+  return <span className="flex min-w-0 items-center gap-2 text-body-sm text-ink-muted"><PersonAvatar person={person} size={20} /><span className="truncate">{person.name}</span></span>
+}
+function Actions({ children }: { children: React.ReactNode }) {
+  return <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">{children}</div>
+}
+function Act({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {
+  return <button type="button" onClick={onClick} title={label} aria-label={label} className={cn('flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100', danger ? 'hover:text-danger-ink' : 'hover:text-ink')}>{children}</button>
+}
+
+function useSaving(addToastFallback = 'Could not save') {
+  const { addToast } = useToast()
+  const [saving, setSaving] = useState(false)
+  const run = async (fn: () => Promise<void>) => {
+    setSaving(true)
+    try { await fn() } catch (e) { addToast({ type: 'error', message: errMsg(e, addToastFallback) }) } finally { setSaving(false) }
+  }
+  return { saving, run }
+}
+
+function NameDialog({ title, label, placeholder, initial = '', onClose, onSave }: { title: string; label: string; placeholder?: string; initial?: string; onClose: () => void; onSave: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(initial)
+  const { saving, run } = useSaving()
+  const submit = () => name.trim() && run(() => onSave(name.trim()))
+  return (
+    <Modal open onClose={onClose} title={title} size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit} disabled={!name.trim() || saving}>Save</Button></>}>
+      <label className="block text-body-sm font-medium text-ink">{label}
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={placeholder} maxLength={120} className={cn(fieldCls, 'mt-1.5')} />
+      </label>
+    </Modal>
+  )
+}
+
+function LinkDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: { url: string; name?: string; description?: string }) => Promise<void> }) {
+  const [url, setUrl] = useState('')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const { saving, run } = useSaving()
+  const ok = /^https?:\/\/\S+\.\S+/i.test(url.trim())
+  return (
+    <Modal open onClose={onClose} title="Add a link" size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => run(() => onSave({ url: url.trim(), name: name.trim() || undefined, description: description.trim() || undefined }))} disabled={!ok || saving}>Add link</Button></>}>
+      <div className="space-y-3">
+        <label className="block text-body-sm font-medium text-ink">Web address
+          <input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://drive.google.com/..." className={cn(fieldCls, 'mt-1.5')} />
+        </label>
+        <label className="block text-body-sm font-medium text-ink">Name <span className="font-normal text-ink-muted">(optional)</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Figma design" maxLength={200} className={cn(fieldCls, 'mt-1.5')} />
+        </label>
+        <label className="block text-body-sm font-medium text-ink">Note <span className="font-normal text-ink-muted">(optional)</span>
+          <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} className={cn(fieldCls, 'mt-1.5')} />
+        </label>
+      </div>
+    </Modal>
+  )
+}
+
+function DetailsDialog({ file, onClose, onSave }: { file: PmFileItem; onClose: () => void; onSave: (b: { name: string; description: string | null; tags: string[]; url?: string }) => Promise<void> }) {
+  const [name, setName] = useState(file.name)
+  const [description, setDescription] = useState(file.description ?? '')
+  const [tags, setTags] = useState(file.tags.join(', '))
+  const [url, setUrl] = useState(file.url ?? '')
+  const { saving, run } = useSaving()
+  const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 20)
+  return (
+    <Modal open onClose={onClose} title="Details" size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => run(() => onSave({ name: name.trim(), description: description.trim() || null, tags: tagList, ...(file.kind === 'LINK' ? { url: url.trim() } : {}) }))} disabled={!name.trim() || saving}>Save</Button></>}>
+      <div className="space-y-3">
+        <label className="block text-body-sm font-medium text-ink">Name
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={200} className={cn(fieldCls, 'mt-1.5')} />
+        </label>
+        {file.kind === 'LINK' && (
+          <label className="block text-body-sm font-medium text-ink">Web address
+            <input value={url} onChange={(e) => setUrl(e.target.value)} className={cn(fieldCls, 'mt-1.5')} />
+          </label>
+        )}
+        <label className="block text-body-sm font-medium text-ink">Note
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} placeholder="What it is, for whom, which version" className={cn(fieldCls, 'mt-1.5 h-auto py-2')} />
+        </label>
+        <label className="block text-body-sm font-medium text-ink">Tags <span className="font-normal text-ink-muted">(separated by commas)</span>
+          <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="case study, recycling, 2026" className={cn(fieldCls, 'mt-1.5')} />
+        </label>
+        <p className="text-body-sm text-ink-muted">Added by {file.uploadedBy.name}, {fmtDateTime(file.createdAt)}{file.kind === 'FILE' ? ` · ${fmtBytes(file.size)}` : ''}</p>
+      </div>
+    </Modal>
+  )
+}
+
+function MoveDialog({ projectKey, moving, onClose, onMove }: { projectKey: string; moving: Editing; onClose: () => void; onMove: (to: string | null) => Promise<void> }) {
+  const [folders, setFolders] = useState<{ id: string; name: string; parentId: string | null }[] | null>(null)
+  const [to, setTo] = useState<string | null>(moving.kind === 'file' ? moving.item.folderId : moving.item.parentId)
+  const { saving, run } = useSaving('Could not move')
+  useEffect(() => { projectsApi.allFolders(projectKey).then((r) => setFolders(r.folders)).catch(() => setFolders([])) }, [projectKey])
+  // The folder tree, flattened with depth; a folder cannot go inside itself.
+  const rows = useMemo(() => {
+    if (!folders) return []
+    const kids = new Map<string | null, typeof folders>()
+    for (const f of folders) kids.set(f.parentId, [...(kids.get(f.parentId) ?? []), f])
+    const out: { id: string; name: string; depth: number }[] = []
+    const walk = (parent: string | null, depth: number) => {
+      for (const f of kids.get(parent) ?? []) {
+        if (moving.kind === 'folder' && f.id === moving.item.id) continue
+        out.push({ id: f.id, name: f.name, depth }); walk(f.id, depth + 1)
+      }
+    }
+    walk(null, 0)
+    return out
+  }, [folders, moving])
+  const current = moving.kind === 'file' ? moving.item.folderId : moving.item.parentId
+  return (
+    <Modal open onClose={onClose} title={`Move "${moving.item.name}"`} size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => run(() => onMove(to))} disabled={saving || to === current}>Move here</Button></>}>
+      {!folders ? <div className="h-24 animate-pulse rounded-lg bg-slate-100" /> : (
+        <ul className="max-h-72 space-y-0.5 overflow-y-auto">
+          {[{ id: null as string | null, name: 'Files (the top)', depth: 0 }, ...rows.map((r) => ({ ...r, depth: r.depth + 1 }))].map((r) => (
+            <li key={r.id ?? 'top'}>
+              <button type="button" onClick={() => setTo(r.id)} style={{ paddingLeft: 8 + r.depth * 16 }} className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-body-md', to === r.id ? 'bg-primary/[0.08] font-medium text-primary-ink' : 'text-ink hover:bg-slate-50')}>
+                <Folder size={15} className="shrink-0 text-amber-500" /><span className="truncate">{r.name}</span>{r.id === current && <span className="ml-auto text-body-sm text-ink-faint">now here</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  )
+}
+
+function PreviewDialog({ file, onClose }: { file: PmFileItem; onClose: () => void }) {
+  const src = apiUrl(file.previewUrl!)
+  const image = file.ext !== 'pdf'
+  return (
+    <Modal open onClose={onClose} title={file.name} size="xl" footer={<><a href={apiUrl(file.downloadUrl!)} className="inline-flex h-9 items-center gap-1.5 rounded-btn border border-line bg-card px-3 text-body-md font-medium text-ink shadow-xs hover:bg-slate-50"><Download size={15} /> Download</a><Button onClick={onClose}>Close</Button></>}>
+      {image
+        ? <img src={src} alt={file.name} className="mx-auto max-h-[70vh] max-w-full rounded-lg object-contain" />
+        : <iframe src={src} title={file.name} className="h-[70vh] w-full rounded-lg border border-line" />}
+    </Modal>
+  )
+}
+
+function TrashDialog({ projectKey, onClose, onChanged }: { projectKey: string; onClose: () => void; onChanged: () => void }) {
+  const { addToast } = useToast()
+  const [data, setData] = useState<{ items: TrashItem[]; days: number } | null>(null)
+  const [confirm, setConfirm] = useState<TrashItem | null>(null)
+  const load = useCallback(() => projectsApi.trash(projectKey).then(setData).catch((e) => addToast({ type: 'error', message: errMsg(e) })), [projectKey, addToast])
+  useEffect(() => { load() }, [load])
+  async function act(fn: () => Promise<unknown>, ok: string) {
+    try { await fn(); addToast({ type: 'success', message: ok }); await load(); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+  }
+  return (
+    <Modal open onClose={onClose} title="Trash" size="lg" footer={<Button onClick={onClose}>Close</Button>}>
+      {!data ? <div className="h-24 animate-pulse rounded-lg bg-slate-100" /> : data.items.length === 0 ? (
+        <p className="py-8 text-center text-body-md text-ink-muted">The Trash is empty. Deleted files stay here for {data.days} days.</p>
+      ) : (
+        <>
+          <p className="mb-3 text-body-sm text-ink-muted">Deleted files and folders stay here for {data.days} days, then they are deleted for good.</p>
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {data.items.map((t) => (
+              <li key={t.id} className="flex items-center gap-3 px-3 py-2.5">
+                {t.kind === 'FOLDER' ? <Folder size={18} className="shrink-0 text-amber-500" /> : t.kind === 'LINK' ? <Link2 size={18} className="shrink-0 text-teal-600" /> : <FileIcon size={18} className="shrink-0 text-ink-muted" />}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body-md font-medium text-ink">{t.name}{t.inside > 0 && <span className="font-normal text-ink-muted"> · with {t.inside} item{t.inside === 1 ? '' : 's'} inside</span>}</p>
+                  <p className="text-body-sm text-ink-muted">Deleted {fmtAgo(t.deletedAt)}{t.deletedBy ? ` by ${t.deletedBy.name}` : ''} · gone for good in {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'}</p>
+                </div>
+                {t.canRestore && <Button size="sm" variant="secondary" leadingIcon={<RotateCcw size={14} />} onClick={() => act(() => projectsApi.restoreTrash(t.id), `"${t.name}" is back`)}>Put back</Button>}
+                {t.canPurge && <Button size="sm" variant="ghost" onClick={() => setConfirm(t)}>Delete for good</Button>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {confirm && (
+        <Modal open onClose={() => setConfirm(null)} title={`Delete "${confirm.name}" for good?`} size="sm" footer={<><Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button><Button variant="danger" onClick={() => { const c = confirm; setConfirm(null); act(() => projectsApi.purgeTrash(c.id), `"${c.name}" deleted for good`) }}>Delete for good</Button></>}>
+          <p className="text-body-md text-ink">{confirm.kind === 'FOLDER' ? 'The folder and everything in it are' : 'It is'} removed from the server. This cannot be undone.</p>
+        </Modal>
+      )}
+    </Modal>
+  )
+}

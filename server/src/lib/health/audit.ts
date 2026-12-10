@@ -305,11 +305,27 @@ async function dataChecks(): Promise<CheckRow[]> {
       return { category: C, name: 'Check-ins left open', result: n ? 'WARN' : 'PASS', detail: n ? `${n} check-in${n === 1 ? '' : 's'} open for over 24 hours` : 'None open over 24 hours' }
     }),
     ...await safe(C, 'Project files on disk', async () => {
-      const files = await prisma.pmAttachment.findMany({ orderBy: { createdAt: 'desc' }, take: 200, select: { storedName: true, originalName: true } })
+      const files = await prisma.pmAttachment.findMany({ orderBy: { createdAt: 'desc' }, take: 200, select: { storedName: true, originalName: true, createdAt: true } })
       const dir = path.resolve('uploads', 'projects')
-      const missing: string[] = []
-      for (const f of files) { try { await fs.access(path.join(dir, f.storedName)) } catch { missing.push(f.originalName) } }
-      return { category: C, name: 'Project files on disk', result: missing.length ? 'WARN' : 'PASS', detail: missing.length ? `${missing.length} of the last ${files.length} files are missing, e.g. ${missing.slice(0, 2).join(', ')}` : `Last ${files.length} files all present` }
+      // The nightly backup's copy (scripts/backup-db.sh): is a missing file still there?
+      const mirror = path.join(os.homedir(), 'backups', 'pulsetrack', 'uploads-mirror', 'projects')
+      const missing: { name: string; at: Date; inBackup: boolean }[] = []
+      for (const f of files) {
+        try { await fs.access(path.join(dir, f.storedName)) } catch {
+          const inBackup = await fs.access(path.join(mirror, f.storedName)).then(() => true, () => false)
+          missing.push({ name: f.originalName, at: f.createdAt, inBackup })
+        }
+      }
+      const day = (d: Date) => d.toISOString().slice(0, 10)
+      const when = missing.length ? ` (uploaded ${day(missing.at(-1)!.at)} to ${day(missing[0].at)})` : ''
+      const backed = missing.filter((m) => m.inBackup).length
+      return { category: C, name: 'Project files on disk', result: missing.length ? 'WARN' : 'PASS', detail: missing.length ? `${missing.length} of the last ${files.length} task files are missing from ${dir}${when}, e.g. ${missing.slice(0, 2).map((m) => m.name).join(', ')}; ${backed} of them are in the nightly backup copy` : `Last ${files.length} files all present` }
+    }),
+    ...await safe(C, 'Uploads are in the backup', async () => {
+      // scripts/backup-db.sh copies <app>/server/uploads. The app saves in "uploads" under the folder it was started from.
+      const used = path.resolve('uploads')
+      const backedUp = path.resolve(__dirname, '..', '..', '..', 'uploads')
+      return { category: C, name: 'Uploads are in the backup', result: used === backedUp ? 'PASS' : 'WARN', detail: used === backedUp ? `Files are saved in ${used}, the folder the nightly backup copies` : `Files are saved in ${used}, but the nightly backup copies ${backedUp}: the server was started from another folder` }
     }),
     ...await safe(C, 'People without a department', async () => {
       const n = await prisma.user.count({ where: { isActive: true, status: 'ACTIVE', role: { in: ['MEMBER', 'TEAM_LEAD', 'SUB_DEPT_LEAD'] }, departmentId: null } })

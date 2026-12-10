@@ -51,14 +51,15 @@ const thisMonth = () => new Date().toISOString().slice(0, 7)
 /** Bytes of files a company keeps (tasks, chat, documents, entries, call recordings). */
 export async function storageBytes(companyId: string): Promise<number> {
   const where = { companyId }
-  const [a, b, c, d, e] = await Promise.all([
+  const [a, b, c, d, e, f] = await Promise.all([
     prisma.pmAttachment.aggregate({ where, _sum: { size: true } }),
     prisma.entryAttachment.aggregate({ where, _sum: { size: true } }),
     prisma.chatMessage.aggregate({ where, _sum: { fileSize: true } }),
     prisma.savedDoc.aggregate({ where, _sum: { fileSize: true } }),
     prisma.callRecording.aggregate({ where, _sum: { size: true } }),
+    prisma.pmFile.aggregate({ where, _sum: { size: true } }), // a project's Files tab (the Trash counts until it is emptied)
   ])
-  return (a._sum.size ?? 0) + (b._sum.size ?? 0) + (c._sum.fileSize ?? 0) + (d._sum.fileSize ?? 0) + (e._sum.size ?? 0)
+  return (a._sum.size ?? 0) + (b._sum.size ?? 0) + (c._sum.fileSize ?? 0) + (d._sum.fileSize ?? 0) + (e._sum.size ?? 0) + (f._sum.size ?? 0)
 }
 
 export async function aiSecondsThisMonth(companyId: string): Promise<number> {

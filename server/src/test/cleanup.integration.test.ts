@@ -23,7 +23,7 @@ describe('nightly cleanup', () => {
     await mk(new Date(Date.now() - 70 * DAY), 'ancient')
     await mk(recent, 'fresh')
     const r = await runCleanup()
-    expect(r).toEqual({ reminders: 1, notifications: 1 })
+    expect(r).toEqual({ reminders: 1, notifications: 1, trash: 0 })
     expect(await prisma.attendanceReminder.count()).toBe(1)
     const n = await prisma.notification.findMany({ orderBy: { createdAt: 'asc' } })
     expect(n.map((x) => [x.title, !!x.readAt])).toEqual([['ancient', true], ['fresh', false]])
