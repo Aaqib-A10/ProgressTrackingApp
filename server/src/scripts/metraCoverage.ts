@@ -119,6 +119,7 @@ const NOT_DATA: Record<string, string> = {
   '/api/projects/notification-prefs': "a person's own notification settings",
   '/api/projects/users': 'the people picker of a form',
   '/api/projects/reports/export.csv': 'a file to download',
+  '/api/projects/reports/progress.csv': 'a file to download',
   '/api/projects/tasks/:code/brief': 'the same ticket written out as a brief for Claude',
   '/api/projects/attachments/:id/download': 'a file to download',
   '/api/projects/files/:id/download': 'a project file to download; Metra reads project files through PM_FILE',

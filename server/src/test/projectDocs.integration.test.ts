@@ -197,6 +197,30 @@ describe('project documents', () => {
     expect((await notes(w.itadLead, 'FILE_REVIEWED')).at(-1)!.title).toContain('live')
   })
 
+  it('"Approve changes": an approved document that was edited is approved again as it is now, by an admin only', async () => {
+    const made = (await post(w.itadMember, `/api/projects/${K}/docs`, { name: 'Approve twice' }).expect(201)).body.file.id as string
+    const write = async (text: string) => {
+      const etag = (await get(w.itadMember, `/api/projects/files/${made}/doc`).expect(200)).body.doc.etag
+      await request(app).put(`/api/projects/files/${made}/doc`).set(...auth(w.itadMember)).send({ content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }, base: etag, force: true }).expect(200)
+    }
+    await write('The first text of the page.')
+    await post(w.itadMember, `/api/projects/files/${made}/status`, { status: 'IN_REVIEW' }).expect(200)
+    const first = (await post(w.itadLead, `/api/projects/files/${made}/status`, { status: 'APPROVED' }).expect(200)).body.file
+    expect(first.doc).toMatchObject({ changedSinceApproval: false })
+    // Approving again with nothing changed does nothing (no second line in the history).
+    await post(w.itadLead, `/api/projects/files/${made}/status`, { status: 'APPROVED' }).expect(200)
+    expect(await prisma.pmFileEvent.count({ where: { fileId: made, type: 'APPROVED' } })).toBe(1)
+    await write('The first text of the page, with a second sentence added after approval.')
+    const edited = (await get(w.itadLead, `/api/projects/files/${made}/doc`).expect(200)).body.file
+    expect(edited).toMatchObject({ status: 'APPROVED', doc: { changedSinceApproval: true } })
+    // The writer cannot approve their own change.
+    await post(w.itadMember, `/api/projects/files/${made}/status`, { status: 'APPROVED' }).expect(403)
+    const again = (await post(w.itadLead, `/api/projects/files/${made}/status`, { status: 'APPROVED', note: 'Fine' }).expect(200)).body.file
+    expect(again).toMatchObject({ status: 'APPROVED', approvedBy: { id: w.itadLead.id }, doc: { changedSinceApproval: false, approvedRevision: again.doc.revision } })
+    expect(await prisma.pmFileEvent.count({ where: { fileId: made, type: 'APPROVED' } })).toBe(2)
+    await request(app).delete(`/api/projects/files/${made}`).set(...auth(w.itadLead)).expect(204)
+  })
+
   it('the history of the file says who did what', async () => {
     const ev = (await get(w.inventoryMember, `/api/projects/files/${id}/events`).expect(200)).body.events
     const types = ev.map((e: { type: string }) => e.type).reverse()

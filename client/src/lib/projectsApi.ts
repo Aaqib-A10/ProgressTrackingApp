@@ -376,6 +376,42 @@ export const projectsApi = {
     const p = new URLSearchParams({ type, ...Object.fromEntries(Object.entries(q).filter(([, v]) => !!v)) })
     return `${import.meta.env.VITE_API_URL ?? '/api'}/projects/reports/export.csv?${p}`
   },
+  /** What got done in a period: by person, project and section (a member gets only their own). */
+  progress: (q: ProgressQuery) => {
+    const p = new URLSearchParams(Object.entries(q).filter(([, v]) => !!v) as [string, string][])
+    return api.get<ProgressData>(`/projects/reports/progress?${p}`)
+  },
+  progressCsvUrl: (type: 'people' | 'projects' | 'sections' | 'published' | 'approved' | 'tasks', q: ProgressQuery) => {
+    const p = new URLSearchParams({ type, ...Object.fromEntries(Object.entries(q).filter(([, v]) => !!v)) })
+    return `${import.meta.env.VITE_API_URL ?? '/api'}/projects/reports/progress.csv?${p}`
+  },
+}
+
+export interface ProgressQuery { from?: string; to?: string; project?: string; person?: string }
+export interface ProgressTotals { tasksDone: number; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number }
+export interface ProgressPerson { userId: string; name: string; open: number; overdue: number; tasksDone: number; onTimeRate: number | null; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number; reviews: number }
+export interface ProgressPage { fileId: string | null; name: string; kind: string; project: { key: string; name: string }; section: string | null; writer: { id: string; name: string } | null; by: { id: string; name: string }; at: string }
+export interface ProgressTask { code: string; title: string; project: { key: string; name: string }; assignees: { id: string; name: string }[]; completedAt: string; dueAt: string | null; onTime: boolean | null }
+export interface ProgressData {
+  from: string; to: string; prevFrom: string; prevTo: string
+  /** True for someone who runs no project: they see only their own work. */
+  own: boolean
+  person: string | null
+  projects: { key: string; name: string }[]
+  people: { id: string; name: string }[]
+  totals: ProgressTotals
+  /** The same days just before, to say up or down (words are not compared). */
+  prev: ProgressTotals
+  onTimeRate: number | null
+  bucket: 'day' | 'week' | 'month'
+  series: { start: string; label: string; tasksDone: number; docsApproved: number; docsLive: number }[]
+  byPerson: ProgressPerson[]
+  byProject: { key: string; name: string; color: string; tasksDone: number; minutes: number; docsStarted: number; docsApproved: number; docsLive: number }[]
+  bySection: { project: string; projectName: string; section: string; started: number; approved: number; live: number }[]
+  published: ProgressPage[]
+  approved: ProgressPage[]
+  tasks: ProgressTask[]
+  wordsPartial: boolean
 }
 
 export interface MetricsSummary { open: number; overdue: number; completed: number; completedWithDue: number; completedOnTime: number; onTimeRate: number | null; avgDaysLate: number | null }

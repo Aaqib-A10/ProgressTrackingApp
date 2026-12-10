@@ -307,12 +307,12 @@ export const MORE: Entry[] = [
         if (!mine.body) return { error: all.error }
         const m = mine.body.metrics
         return {
-          ...loose([{ person: ctx.me.name, open: m.open, overdue: m.overdue, completed: m.completed, completedOnTime: m.completedOnTime, completedWithDueDate: m.completedWithDue, onTime: m.onTimeRate != null ? pct(m.onTimeRate) : '' }], ['person', 'people'], { people: ['person'] }),
+          ...loose([{ person: ctx.me.name, open: m.open, overdue: m.overdue, completed: m.completed, completedOnTime: m.completedOnTime, completedWithDueDate: m.completedWithDue, onTime: m.onTimeRate != null ? `${m.onTimeRate}%` : '' }], ['person', 'people'], { people: ['person'] }),
           dated: true, head: [`The dashboard of all projects is for project admins, so these are ${ctx.me.name}'s own task numbers across their projects ("completed" counts the last 30 days unless dates were given; open and overdue are as of now).`],
         }
       }
       const o = all.body
-      const tot = (t: Tot) => `open ${t.open}, overdue ${t.overdue}, completed ${t.completed}${t.completedWithDue ? ` (${t.completedOnTime} of the ${t.completedWithDue} with a due date were on time${t.onTimeRate != null ? `, ${pct(t.onTimeRate)}` : ''}${t.avgDaysLate != null ? `; late ones were ${Math.round(t.avgDaysLate * 10) / 10} days late on average` : ''})` : ''}`
+      const tot = (t: Tot) => `open ${t.open}, overdue ${t.overdue}, completed ${t.completed}${t.completedWithDue ? ` (${t.completedOnTime} of the ${t.completedWithDue} with a due date were on time${t.onTimeRate != null ? `, ${t.onTimeRate}%` : ''}${t.avgDaysLate != null ? `; late ones were ${Math.round(t.avgDaysLate * 10) / 10} days late on average` : ''})` : ''}`
       return {
         ...loose(o.byProject.map((p) => ({ project: `${p.key} ${p.name}`, open: p.open, inProgress: p.inProgress, overdue: p.overdue, done: p.done })), ['project', 'projects'], { sums: ['open', 'inProgress', 'overdue', 'done'] }),
         dated: true,
@@ -327,6 +327,50 @@ export const MORE: Entry[] = [
     },
     table: dyn(['project', 'projects']),
     tip: 'The tickets themselves are read with list_projects and list_project_tickets.',
+  },
+  {
+    key: 'projects.progress', label: 'Projects progress', area: 'Projects', app: '/app/projects/dashboard?view=progress',
+    about: 'What got done in the projects in a period (the last 30 days unless dates are given): for each person the tasks they finished, the time they logged on tasks, and the pages they wrote (blogs, case studies, site pages): started, sent for approval, approved, sent back and published, the words they wrote and the reviews they did; the same per project and per section of content; and the pages published and approved by name. A project admin sees everyone in their projects; anyone else sees their own work.',
+    says: ['projects progress', 'project progress', 'progress of the project', 'progress in projects', 'weekly project progress', 'content progress', 'how many blogs', 'blogs published', 'blog published', 'pages published', 'pages approved', 'pages written', 'content published', 'case studies published', 'published this week', 'published this month', 'who wrote', 'who published', 'who approved', 'tasks finished per person', 'tasks finished this week', 'time logged per person', 'words written', 'kitne blogs publish hue', 'kitne pages publish hue', 'project mein kitna kaam hua'],
+    who: everyone, takes: ['from_to'],
+    blocks: ['projects'], apis: ['/api/projects/reports/progress'], models: ['PmFileEvent', 'PmDocRevision', 'PmTimeEntry'],
+    async load(ctx, a) {
+      type Tot = { tasksDone: number; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number }
+      type Page = { name: string; project: { key: string; name: string }; section: string | null; writer: { name: string } | null; by: { name: string }; at: string }
+      type Prog = {
+        from: string; to: string; prevFrom: string; prevTo: string; own: boolean; totals: Tot; prev: Tot; onTimeRate: number | null; wordsPartial: boolean
+        byPerson: (Tot & { name: string; open: number; overdue: number; onTimeRate: number | null; reviews: number })[]
+        byProject: { key: string; name: string; tasksDone: number; minutes: number; docsStarted: number; docsApproved: number; docsLive: number }[]
+        bySection: { project: string; projectName: string; section: string; started: number; approved: number; live: number }[]
+        published: Page[]; approved: Page[]
+      }
+      const q: Record<string, string> = { ...(ymd(a.from) ? { from: ymd(a.from) } : {}), ...(ymd(a.to) ? { to: ymd(a.to) } : {}) }
+      const r = await get<Prog>(ctx, '/api/projects/reports/progress', q)
+      if (r.error !== undefined) return { error: r.error }
+      const o = r.body
+      const day = (iso: string) => DateTime.fromISO(iso, { zone: ctx.zone }).toISODate() ?? iso.slice(0, 10)
+      const page = (x: Page, verb: string) => `"${x.name}" (${x.project.name}${x.section ? `, ${x.section}` : ''}; written by ${x.writer?.name.trim() || 'someone no longer there'}; ${verb} by ${x.by.name.trim()} on ${day(x.at)})`
+      const tot = (t: Tot) => `tasks finished ${t.tasksDone}, tasks made ${t.tasksCreated}, time logged ${hours(t.minutes) || '0'}, pages started ${t.docsStarted}, sent for approval ${t.docsSent}, approved ${t.docsApproved}, sent back for changes ${t.docsSentBack}, published ${t.docsLive}`
+      const rows = o.byPerson.map((p) => ({
+        person: p.name.trim(), tasksFinished: p.tasksDone, onTime: p.onTimeRate != null ? `${p.onTimeRate}%` : '', tasksMade: p.tasksCreated, openNow: p.open, overdueNow: p.overdue,
+        minutesLogged: p.minutes, timeLogged: hours(p.minutes), pagesStarted: p.docsStarted, sentForApproval: p.docsSent, pagesApproved: p.docsApproved, sentBack: p.docsSentBack, pagesPublished: p.docsLive, wordsWritten: p.words, reviewsDone: p.reviews,
+      }))
+      return {
+        ...loose(rows, ['person', 'people'], { people: ['person'], sums: ['tasksFinished', 'minutesLogged', 'pagesStarted', 'pagesApproved', 'pagesPublished', 'wordsWritten'] }),
+        dated: true,
+        head: [
+          `From ${o.from} to ${o.to}${o.own ? ` (${ctx.me.name} runs no project, so these are their own numbers only)` : ''}. A page counts for whoever wrote it; "reviews" are pages a person approved or sent back. A page approved or published twice in the period counts once. Open and overdue are as of now.`,
+          `In total: ${tot(o.totals)}, words written ${o.totals.words}${o.wordsPartial ? ' or more' : ''}${o.onTimeRate != null ? `, tasks finished on time ${o.onTimeRate}%` : ''}.`,
+          `The same number of days before (${o.prevFrom} to ${o.prevTo}): ${tot(o.prev)}.`,
+          o.byProject.length ? `Per project: ${o.byProject.map((p) => `${p.key} ${p.name}: tasks finished ${p.tasksDone}, time ${hours(p.minutes) || '0'}, pages started ${p.docsStarted}, approved ${p.docsApproved}, published ${p.docsLive}`).join(' | ')}.` : '',
+          o.bySection.length ? `Per section of content: ${o.bySection.map((x) => `${x.section} (${x.projectName}): started ${x.started}, approved ${x.approved}, published ${x.live}`).join(' | ')}.` : 'No pages were started, approved or published in these days.',
+          o.published.length ? `Published (${o.published.length}): ${o.published.slice(0, 40).map((x) => page(x, 'put live')).join('; ')}${o.published.length > 40 ? '; and more' : ''}.` : '',
+          o.approved.length ? `Approved (${o.approved.length}): ${o.approved.slice(0, 40).map((x) => page(x, 'approved')).join('; ')}${o.approved.length > 40 ? '; and more' : ''}.` : '',
+        ].filter(Boolean),
+      }
+    },
+    table: dyn(['person', 'people']),
+    tip: 'For other days pass from and to (YYYY-MM-DD). One page with its text, status and who has it is found with search (Project files); the tasks themselves with list_project_tickets.',
   },
   {
     key: 'projects.reviews', label: 'Project reviews', area: 'Projects', app: '/app/projects',

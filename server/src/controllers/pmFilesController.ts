@@ -185,7 +185,9 @@ const nameOf = async (id: string): Promise<string> => (await prisma.user.findUni
 
 /** Change where a file stands (after the checks), tell the people it concerns, and write it down. */
 export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null): Promise<void> {
-  if ((status ?? null) === file.status) return
+  // "Approve changes": an approved document whose text changed is approved again as it stands now.
+  const again = status === 'APPROVED' && file.status === 'APPROVED' && file.kind === 'DOC' && !!file.doc && file.doc.approvedRevision !== file.doc.revision
+  if ((status ?? null) === file.status && !again) return
   const choices = statusChoices(a, file)
   const allowed = status ? choices.includes(status) : choices.length > 0 && (!NEEDS_ADMIN.has(file.status ?? '') || mayApprove(a, file))
   if (!allowed) {

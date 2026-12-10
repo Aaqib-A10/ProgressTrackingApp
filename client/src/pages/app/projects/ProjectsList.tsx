@@ -71,9 +71,13 @@ export default function ProjectsList() {
               <FolderOpen size={14} /> Shared with me
             </Link>
           )}
-          {isAdminSomewhere && (
+          {isAdminSomewhere ? (
             <Link to="/app/projects/dashboard" className="inline-flex h-7 items-center gap-1.5 rounded-btn border border-line bg-card px-2.5 text-[12.5px] font-medium text-ink shadow-xs hover:border-line-strong hover:bg-slate-50">
               <LayoutDashboard size={14} /> Dashboard
+            </Link>
+          ) : (data?.projects.length ?? 0) > 0 && (
+            <Link to="/app/projects/dashboard?view=progress" className="inline-flex h-7 items-center gap-1.5 rounded-btn border border-line bg-card px-2.5 text-[12.5px] font-medium text-ink shadow-xs hover:border-line-strong hover:bg-slate-50" title="What you finished this week, this month or in any period">
+              <LayoutDashboard size={14} /> My progress
             </Link>
           )}
           {data?.canCreate && <Button size="sm" leadingIcon={<Plus size={15} />} onClick={() => setCreating(true)}>New project</Button>}

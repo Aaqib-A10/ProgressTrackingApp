@@ -12,7 +12,7 @@ content inside Metriq in our own editor; bring the old sheet and docs in; and cl
 | 1 | Documents: the editor, saving, history, "what changed", Word in and out | built (11 Dec), not live yet |
 | 2 | Content tab (the sheet's replacement), approval and hand-over, notifications, comments | built (11 Dec), not live yet |
 | 3 | Import: a Google Sheet link with its docs, Google Doc links, Excel and Word files | built (11 Dec), not live yet |
-| 4 | Progress reports: one person or one project over any period | not started |
+| 4 | Progress reports: one person or one project over any period | built (11 Dec), not live yet |
 | 5 | Tasks like Jira: type, story points, subtasks, sprints, user story layout, board look | not started |
 | 6 | Testing everything and speed | not started |
 
@@ -27,6 +27,15 @@ What is built so far (switch `project-docs`, on for everyone; migration `2026121
 - **Metra** reads a document's words, status, approver, who has it and its meta title (source PM_FILE).
 - **Tests**: 21 unit (docs, import) and 19 integration tests; the full run of 11 Dec: 366 unit, 725 of 728 integration (the 3 are the two known flaky ones and one timing check that passes when run alone).
 - **Checked on screen** with a stand-in server (typing, saving, lock and conflict banners, the four panels, the approval steps, find and replace, tables, the Content tab, the import of the real sheet). Not yet clicked through signed in against the real local server.
+
+Stage 4, the progress report (no switch: it is part of Projects, which everyone has; no database change):
+
+- **Where**: Projects Dashboard, the new **Progress** tab (`/app/projects/dashboard?view=progress`). Someone who runs no project gets a **My progress** button on the Projects page and sees only their own work.
+- **What**: for this week, last week, this month, last month, the last 30 days or any dates: tasks finished (and how many on time), time logged, pages started, sent for approval, approved, sent back and published, words written, reviews done. For everyone, one person (click a name) or one project. Arrows compare with the same number of days before. A chart over the period, a table per person, per project and per section of content ("Blogs: 3 published"), and the lists behind the numbers (pages published, pages approved, tasks finished). Every table downloads as CSV.
+- **How it counts**: a page counts for whoever wrote it, once per step in the period; reviews count for whoever approved it or sent it back; pages brought in from old files are not "started" by anyone. Read from what happened (`PmFileEvent`, `PmTask`, `PmTimeEntry`, `PmDocRevision`); nobody types a number.
+- **Metra** reads it as the data set `projects.progress` ("how many blogs did we publish this month", "what did Sana finish last week").
+- **Fixed on the way**: "Approve changes" on a document that was edited after approval did nothing (the status was already Approved); it now approves the text as it stands. Metra said the projects on time rate a hundred times too high ("8570%"); it says "85.7%" now.
+- **Tests**: 7 integration tests (`projectProgress`), 1 more in `projectDocs` (20 now); Metra's 101 unit tests pass.
 
 ## 1. What is wrong today (from the sheet and the docs themselves)
 

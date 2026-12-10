@@ -28,6 +28,8 @@ projectsRouter.get('/users', h(P.listPickableUsers))
 // Reports (admins)
 projectsRouter.get('/reports/overview', h(R.reportOverview))
 projectsRouter.get('/reports/export.csv', h(R.reportCsv))
+projectsRouter.get('/reports/progress', h(R.reportProgress))
+projectsRouter.get('/reports/progress.csv', h(R.reportProgressCsv))
 
 // Tasks by code
 projectsRouter.get('/tasks/:code', h(T.getTask))

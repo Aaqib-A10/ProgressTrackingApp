@@ -1,16 +1,55 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Download, ListChecks, Timer } from 'lucide-react'
 import { Card } from '../../../components/ui/Card'
+import { PillFilter } from '../../../components/ui/PillFilter'
 import { useToast } from '../../../components/ui/Toast'
+import { useAuth } from '../../../lib/auth'
 import { AvatarStack, PriorityIcon, fieldCls, fmtDateTime } from '../../../components/projects/pmUi'
 import { errMsg, projectsApi, type ReportData } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-/** /app/projects/dashboard — task health across the projects I administer (all for Super Admin). */
+const ProgressView = lazy(() => import('./ProgressView'))
+
+/**
+ * /app/projects/dashboard — two views. "Task health": open work, overdue and on time delivery across the projects
+ * I administer (all for Super Admin). "Progress" (?view=progress): what got done in a period, by person, project and
+ * section; someone who runs no project sees only their own work there.
+ */
 export default function ProjectsDashboard() {
+  const { user } = useAuth()
+  const [params, setParams] = useSearchParams()
+  // Whether this person runs any project (a Super Admin runs them all): asked once, for the others.
+  const [runsOne, setRunsOne] = useState<boolean | null>(null)
+  const isSuper = user?.role === 'SUPER_ADMIN'
+  useEffect(() => {
+    if (!user || isSuper) return
+    let live = true
+    projectsApi.list().then((d) => { if (live) setRunsOne(d.projects.some((p) => p.myRole === 'ADMIN')) }).catch(() => { if (live) setRunsOne(false) })
+    return () => { live = false }
+  }, [user, isSuper])
+  const adminOf = isSuper ? true : runsOne
+  const view = adminOf === false || params.get('view') === 'progress' ? 'progress' : 'health'
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-headline-lg text-ink">{adminOf === false ? 'My progress' : 'Projects dashboard'}</h1>
+          <p className="mt-0.5 text-body-md text-ink-muted">{view === 'progress' ? 'What got done in a period: tasks finished, time logged, and pages written, approved and published.' : 'Open work, overdue tasks and on time delivery by person and project.'}</p>
+        </div>
+        {adminOf && (
+          <PillFilter value={view} onChange={(v) => setParams(v === 'progress' ? { view: 'progress' } : {}, { replace: true })} options={[{ value: 'health', label: 'Task health' }, { value: 'progress', label: 'Progress' }]} />
+        )}
+      </div>
+      {adminOf === null ? <div className="h-40 animate-pulse rounded-card bg-slate-100" /> : view === 'progress' ? <Suspense fallback={<div className="h-40 animate-pulse rounded-card bg-slate-100" />}><ProgressView /></Suspense> : <HealthView />}
+    </div>
+  )
+}
+
+function HealthView() {
   const { addToast } = useToast()
   const [from, setFrom] = useState(() => iso(new Date(Date.now() - 29 * 86400000)))
   const [to, setTo] = useState(() => iso(new Date()))
@@ -29,11 +68,7 @@ export default function ProjectsDashboard() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-headline-lg text-ink">Projects dashboard</h1>
-          <p className="mt-0.5 text-body-md text-ink-muted">Open work, overdue tasks and on time delivery by person and project.</p>
-        </div>
+      <div className="flex flex-wrap items-end justify-end gap-3">
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-body-sm text-ink-muted">Project
             <select value={project} onChange={(e) => setProject(e.target.value)} className={cn(fieldCls, 'mt-0.5 h-9 w-44')}>
