@@ -60,7 +60,7 @@ function readToolsFor(a: Asker): DeptTool[] {
 
 /** Where the exact, complete numbers for each kind of search result live (search only returns the best few). */
 const LIVE_FOR: Record<string, string> = {
-  BID: 'deal_tracker', DIALER_LEAD: 'dialer_summary / dialer_leads', DIALER_NOTE: 'dialer_summary / dialer_leads', LEAD: 'leads_list',
+  BID: 'deal_tracker', DIALER_LEAD: 'dialer_summary / dialer_leads', DIALER_NOTE: 'dialer_summary / dialer_leads', LEAD: 'leads_list / lead_get', LEAD_CALL: 'metriq_data', LEAD_COMMENT: 'lead_get', LEAD_TASK: 'metriq_data',
   TODO: 'todo_list', MEETING: 'metriq_data', WORKLOG: 'todo_list', PM_TASK: 'list_my_tickets / list_project_tickets',
   ECOM_NOTE: 'metriq_data', STOCK_REQUEST: 'metriq_data', INV_ITEM: 'metriq_data', INV_MOVE: 'metriq_data', ECOM_ENTRY: 'metriq_data', ECOM_TASK: 'metriq_data',
 }

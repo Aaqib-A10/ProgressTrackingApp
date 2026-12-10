@@ -293,6 +293,17 @@ const CASES: Case[] = [
   { as: 'admin', ask: 'which invoices have been paid?', names: () => ['Corvid Supplies'], note: 'plan 2026-11: Quotes and invoices: paid' },
   { as: 'admin', ask: 'what is our quote for Bluewater Imports worth?', numbers: () => [2400], note: 'plan 2026-11: Quotes and invoices: one quote' },
   { as: 'leadgenlead', ask: 'who does Test LeadGen Member report to?', names: () => ['Test LeadGen Lead'], note: 'plan 2026-11: People: manager' },
+  // The CRM (Lead Management), 10 Dec 2026: stages of each business, what waits on the head, next steps, one lead's facts.
+  { as: 'leadgenlead', ask: 'which leads in the recycling business are waiting on the head to decide, and what is the question?', names: () => ['Hugo Marsh', '2,000'], absent: ['Nina Okafor'], note: 'CRM: waiting on the head, with the ask' },
+  { as: 'leadgenlead', ask: 'how many recycling leads are in follow up and who are they?', numbers: () => [1], names: () => ['Nina Okafor'], absent: ['Hugo Marsh'], note: 'CRM: a CMR stage by its name' },
+  { as: 'leadgen', ask: 'which of my leads have an overdue next step?', names: () => ['Omar Siddiqui'], absent: ['Dana Whitfield', 'Lucia Ferrand'], note: 'CRM: overdue next steps' },
+  { as: 'leadgenlead', ask: 'which freight leads are not assigned to anyone yet?', names: () => ['Ruth Adeyemi', 'Ian Brooke'], absent: ['Omar Siddiqui'], note: 'CRM: unassigned leads' },
+  { as: 'leadgenlead', ask: 'how many leads does the freight business have in each stage?', numbers: () => [3, 1], note: 'CRM: count by stage (3 New, 1 Contacted, 1 Qualified)' },
+  { as: 'leadgen', ask: 'what is Lucia Ferrand worth and what is the next thing to do with her?', numbers: () => [30000], names: () => ['Book the site visit'], note: 'CRM: one lead, value and task' },
+  { as: 'leadgenlead', ask: 'tell me about the Marsh Battery Depot lead', names: () => ['Hugo Marsh', 'monthly volume'], note: 'CRM: a lead by its company, with its call' },
+  { as: 'leadgen', ask: 'mere qualified leads kaun se hain?', names: () => ['Lucia Ferrand', 'Hugo Marsh'], absent: ['Dana Whitfield'], note: 'CRM: one stage across businesses (Roman Urdu)' },
+  { as: 'leadgenlead', ask: 'what did Dana Whitfield say on the last call?', names: () => ['6 pallets'], note: 'CRM: the summary of a call' },
+  { as: 'leadgen', ask: 'how many follow up tasks on my leads are due today, and what are they?', names: () => ['Call back about pallets'], absent: ['Book the site visit'], note: 'CRM: tasks due today' },
 ]
 
 /** Words that mean Metra gave up; never right when the data is there. */
@@ -399,7 +410,8 @@ async function main() {
   // What Metra knows about Metriq's own screens is part of its index: make sure it is there.
   const { indexNow } = await import('../lib/metra/indexer')
   await runAsCompany(HOME_COMPANY_ID, () => indexNow(HOME_COMPANY_ID, ['APP_SCREEN']))
-  const indexAreas = () => runAsCompany(HOME_COMPANY_ID, () => indexNow(HOME_COMPANY_ID, ['ECOM_NOTE', 'STOCK_REQUEST', 'ECOM_ENTRY', 'ECOM_TASK', 'INV_ITEM', 'INV_MOVE', 'MEETING']))
+  // The CRM test leads too (live, every write is indexed as it happens; these rows are written straight to the database).
+  const indexAreas = () => runAsCompany(HOME_COMPANY_ID, () => indexNow(HOME_COMPANY_ID, ['ECOM_NOTE', 'STOCK_REQUEST', 'ECOM_ENTRY', 'ECOM_TASK', 'INV_ITEM', 'INV_MOVE', 'MEETING', 'LEAD', 'LEAD_CALL', 'LEAD_TASK', 'LEAD_COMMENT']))
   if (!llmReady()) { console.error('No model key in server/.env (GROQ_API_KEY or METRA_LLM_API_KEY). Stopping.'); process.exit(1) }
 
   // The app itself, on a free port: tools read through its real API, with every permission check.

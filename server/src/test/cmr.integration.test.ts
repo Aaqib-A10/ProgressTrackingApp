@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
+import type { AddressInfo } from 'node:net'
+import type { Server } from 'node:http'
 import type { Role } from '@prisma/client'
 import { app, auth, prisma, seedWorld, type SeededWorld } from './helpers'
 import { hashPassword } from '../lib/auth'
@@ -8,6 +10,8 @@ import { setCompanyFlag } from '../lib/flags'
 import { runAsCompany } from '../lib/tenancy'
 import { mailLog } from '../lib/mail'
 import { runLeadTaskTick } from '../lib/leads/tasks'
+import { WORK_TOOLS } from '../lib/mcp/workTools'
+import { setAuditBaseUrl } from '../lib/health/audit'
 
 // Lead Management like LeadWise, with the CMR flow inside it: a CMR business (head: Jesse),
 // SDRs log calls with the five facts, Send info, Qualify → team lead approves → Jesse decides
@@ -20,6 +24,7 @@ type U = { id: string; role: Role }
 let w: SeededWorld
 let admin: U, lead: U, jesse: U, matthew: U, mark: U, stranger: U
 let cmrId = '', genId = '', acmeId = ''
+let server: Server
 
 beforeAll(async () => {
   w = await seedWorld()
@@ -39,8 +44,13 @@ beforeAll(async () => {
   stranger = await mk('Sam Stranger', 'MEMBER', other)
   await setCompanyFlag('cmr', C, true, 'test')
   await setCompanyFlag('lead-management', C, true, 'test')
+  // Metra's tools call the app's own API over HTTP, as the person.
+  server = app.listen(0)
+  await new Promise((r) => server.once('listening', r))
+  setAuditBaseUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
 })
 afterAll(async () => {
+  server?.close()
   await prisma.company.deleteMany({ where: { id: C } })
   await prisma.$disconnect()
 })
@@ -214,6 +224,30 @@ describe('CMR flow inside Lead Management', () => {
     // Only Jesse decides.
     await api(lead).post(`/${acmeId}/decide`, { action: 'DIRECTION', text: 'x' }).expect(403)
     await api(matthew).post(`/${acmeId}/slots`, { slots: ['2030-02-04T18:00:00.000Z', '2030-02-05T17:00:00.000Z'] }).expect(200)
+  })
+
+  // 10 Dec 2026: Metra's lead list took six fixed statuses, so the CMR stages (Follow Up, Info Sent, Closed Won...)
+  // could not be asked about, and a lead showed no value, next step, pounds or the head's question.
+  it('Metra reads the CMR leads in their own stages, with what waits on Jesse and the facts of each lead', async () => {
+    const list = WORK_TOOLS.find((t) => t.name === 'leads_list')!
+    const call = async (u: U, name: string, args: Record<string, unknown>) => {
+      const r = await list.run({ ...u, name }, args) as { content: { text: string }[]; isError?: boolean }
+      return { isError: !!r.isError, text: r.content.map((c) => c.text).join('\n') }
+    }
+    const waiting = await call(jesse, 'Jesse McCullough', { business: 'CMR', status: 'qualified', waiting: true })
+    expect(waiting.isError).toBe(false)
+    expect(waiting.text).toMatch(/^1 lead matches/)
+    expect(waiting.text).toContain('Acme Recycling')
+    expect(waiting.text).toContain('WAITING on the head')
+    expect(waiting.text).toContain('4,000 lb')
+    expect(waiting.text).toMatch(/by stage: .*Qualified 1/)
+    // A CMR stage in the person's words is a filter now, not an error.
+    for (const s of ['follow up', 'Info Sent', 'closed won', 'not a fit']) expect((await call(jesse, 'Jesse McCullough', { business: 'CMR', status: s })).isError).toBe(false)
+    const wrong = await call(jesse, 'Jesse McCullough', { business: 'CMR', status: 'banana' })
+    expect(wrong.isError).toBe(true)
+    expect(wrong.text).toContain('Follow Up')
+    // A rep sees only their own leads in the same filters.
+    expect((await call(mark, 'Mark', { business: 'CMR', status: 'all' })).text).not.toContain('Acme Recycling')
   })
 
   it('Jesse approves a meeting with a slot: the SDR gets the invite task; the invite goes to the prospect, Jesse and Aaqib with three time zones', async () => {
