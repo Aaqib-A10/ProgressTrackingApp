@@ -29,6 +29,7 @@ export const NOTIFY_TYPE_CATEGORY: Record<string, NotifyCategory> = {
   TASK_COMPLETED: 'tasks',
   TASK_COMMENT: 'tasks',
   NOTE_SHARED: 'tasks',
+  FILE_SHARED: 'tasks',
   NOTE_MENTION: 'tasks',
   NOTE_REMINDER: 'tasks',
   APPROVAL_REQUESTED: 'tasks',

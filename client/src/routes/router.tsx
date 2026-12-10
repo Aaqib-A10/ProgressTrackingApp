@@ -126,10 +126,12 @@ const ProjectsList = lazy(pageModule(() => import('../pages/app/projects/Project
 const ProjectBoard = lazy(pageModule(() => import('../pages/app/projects/ProjectBoard')))
 const ProjectSettings = lazy(pageModule(() => import('../pages/app/projects/ProjectSettings')))
 const ProjectsDashboard = lazy(pageModule(() => import('../pages/app/projects/ProjectsDashboard')))
+const SharedWithMe = lazy(pageModule(() => import('../pages/app/projects/SharedWithMe')))
 const ChatPage = lazy(pageModule(() => import('../pages/app/chat/ChatPage')))
 const CalendarPage = lazy(pageModule(() => import('../pages/app/meetings/CalendarPage')))
 const MeetingPage = lazy(pageModule(() => import('../pages/app/meetings/MeetingPage')))
 const GuestJoin = lazy(pageModule(() => import('../pages/GuestJoin')))
+const PublicFiles = lazy(pageModule(() => import('../pages/PublicFiles')))
 const QuickLogWindow = lazy(pageModule(() => import('../pages/QuickLogWindow')))
 const Notifications = lazy(pageModule(() => import('../pages/app/Notifications')))
 
@@ -160,6 +162,9 @@ export const router = createBrowserRouter([
 
   // People outside Metriq joining a call by link (no login)
   { path: '/join/:token', element: <Suspense fallback={null}><GuestJoin /></Suspense> },
+
+  // A project file or folder opened by an outside link (no login, read only)
+  { path: '/f/:token', element: <Suspense fallback={null}><PublicFiles /></Suspense> },
 
   // An app (Claude, ChatGPT...) asks to sign in to Metriq: the Allow page (signed in, no shell; server/src/lib/mcpAuth.ts)
   { path: '/app/oauth/authorize', errorElement: <RouteError />, element: <RequireAuth><Suspense fallback={null}><OAuthAuthorize /></Suspense></RequireAuth> },
@@ -264,6 +269,7 @@ export const router = createBrowserRouter([
       // Projects + chat (membership is enforced by the API; every role can open these)
       { path: 'projects', element: <ProjectsList /> },
       { path: 'projects/dashboard', element: <ProjectsDashboard /> },
+      { path: 'projects/shared', element: <SharedWithMe /> },
       { path: 'projects/:key', element: <ProjectBoard /> },
       { path: 'projects/:key/settings', element: <ProjectSettings /> },
       { path: 'chat', element: <ChatPage /> },

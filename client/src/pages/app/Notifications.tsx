@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, AtSign, Bell, BellOff, Settings, CalendarClock, CalendarDays, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, ClipboardList, Flag, Inbox, MessageSquare, Sparkles, UserPlus } from 'lucide-react'
+import { AlertTriangle, AtSign, Bell, BellOff, Settings, CalendarClock, CalendarDays, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, ClipboardList, FolderOpen, Flag, Inbox, MessageSquare, Sparkles, UserPlus } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { fmtAgo, fmtDateTime } from '../../components/projects/pmUi'
 import { getMutedCategories, getNotificationHistory, getNotifications, markAllNotificationsRead, markNotificationRead, saveMutedCategories, type StoredNotification } from '../../lib/notificationsApi'
@@ -30,6 +30,7 @@ const ICON: Record<string, JSX.Element> = {
   LEAD_REVIEW: <Flag size={16} className="text-warning-ink" />,
   LEAD_DECISION: <CheckCircle2 size={16} className="text-success-ink" />,
   AI_INSIGHT: <Sparkles size={16} className="text-highlight-ink" />,
+  FILE_SHARED: <FolderOpen size={16} className="text-primary-ink" />,
 }
 
 type Tab = 'all' | NotifyCategory

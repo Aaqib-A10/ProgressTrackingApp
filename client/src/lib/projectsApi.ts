@@ -119,24 +119,64 @@ export interface PmFileItem {
   updatedAt: string
   downloadUrl: string | null
   previewUrl: string | null
+  /** Its number: 1 until a new version is uploaded. */
+  version: number
+  /** The words inside (PDFs, text files) were read, so search finds them. */
+  hasText: boolean
   canEdit: boolean
+  canDelete: boolean
+  canMove: boolean
+  canVersion: boolean
+  canShare: boolean
+  canLink: boolean
+  /** Colleagues it is shared with, and live outside links (project members only). */
+  shares: number
+  links: number
   /** Search results: the folders it sits in ("Proposals / 2026"). */
   location?: string
+  /** Search results found by the words inside a PDF: the words around the hit. */
+  match?: string | null
   /** "From tasks": the task the file is attached to. */
   task?: { code: string; title: string }
 }
-export interface PmFolderItem { id: string; name: string; parentId: string | null; createdBy: PersonRef; createdAt: string; updatedAt: string; items: number; canEdit: boolean; location?: string }
+export interface PmFolderItem {
+  id: string; name: string; parentId: string | null; locked: boolean; createdBy: PersonRef; createdAt: string; updatedAt: string; items: number
+  canEdit: boolean; canDelete: boolean; canMove: boolean; canLock: boolean; canShare: boolean; canLink: boolean; shares: number; links: number
+  location?: string
+}
 export interface FilesListing {
   project: { id: string; key: string; name: string; status: string }
-  perms: { canAdd: boolean; canManage: boolean }
+  perms: { canAdd: boolean; canManage: boolean; linksOn: boolean }
   trashCount: number
-  folder: { id: string; name: string } | null
+  folder: { id: string; name: string; locked?: boolean } | null
   path: { id: string; name: string }[]
   folders: PmFolderItem[]
   files: PmFileItem[]
   taskFiles: number
   search?: string
 }
+export interface FolderLock { locked: boolean; createdBy: PersonRef; canEdit: boolean; people: PersonRef[]; members: (PersonRef & { role: string })[] }
+export interface SharePerson { id: string; name: string; department: string | null }
+export interface FileShare { id: string; user: SharePerson; canEdit: boolean; sharedBy: PersonRef; sharedAt: string; canChange: boolean }
+export interface SharedItem {
+  id: string; canEdit: boolean; sharedAt: string; sharedBy: PersonRef
+  project: { key: string; name: string; archived: boolean }
+  kind: 'FILE' | 'LINK' | 'FOLDER'; name: string
+  file: { id: string; size: number; ext: string; url: string | null; downloadUrl: string | null; previewUrl: string | null } | null
+}
+export interface SharedListing {
+  project: { id: string; key: string; name: string; status: string }
+  share: { id: string; canEdit: boolean }
+  folder: { id: string; name: string } | null
+  path: { id: string; name: string }[]
+  folders: PmFolderItem[]
+  files: PmFileItem[]
+  perms: { canAdd: boolean }
+}
+export interface FileVersion { number: number; name: string; size: number; uploadedBy: PersonRef | null; uploadedAt: string; current: boolean; downloadUrl: string }
+export interface OutsideLink { id: string; path: string; expiresAt: string; hasPassword: boolean; live: boolean; revoked: boolean; views: number; downloads: number; lastUsedAt: string | null; createdBy: PersonRef; createdAt: string; canStop: boolean }
+/** Where a new file goes: a project (by key) or a folder shared with me; or a new version of a file. */
+export type FileTarget = { key: string; folderId: string | null } | { shareId: string; folderId: string | null } | { versionOf: string }
 export interface TrashItem { id: string; kind: 'FOLDER' | 'FILE' | 'LINK'; name: string; deletedAt: string; deletedBy: PersonRef | null; daysLeft: number; inside: number; canRestore: boolean; canPurge: boolean }
 export interface ExtensionRequest {
   id: string
@@ -247,6 +287,23 @@ export const projectsApi = {
   addLink: (key: string, body: { url: string; name?: string; description?: string; folderId: string | null }) => api.post<{ file: PmFileItem }>(`/projects/${k(key)}/files/links`, body),
   updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
+  // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)
+  folderLock: (id: string) => api.get<FolderLock>(`/projects/files/folders/${id}/access`),
+  setFolderLock: (id: string, locked: boolean, userIds: string[]) => api.put(`/projects/files/folders/${id}/access`, { locked, userIds }),
+  sharePeople: () => api.get<{ users: SharePerson[] }>('/projects/files/people'),
+  shares: (item: { fileId?: string; folderId?: string }) => api.get<{ canShare: boolean; canShareEdit: boolean; shares: FileShare[] }>(`/projects/files/shares?${item.fileId ? `file=${item.fileId}` : `folder=${item.folderId}`}`),
+  addShares: (item: { fileId?: string; folderId?: string }, userIds: string[], canEdit: boolean) => api.post<{ added: number }>('/projects/files/shares', { ...item, userIds, canEdit }),
+  updateShare: (id: string, canEdit: boolean) => api.patch(`/projects/files/shares/${id}`, { canEdit }),
+  removeShare: (id: string) => api.del(`/projects/files/shares/${id}`),
+  sharedWithMe: () => api.get<{ items: SharedItem[] }>('/projects/files/shared'),
+  sharedFolder: (shareId: string, folder?: string | null) => api.get<SharedListing>(`/projects/files/shared/${shareId}${folder ? `?folder=${encodeURIComponent(folder)}` : ''}`),
+  sharedCreateFolder: (shareId: string, name: string, parentId: string | null) => api.post<{ folder: PmFolderItem }>(`/projects/files/shared/${shareId}/folders`, { name, parentId }),
+  sharedAddLink: (shareId: string, body: { url: string; name?: string; description?: string; folderId: string | null }) => api.post<{ file: PmFileItem }>(`/projects/files/shared/${shareId}/links`, body),
+  versions: (id: string) => api.get<{ canAdd: boolean; versions: FileVersion[] }>(`/projects/files/${id}/versions`),
+  restoreVersion: (id: string, n: number) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/versions/${n}/restore`),
+  outsideLinks: (item: { fileId?: string; folderId?: string }) => api.get<{ on: boolean; canCreate: boolean; maxDays: number; links: OutsideLink[] }>(`/projects/files/public-links?${item.fileId ? `file=${item.fileId}` : `folder=${item.folderId}`}`),
+  createOutsideLink: (item: { fileId?: string; folderId?: string }, days: number, password?: string) => api.post<{ link: OutsideLink }>('/projects/files/public-links', { ...item, days, ...(password ? { password } : {}) }),
+  stopOutsideLink: (id: string) => api.del(`/projects/files/public-links/${id}`),
   trash: (key: string) => api.get<{ items: TrashItem[]; days: number; perms: { canManage: boolean } }>(`/projects/${k(key)}/files/trash`),
   restoreTrash: (id: string) => api.post(`/projects/files/trash/${id}/restore`),
   purgeTrash: (id: string) => api.del(`/projects/files/trash/${id}`),
@@ -289,4 +346,45 @@ export function errMsg(e: unknown, fallback = 'Something went wrong'): string {
     return e.message || fallback
   }
   return fallback
+}
+
+/** Files up to this size go in one request; bigger ones (up to 250 MB) in pieces. */
+export const ONE_GO_BYTES = 20 * 1024 * 1024
+export const MAX_FILE_BYTES = 250 * 1024 * 1024
+
+/**
+ * Send one file to project Files: small files in one go, big ones in pieces (like chat: a piece that
+ * fails is tried again a few times). Also a new version of a file (target.versionOf).
+ */
+export async function sendProjectFile(file: File, target: FileTarget, onProgress: (p: number) => void = () => undefined): Promise<PmFileItem> {
+  const mime = file.type || 'application/octet-stream'
+  const name = encodeURIComponent(file.name)
+  if (file.size <= ONE_GO_BYTES) {
+    const folder = 'folderId' in target && target.folderId ? `&folder=${encodeURIComponent(target.folderId)}` : ''
+    const path = 'versionOf' in target ? `/projects/files/${target.versionOf}/versions?name=${name}`
+      : 'shareId' in target ? `/projects/files/shared/${target.shareId}/upload?name=${name}${folder}`
+      : `/projects/${encodeURIComponent(target.key)}/files/upload?name=${name}${folder}`
+    const r = await api.postRaw<{ file: PmFileItem }>(path, file, mime)
+    onProgress(1)
+    return r.file
+  }
+  const start = await api.post<{ uploadId: string; pieceSize: number }>('/projects/files/uploads', { name: file.name, mime, size: file.size, ...target })
+  try {
+    for (let offset = 0, index = 0; offset < file.size; index++) {
+      const blob = file.slice(offset, offset + start.pieceSize)
+      for (let attempt = 1; ; attempt++) {
+        try { await api.postRaw(`/projects/files/uploads/${start.uploadId}/piece?index=${index}`, blob); break } catch (e) {
+          if (e instanceof ApiError && e.status < 500 && e.status !== 408 && e.status !== 429) throw e
+          if (attempt >= 4) throw e
+          await new Promise((ok) => setTimeout(ok, 1500 * attempt))
+        }
+      }
+      offset += blob.size
+      onProgress(offset / file.size)
+    }
+    return (await api.post<{ file: PmFileItem }>(`/projects/files/uploads/${start.uploadId}/finish`)).file
+  } catch (e) {
+    void api.del(`/projects/files/uploads/${start.uploadId}`).catch(() => undefined)
+    throw e
+  }
 }

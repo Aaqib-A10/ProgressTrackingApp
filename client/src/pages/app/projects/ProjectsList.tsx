@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, Archive, BellRing, Clock, FolderKanban, LayoutDashboard, LayoutGrid, Plus, Rows3, Search, Star } from 'lucide-react'
+import { AlertTriangle, Archive, BellRing, Clock, FolderKanban, FolderOpen, LayoutDashboard, LayoutGrid, Plus, Rows3, Search, Star } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { TextField } from '../../../components/ui/Input'
@@ -8,6 +8,7 @@ import { PillFilter } from '../../../components/ui/PillFilter'
 import { useToast } from '../../../components/ui/Toast'
 import { useAuth } from '../../../lib/auth'
 import { errMsg, projectsApi, type PickUser, type PmRole, type ProjectListItem } from '../../../lib/projectsApi'
+import { flagOn } from '../../../lib/flags'
 import { AvatarStack, ROLE_META, SWATCHES, fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { getPins, onPinsChange, refreshPins, togglePin, type Pin } from '../../../lib/pins'
 import { cn } from '../../../lib/cn'
@@ -65,6 +66,11 @@ export default function ProjectsList() {
         </div>
         <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:flex-nowrap max-md:[&>:not(:first-child)]:flex-1 max-md:[&>:not(:first-child)]:justify-center">
           <button type="button" onClick={() => setParams({ settings: 'notifications' })} className="rounded-btn p-2 text-ink-muted hover:bg-slate-100 hover:text-ink" title="Notification settings" aria-label="Notification settings"><BellRing size={16} /></button>
+          {flagOn('project-files') && (
+            <Link to="/app/projects/shared" className="inline-flex h-7 items-center gap-1.5 rounded-btn border border-line bg-card px-2.5 text-[12.5px] font-medium text-ink shadow-xs hover:border-line-strong hover:bg-slate-50">
+              <FolderOpen size={14} /> Shared with me
+            </Link>
+          )}
           {isAdminSomewhere && (
             <Link to="/app/projects/dashboard" className="inline-flex h-7 items-center gap-1.5 rounded-btn border border-line bg-card px-2.5 text-[12.5px] font-medium text-ink shadow-xs hover:border-line-strong hover:bg-slate-50">
               <LayoutDashboard size={14} /> Dashboard

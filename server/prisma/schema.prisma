@@ -315,6 +315,11 @@ model User {
   pmAttachments          PmAttachment[]         @relation("PmAttachmentUploader")
   pmFolders              PmFolder[]             @relation("PmFolderCreator")
   pmFiles                PmFile[]               @relation("PmFileUploader")
+  pmFolderAccess         PmFolderAccess[]       @relation("PmFolderAccessUser")
+  pmFileSharesToMe       PmFileShare[]          @relation("PmFileShareTo")
+  pmFileSharesByMe       PmFileShare[]          @relation("PmFileShareBy")
+  pmFileVersions         PmFileVersion[]        @relation("PmFileVersionUploader")
+  pmFileLinks            PmFileLink[]           @relation("PmFileLinkCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
   pmExtDecided           PmExtensionRequest[]   @relation("PmExtDecider")
@@ -1241,6 +1246,8 @@ enum NotificationType {
   // Requests and approvals (expenses, purchases, leave)
   APPROVAL_REQUESTED
   APPROVAL_DECIDED
+  // Projects: a file or folder shared with you
+  FILE_SHARED
 }
 
 enum BreakType {
@@ -2326,6 +2333,8 @@ model PmProject {
   meetings     Meeting[]
   fileFolders  PmFolder[]
   files        PmFile[]
+  fileShares   PmFileShare[]
+  fileLinks    PmFileLink[]
 
   @@unique([companyId, name])
   @@unique([companyId, key])
@@ -2548,26 +2557,31 @@ model PmComment {
 
 /// The Files tab of a project: its own folders, kept with the project and seen only by its members.
 model PmFolder {
-  id          String     @id @default(cuid())
+  id          String           @id @default(cuid())
   /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
-  companyId   String     @default("")
-  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  companyId   String           @default("")
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   projectId   String
-  project     PmProject  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project     PmProject        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   /// The folder it sits in (none = the top of the project's files).
   parentId    String?
-  parent      PmFolder?  @relation("PmFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children    PmFolder[] @relation("PmFolderTree")
+  parent      PmFolder?        @relation("PmFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children    PmFolder[]       @relation("PmFolderTree")
   name        String
   createdById String
-  createdBy   User       @relation("PmFolderCreator", fields: [createdById], references: [id])
+  createdBy   User             @relation("PmFolderCreator", fields: [createdById], references: [id])
   /// In the Trash since (kept 30 days). trashRoot: the item that was deleted (this folder, or a folder it was in).
   deletedAt   DateTime?
   deletedById String?
   trashRoot   String?
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  /// Only chosen people open it: project admins, whoever made it, and the people in PmFolderAccess.
+  locked      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
   files       PmFile[]
+  access      PmFolderAccess[]
+  shares      PmFileShare[]
+  links       PmFileLink[]
 
   @@index([projectId, parentId])
   @@index([trashRoot])
@@ -2576,34 +2590,142 @@ model PmFolder {
 
 /// A file or a link in a project's Files tab.
 model PmFile {
+  id           String          @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String          @default("")
+  company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      PmProject       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folderId     String?
+  folder       PmFolder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  /// FILE (uploaded, kept in uploads/project-files) or LINK (a web address).
+  kind         String          @default("FILE")
+  name         String
+  description  String?
+  tags         String[]        @default([])
+  url          String?
+  storedName   String?
+  mimeType     String?
+  size         Int             @default(0)
+  uploadedById String
+  uploadedBy   User            @relation("PmFileUploader", fields: [uploadedById], references: [id])
+  /// In the Trash since (kept 30 days). trashRoot: the item that was deleted (this file, or a folder it was in).
+  deletedAt    DateTime?
+  deletedById  String?
+  trashRoot    String?
+  /// The version now shown (1 = as first uploaded); older ones are in PmFileVersion.
+  version      Int             @default(1)
+  /// Who uploaded the version now shown, and when (null: the first upload, see uploadedById and createdAt).
+  versionById  String?
+  versionAt    DateTime?
+  /// The words inside (PDFs and text files), for search and for Metra; textAt = when it was read (even if nothing was found).
+  textContent  String?
+  textAt       DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  versions     PmFileVersion[]
+  shares       PmFileShare[]
+  links        PmFileLink[]
+
+  @@index([projectId, folderId])
+  @@index([trashRoot])
+  @@index([companyId])
+}
+
+/// Who may open a locked folder (besides project admins and whoever made it). Project members only.
+model PmFolderAccess {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  folderId  String
+  folder    PmFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation("PmFolderAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([folderId, userId])
+  @@index([userId])
+  @@index([companyId])
+}
+
+/// One file or folder of a project's Files shared with a colleague who need not be in the project.
+/// canEdit: they may also add to a shared folder, and rename, describe or give a new version of what is shared.
+model PmFileShare {
+  id         String    @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId  String    @default("")
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId  String
+  project    PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fileId     String?
+  file       PmFile?   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folderId   String?
+  folder     PmFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation("PmFileShareTo", fields: [userId], references: [id], onDelete: Cascade)
+  sharedById String
+  sharedBy   User      @relation("PmFileShareBy", fields: [sharedById], references: [id])
+  canEdit    Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  @@unique([fileId, userId])
+  @@unique([folderId, userId])
+  @@index([userId])
+  @@index([projectId])
+  @@index([companyId])
+}
+
+/// An earlier version of a project file (the file row holds the newest).
+model PmFileVersion {
+  id           String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String   @default("")
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId       String
+  file         PmFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  number       Int
+  name         String
+  storedName   String
+  mimeType     String?
+  size         Int      @default(0)
+  uploadedById String
+  uploadedBy   User     @relation("PmFileVersionUploader", fields: [uploadedById], references: [id])
+  /// When this version was uploaded; replacedAt: when a newer one took its place.
+  uploadedAt   DateTime
+  replacedAt   DateTime @default(now())
+
+  @@unique([fileId, number])
+  @@index([companyId])
+}
+
+/// A link for people outside the company (switch project-files-links): opens one file or folder, read only, until it ends.
+model PmFileLink {
   id           String    @id @default(cuid())
   /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
   companyId    String    @default("")
   company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   projectId    String
   project      PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fileId       String?
+  file         PmFile?   @relation(fields: [fileId], references: [id], onDelete: Cascade)
   folderId     String?
   folder       PmFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
-  /// FILE (uploaded, kept in uploads/project-files) or LINK (a web address).
-  kind         String    @default("FILE")
-  name         String
-  description  String?
-  tags         String[]  @default([])
-  url          String?
-  storedName   String?
-  mimeType     String?
-  size         Int       @default(0)
-  uploadedById String
-  uploadedBy   User      @relation("PmFileUploader", fields: [uploadedById], references: [id])
-  /// In the Trash since (kept 30 days). trashRoot: the item that was deleted (this file, or a folder it was in).
-  deletedAt    DateTime?
-  deletedById  String?
-  trashRoot    String?
+  token        String    @unique
+  /// Optional password (hashed like sign-in passwords).
+  passwordHash String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdById  String
+  createdBy    User      @relation("PmFileLinkCreator", fields: [createdById], references: [id])
+  views        Int       @default(0)
+  downloads    Int       @default(0)
+  lastUsedAt   DateTime?
   createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
 
-  @@index([projectId, folderId])
-  @@index([trashRoot])
+  @@index([projectId])
+  @@index([fileId])
+  @@index([folderId])
   @@index([companyId])
 }
 
@@ -3921,6 +4043,10 @@ model Company {
   pmAttachmentRows         PmAttachment[]
   pmFolderRows             PmFolder[]
   pmFileRows               PmFile[]
+  pmFolderAccessRows       PmFolderAccess[]
+  pmFileShareRows          PmFileShare[]
+  pmFileVersionRows        PmFileVersion[]
+  pmFileLinkRows           PmFileLink[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
   pmDispatchLogRows        PmDispatchLog[]

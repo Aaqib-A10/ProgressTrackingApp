@@ -31,6 +31,10 @@ export const sensitiveAuthLimiter = rateLimit({ ...base, windowMs: 60 * 60 * 100
 /** People outside Metriq asking to join a call by link: blunts link guessing and lobby spam. */
 export const guestLimiter = rateLimit({ ...base, windowMs: 10 * 60 * 1000, limit: 30 })
 
+/** Project file links for people outside the company: opening a folder and its files (generous), and passwords (tight). */
+export const fileLinkLimiter = rateLimit({ ...base, windowMs: 10 * 60 * 1000, limit: 300 })
+export const fileLinkUnlockLimiter = rateLimit({ ...base, windowMs: 15 * 60 * 1000, limit: 10 })
+
 /**
  * Sign-in for MCP apps (register, token, revoke: routes/mcpAuth.ts): an app refreshes its token about once an hour,
  * so this is far above normal use and far below guessing.

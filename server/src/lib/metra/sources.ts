@@ -5,6 +5,7 @@ import { companyTz } from '../time'
 import type { AreaKey } from '../permissions'
 import { dealMoney } from '../dealMoney'
 import { BLOCKS, BLOCK_GROUPS } from '../blocks'
+import { extOf, innermostLock, loadTree, pathOf, shareCovering, subtreeOf, type ShareRow, type Tree } from '../pm/files'
 
 /**
  * Metra's sources (docs/metra/DESIGN.md §6): how each kind of record becomes text to search, and who may read it.
@@ -355,6 +356,70 @@ const PM_TASK: Source = {
         t.comments.length && `Comments:\n${t.comments.map((c) => `${c.author.name} (${day(c.createdAt)}): ${c.body}`).join('\n')}`,
       )
       out.set(t.id, chunks(`Project task ${t.code}: ${t.title}`, body, { title: `${t.code} ${t.title}`, labels: [`proj:${t.projectId}`, 'sa'], occurredAt: t.updatedAt, link: `/app/projects/${t.project.key}?task=${t.code}` }))
+    }
+    return out
+  },
+}
+
+/**
+ * A project's Files tab (switch project-files): each file or web link, with the words inside PDFs and
+ * text files (read once, lib/pm/files.ts). Who: the project's members (proj:), or, inside a locked
+ * folder, those who may open it (pfl:, worked out live in access.ts); plus each colleague it was
+ * shared with (u:). Files in the Trash are left out.
+ */
+const PM_FILE: Source = {
+  type: 'PM_FILE', label: 'Project file', area: 'projects',
+  watch: {
+    PmFile: same,
+    // A folder locked, unlocked, renamed or moved: its files are labelled again.
+    PmFolder: async (ids) => {
+      const out: string[] = []
+      for (const f of await prisma.pmFolder.findMany({ where: { id: { in: ids } }, select: { id: true, projectId: true } })) {
+        const tree = await loadTree(f.projectId)
+        const inside = subtreeOf(tree, f.id)
+        out.push(...(await prisma.pmFile.findMany({ where: { folderId: { in: inside } }, select: { id: true } })).map((x) => x.id))
+      }
+      return out
+    },
+    PmFileShare: async (ids) => {
+      const rows = await prisma.pmFileShare.findMany({ where: { id: { in: ids } }, select: { fileId: true, folderId: true, projectId: true } })
+      const out = rows.flatMap((r) => (r.fileId ? [r.fileId] : []))
+      for (const r of rows) if (r.folderId) {
+        const inside = subtreeOf(await loadTree(r.projectId), r.folderId)
+        out.push(...(await prisma.pmFile.findMany({ where: { folderId: { in: inside } }, select: { id: true } })).map((x) => x.id))
+      }
+      return out
+    },
+  },
+  all: (c, t) => page(prisma.pmFile.findMany({ ...cursorArgs(c, t), where: { deletedAt: null }, select: { id: true } })),
+  async build(ids) {
+    const out = result(ids)
+    const rows = await prisma.pmFile.findMany({ where: { id: { in: ids }, deletedAt: null }, include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } } } })
+    const trees = new Map<string, Tree>()
+    const sharesOf = new Map<string, ShareRow[]>()
+    for (const f of rows) {
+      if (!trees.has(f.projectId)) {
+        trees.set(f.projectId, await loadTree(f.projectId))
+        sharesOf.set(f.projectId, await prisma.pmFileShare.findMany({ where: { projectId: f.projectId } }))
+      }
+      const tree = trees.get(f.projectId)!
+      const where = pathOf(tree, f.folderId).map((x) => x.name).join(' / ')
+      const lock = innermostLock(tree, f.folderId)
+      // Everyone it is shared with: each share is checked as the app checks it (locks inside a shared folder stay closed).
+      const sharedWith = [...new Set((sharesOf.get(f.projectId) ?? []).filter((s) => shareCovering(tree, [s], { fileId: f.id, folderId: f.folderId })).map((s) => `u:${s.userId}`))]
+      const labels = [lock ? `pfl:${lock}` : `proj:${f.projectId}`, 'sa', ...sharedWith]
+      const body = lines(
+        `In project ${f.project.key} ${f.project.name}, Files${where ? ` / ${where}` : ''}.`,
+        f.kind === 'LINK' ? `A web link: ${f.url}` : `A ${extOf(f.name).toUpperCase() || 'file'} of ${Math.max(1, Math.round(f.size / 1024))} KB${f.version > 1 ? `, version ${f.version}` : ''}.`,
+        `Added by ${f.uploadedBy.name} on ${day(f.createdAt)}${f.versionAt ? `, last new version ${day(f.versionAt)}` : ''}.`,
+        f.description && `Note: ${f.description}`, f.tags.length && `Tags: ${f.tags.join(', ')}`,
+        f.textContent && `What it says:
+${f.textContent}`,
+      )
+      out.set(f.id, chunks(`Project file: ${f.name}`, body, {
+        title: `${f.project.key} file: ${f.name}`, labels, occurredAt: f.versionAt ?? f.updatedAt,
+        link: `/app/projects/${f.project.key}?view=files${f.folderId ? `&folder=${f.folderId}` : ''}`, meta: { kind: f.kind.toLowerCase(), projectKey: f.project.key },
+      }))
     }
     return out
   },
@@ -718,7 +783,7 @@ export function screenAt(path: string): { label: string; description: string } |
 }
 
 export const SOURCES: Source[] = [
-  DIALER_LEAD, DIALER_NOTE, DIALER_CALL, LEAD, LEAD_COMMENT, LEAD_CALL, LEAD_TASK, CHAT_DAY, CALL_NOTES, MEETING, PM_TASK,
+  DIALER_LEAD, DIALER_NOTE, DIALER_CALL, LEAD, LEAD_COMMENT, LEAD_CALL, LEAD_TASK, CHAT_DAY, CALL_NOTES, MEETING, PM_TASK, PM_FILE,
   WORKLOG, TODO, DAILY_NOTE, REPORT_ENTRY, CUSTOM_RECORD, MKT_TASK, ECOM_TASK, ECOM_NOTE, STOCK_REQUEST, ECOM_ENTRY, INV_ITEM, INV_MOVE,
   FEEDBACK, BID, SAVED_DOC, HOLIDAY, APP_SCREEN,
 ]

@@ -7,6 +7,7 @@ import { kindsOfBlocks } from '../acting'
 import { menuOf } from '../blocks'
 import { isOn } from '../flags'
 import { SOURCES } from './sources'
+import { hiddenFolders, loadTree } from '../pm/files'
 
 /**
  * Who is asking, and what they may retrieve (docs/metra/DESIGN.md §1). Worked out LIVE from today's memberships
@@ -33,7 +34,7 @@ const TTL = 60_000
 export function forgetAsker(userId?: string): void { if (userId) cache.delete(userId); else cache.clear() }
 
 /** Area switches and feature switches that hide a whole source from a person. */
-const FLAGGED: Record<string, string> = { LEAD: 'lead-management', LEAD_COMMENT: 'lead-management', LEAD_CALL: 'lead-management', LEAD_TASK: 'lead-management', REPORT_ENTRY: 'daily-report' }
+const FLAGGED: Record<string, string> = { PM_FILE: 'project-files', LEAD: 'lead-management', LEAD_COMMENT: 'lead-management', LEAD_CALL: 'lead-management', LEAD_TASK: 'lead-management', REPORT_ENTRY: 'daily-report' }
 
 export async function askerOf(userId: string): Promise<Asker> {
   const hit = cache.get(userId)
@@ -80,7 +81,10 @@ export async function askerOf(userId: string): Promise<Asker> {
 
   // Chats and projects they are a member of.
   for (const m of await prisma.chatMember.findMany({ where: { userId: u.id }, select: { conversationId: true } })) p.add(`chat:${m.conversationId}`)
-  for (const m of await prisma.pmProjectMember.findMany({ where: { userId: u.id }, select: { projectId: true } })) p.add(`proj:${m.projectId}`)
+  const memberships = await prisma.pmProjectMember.findMany({ where: { userId: u.id }, select: { projectId: true, role: true } })
+  for (const m of memberships) p.add(`proj:${m.projectId}`)
+  // Locked folders of project Files they may open (pfl:<folder>): as the Files tab decides it, live.
+  for (const id of await openableLockedFolders(u.id, sa, memberships)) p.add(`pfl:${id}`)
 
   // Lead Management: managers and the head of a business (active businesses), as leadScope.
   for (const m of await prisma.leadBusinessMember.findMany({ where: { userId: u.id, role: 'MANAGER', business: { isActive: true } }, select: { businessId: true } })) p.add(`lbm:${m.businessId}`)
@@ -132,3 +136,23 @@ export async function askerOf(userId: string): Promise<Asker> {
 
 /** Can a person with these principals read a chunk with these labels? */
 export const canRead = (labels: readonly string[], principals: Set<string>): boolean => labels.some((l) => principals.has(l))
+
+/**
+ * The locked folders of project Files this person may open: in projects they are a member of (every
+ * project for a Super Admin), a locked folder they could open in the Files tab (project admins all of
+ * them; others when chosen for it or when they made it, and only when they may open the locked
+ * folders around it too).
+ */
+async function openableLockedFolders(userId: string, superAdmin: boolean, memberships: { projectId: string; role: string }[]): Promise<string[]> {
+  const role = new Map(memberships.map((m) => [m.projectId, m.role]))
+  const projects = superAdmin
+    ? (await prisma.pmFolder.findMany({ where: { locked: true }, select: { projectId: true }, distinct: ['projectId'] })).map((x) => x.projectId)
+    : [...new Set((await prisma.pmFolder.findMany({ where: { locked: true, projectId: { in: [...role.keys()] } }, select: { projectId: true } })).map((x) => x.projectId))]
+  const out: string[] = []
+  for (const pid of projects) {
+    const tree = await loadTree(pid)
+    const hidden = hiddenFolders(tree, userId, superAdmin || role.get(pid) === 'ADMIN')
+    for (const f of tree.byId.values()) if (f.locked && !hidden.has(f.id)) out.push(f.id)
+  }
+  return out
+}

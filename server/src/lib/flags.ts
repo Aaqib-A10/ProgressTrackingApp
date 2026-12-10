@@ -146,6 +146,13 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'project-files-links': {
+    label: 'Projects: links for people outside the company',
+    description: 'Project admins (and members, for what they added) can make a link that opens one file or folder of a project, read only, for someone with no Metriq account: it ends on a chosen date, can have a password and can be stopped at any time. Off: no new links, and every link made before stops working.',
+    default: false,
+    client: true,
+    scope: 'company',
+  },
   'metra-proactive': {
     label: 'Metra speaks first',
     description: "Metra tells people what needs them without being asked (a deal nobody touched, a lead gone quiet, a person with too much overdue work, a number that fell), sends team leads and admins their week every Monday (in Metriq and by email), and shows what it noticed on the dashboard. Off: Metra only answers when asked, as before. Off for 99 Technologies until you want them to have it.",

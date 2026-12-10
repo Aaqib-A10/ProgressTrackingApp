@@ -28,6 +28,7 @@ import { tasksRouter } from './routes/tasks'
 import { financialsRouter } from './routes/financials'
 import { pushRouter } from './routes/push'
 import { guestRouter } from './routes/guest'
+import { sharedFilesRouter } from './routes/sharedFiles'
 import { searchRouter } from './routes/search'
 import { docsRouter } from './routes/docs'
 import { inventoryRouter } from './routes/inventory'
@@ -90,6 +91,7 @@ export const API_MOUNTS: [string, Router][] = [
   ['/api/avatars', avatarsRouter],
   ['/api/push', pushRouter],
   ['/api/guest', guestRouter],
+  ['/api/shared-files', sharedFilesRouter],
   ['/api/search', searchRouter],
   ['/api/docs', docsRouter],
   ['/api/claude', claudeRouter],

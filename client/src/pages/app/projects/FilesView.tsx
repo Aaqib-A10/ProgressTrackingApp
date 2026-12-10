@@ -1,24 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronRight, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Link2, Paperclip, Pencil, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react'
+import { ChevronRight, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Globe, History, Link2, Lock, MoreHorizontal, Paperclip, Pencil, RotateCcw, Search, Share2, Trash2, Upload, Users, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../components/projects/pmUi'
-import { errMsg, projectsApi, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
 import { cn } from '../../../lib/cn'
 
 /**
  * The Files tab of a project: its own folders, files and links (case studies, proposals,
  * contracts), seen only by the project's members. ?folder=<id> in the URL is the open folder, so
  * a folder can be shared as a link. Files attached to tasks show in "From tasks", read only.
+ * A folder can be locked to chosen people; a file or folder can be shared with colleagues outside
+ * the project, or (switch on) opened by a link by someone outside the company. Files keep versions.
  */
 
-const MAX_BYTES = 25 * 1024 * 1024
 const TASKS = 'tasks'
-const apiUrl = (u: string) => (import.meta.env.VITE_API_URL ?? '/api') + u.replace(/^\/api/, '')
 
-function TypeIcon({ item, size = 18 }: { item: Pick<PmFileItem, 'kind' | 'ext'>; size?: number }) {
+export function TypeIcon({ item, size = 18 }: { item: Pick<PmFileItem, 'kind' | 'ext'>; size?: number }) {
   if (item.kind === 'LINK') return <Link2 size={size} className="text-teal-600" />
   if (item.ext === 'pdf') return <FileText size={size} className="text-danger" />
   if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(item.ext)) return <FileImage size={size} className="text-primary" />
@@ -46,6 +47,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const [deleting, setDeleting] = useState<Editing | null>(null)
   const [preview, setPreview] = useState<PmFileItem | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
+  const [sharing, setSharing] = useState<ItemRef | null>(null)
+  const [linking, setLinking] = useState<ItemRef | null>(null)
+  const [locking, setLocking] = useState<PmFolderItem | null>(null)
+  const [versions, setVersions] = useState<PmFileItem | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
 
@@ -80,9 +85,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
     if (!list.length || !canAdd) return
     let done = 0
     for (const f of list) {
-      setBusy(`Uploading ${done + 1} of ${list.length}: ${f.name}`)
-      if (f.size > MAX_BYTES) { addToast({ type: 'error', message: `${f.name} is over 25 MB` }); done++; continue }
-      try { await projectsApi.uploadFile(projectKey, f, here) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
+      const label = `Uploading ${done + 1} of ${list.length}: ${f.name}`
+      setBusy(label)
+      if (f.size > MAX_FILE_BYTES) { addToast({ type: 'error', message: `${f.name} is over 250 MB` }); done++; continue }
+      try { await sendProjectFile(f, { key: projectKey, folderId: here }, (p) => p < 1 && setBusy(`${label} (${Math.round(p * 100)}%)`)) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
       done++
     }
     setBusy('')
@@ -107,7 +113,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
           {!search && data.path.map((p, i) => (
             <span key={p.id} className="flex items-center gap-1">
               <ChevronRight size={14} className="text-ink-faint" />
-              <button type="button" onClick={() => openFolder(p.id)} className={cn('max-w-[220px] truncate rounded px-1 font-medium', i === data.path.length - 1 ? 'text-ink' : 'text-ink-muted hover:text-ink')}>{p.name}</button>
+              <button type="button" onClick={() => openFolder(p.id)} className={cn('flex max-w-[220px] items-center gap-1 truncate rounded px-1 font-medium', i === data.path.length - 1 ? 'text-ink' : 'text-ink-muted hover:text-ink')}>{i === data.path.length - 1 && data.folder?.locked && <Lock size={12} className="shrink-0 text-ink-muted" />}<span className="truncate">{p.name}</span></button>
             </span>
           ))}
           {search && <span className="flex items-center gap-1"><ChevronRight size={14} className="text-ink-faint" /><span className="font-medium text-ink">Search: "{search}"</span></span>}
@@ -115,7 +121,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-56">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes and tags" aria-label="Search files" className={cn(fieldCls, 'h-8 pl-8 text-[12.5px]')} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes, tags, words in PDFs" aria-label="Search files" className={cn(fieldCls, 'h-8 pl-8 text-[12.5px]')} />
             {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"><X size={13} /></button>}
           </div>
           {canAdd && <Button size="sm" variant="secondary" leadingIcon={<FolderPlus size={15} />} onClick={() => setNewFolder(true)}>New folder</Button>}
@@ -171,9 +177,13 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
                     <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
-                      <Folder size={18} className="shrink-0 fill-amber-200/70 text-amber-500" />
+                      <span className="relative shrink-0">
+                        <Folder size={18} className="fill-amber-200/70 text-amber-500" />
+                        {f.locked && <Lock size={10} strokeWidth={2.75} className="absolute -bottom-0.5 -right-1 rounded-sm bg-card text-ink" aria-label="Locked" />}
+                      </span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
                       <span className="shrink-0 text-body-sm text-ink-faint">{f.items} item{f.items === 1 ? '' : 's'}</span>
+                      <SharedBadges shares={f.shares} links={f.links} />
                     </button>
                     {f.location !== undefined && <p className="ml-7 truncate text-body-sm text-ink-muted">in {f.location || 'Files'}</p>}
                   </td>
@@ -182,9 +192,14 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                   <td className="hidden px-3 py-2.5 sm:table-cell" />
                   <td className="px-3 py-2.5">
                     <Actions>
-                      {f.canEdit && <Act label="Rename" onClick={() => setEditing({ kind: 'folder', item: f })}><Pencil size={15} /></Act>}
-                      {f.canEdit && <Act label="Move" onClick={() => setMoving({ kind: 'folder', item: f })}><FolderInput size={15} /></Act>}
-                      {f.canEdit && <Act label="Delete" onClick={() => setDeleting({ kind: 'folder', item: f })} danger><Trash2 size={15} /></Act>}
+                      {f.canShare && <Act label="Share with colleagues" onClick={() => setSharing({ folderId: f.id, name: f.name })}><Share2 size={15} /></Act>}
+                      <MoreMenu label={`More for ${f.name}`} items={[
+                        f.canEdit && { label: 'Rename', icon: <Pencil size={14} />, onClick: () => setEditing({ kind: 'folder', item: f }) },
+                        (f.canLock || f.locked) && { label: 'Who can open', icon: <Lock size={14} />, onClick: () => setLocking(f) },
+                        f.canLink && data.perms.linksOn && { label: 'Link for outside people', icon: <Globe size={14} />, onClick: () => setLinking({ folderId: f.id, name: f.name }) },
+                        f.canMove && { label: 'Move', icon: <FolderInput size={14} />, onClick: () => setMoving({ kind: 'folder', item: f }) },
+                        f.canDelete && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting({ kind: 'folder', item: f }), danger: true },
+                      ]} />
                     </Actions>
                   </td>
                 </tr>
@@ -195,7 +210,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                     <button type="button" onClick={() => (f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
+                      {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted" title={`Version ${f.version}`}>v{f.version}</span>}
+                      <SharedBadges shares={f.shares} links={f.links} />
                     </button>
+                    {f.match && <p className="ml-7 mt-0.5 line-clamp-2 text-body-sm text-ink-muted"><span className="font-medium text-ink">In the file:</span> {f.match}</p>}
                     {(f.description || f.tags.length > 0 || f.location !== undefined) && (
                       <div className="ml-7 mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink-muted">
                         {f.location !== undefined && <span className="truncate">in {f.location || 'Files'}</span>}
@@ -212,9 +230,14 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                       {f.previewUrl && <Act label="Open" onClick={() => setPreview(f)}><Eye size={15} /></Act>}
                       {f.downloadUrl && <a href={apiUrl(f.downloadUrl)} title="Download" aria-label={`Download ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Download size={15} /></a>}
                       {f.kind === 'LINK' && <a href={f.url!} target="_blank" rel="noreferrer noopener" title="Open link" aria-label={`Open ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Link2 size={15} /></a>}
-                      {f.canEdit && <Act label="Details" onClick={() => setEditing({ kind: 'file', item: f })}><Pencil size={15} /></Act>}
-                      {f.canEdit && <Act label="Move" onClick={() => setMoving({ kind: 'file', item: f })}><FolderInput size={15} /></Act>}
-                      {f.canEdit && <Act label="Delete" onClick={() => setDeleting({ kind: 'file', item: f })} danger><Trash2 size={15} /></Act>}
+                      {f.canShare && <Act label="Share with colleagues" onClick={() => setSharing({ fileId: f.id, name: f.name })}><Share2 size={15} /></Act>}
+                      {!f.task && <MoreMenu label={`More for ${f.name}`} items={[
+                        f.canEdit && { label: 'Details', icon: <Pencil size={14} />, onClick: () => setEditing({ kind: 'file', item: f }) },
+                        f.kind === 'FILE' && { label: f.canVersion ? 'Versions / upload new' : 'Versions', icon: <History size={14} />, onClick: () => setVersions(f) },
+                        f.canLink && data.perms.linksOn && { label: 'Link for outside people', icon: <Globe size={14} />, onClick: () => setLinking({ fileId: f.id, name: f.name }) },
+                        f.canMove && { label: 'Move', icon: <FolderInput size={14} />, onClick: () => setMoving({ kind: 'file', item: f }) },
+                        f.canDelete && { label: 'Delete', icon: <Trash2 size={14} />, onClick: () => setDeleting({ kind: 'file', item: f }), danger: true },
+                      ]} />}
                     </Actions>
                   </td>
                 </tr>
@@ -240,17 +263,54 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       )}
       {preview && <PreviewDialog file={preview} onClose={() => setPreview(null)} />}
       {trashOpen && <TrashDialog projectKey={projectKey} onClose={() => setTrashOpen(false)} onChanged={load} />}
+      {sharing && <ShareDialog item={sharing} onClose={() => setSharing(null)} onChanged={load} />}
+      {linking && <OutsideLinksDialog item={linking} onClose={() => setLinking(null)} onChanged={load} />}
+      {locking && <LockDialog folder={locking} onClose={() => setLocking(null)} onChanged={load} />}
+      {versions && <VersionsDialog file={versions} onClose={() => setVersions(null)} onChanged={load} />}
     </div>
   )
 }
 
-function Who({ person }: { person: { id: string; name: string } }) {
+/** Who else has it: colleagues it is shared with, outside links that work. */
+export function SharedBadges({ shares, links }: { shares: number; links: number }) {
+  if (!shares && !links) return null
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-ink-faint">
+      {shares > 0 && <span className="flex items-center gap-0.5" title={`Shared with ${shares} ${shares === 1 ? 'colleague' : 'colleagues'}`}><Users size={12} />{shares}</span>}
+      {links > 0 && <span className="flex items-center gap-0.5" title={`${links} outside link${links === 1 ? '' : 's'} working`}><Globe size={12} />{links}</span>}
+    </span>
+  )
+}
+
+type MenuItem = { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean }
+/** The less used actions of a row, in a small menu. */
+export function MoreMenu({ label, items }: { label: string; items: (MenuItem | false | null | undefined)[] }) {
+  const [open, setOpen] = useState(false)
+  const shown = items.filter((x): x is MenuItem => !!x)
+  if (!shown.length) return null
+  return (
+    <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false) }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} title="More" aria-label={label} aria-haspopup="menu" aria-expanded={open} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={15} /></button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-8 z-20 min-w-[200px] rounded-lg border border-line bg-card py-1 shadow-lg" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+          {shown.map((m) => (
+            <button key={m.label} type="button" role="menuitem" onClick={() => { setOpen(false); m.onClick() }} className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-left text-body-md hover:bg-slate-50', m.danger ? 'text-danger-ink' : 'text-ink')}>
+              <span className="text-ink-muted">{m.icon}</span>{m.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Who({ person }: { person: { id: string; name: string } }) {
   return <span className="flex min-w-0 items-center gap-2 text-body-sm text-ink-muted"><PersonAvatar person={person} size={20} /><span className="truncate">{person.name}</span></span>
 }
-function Actions({ children }: { children: React.ReactNode }) {
+export function Actions({ children }: { children: React.ReactNode }) {
   return <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">{children}</div>
 }
-function Act({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {
+export function Act({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {
   return <button type="button" onClick={onClick} title={label} aria-label={label} className={cn('flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100', danger ? 'hover:text-danger-ink' : 'hover:text-ink')}>{children}</button>
 }
 
@@ -264,7 +324,7 @@ function useSaving(addToastFallback = 'Could not save') {
   return { saving, run }
 }
 
-function NameDialog({ title, label, placeholder, initial = '', onClose, onSave }: { title: string; label: string; placeholder?: string; initial?: string; onClose: () => void; onSave: (name: string) => Promise<void> }) {
+export function NameDialog({ title, label, placeholder, initial = '', onClose, onSave }: { title: string; label: string; placeholder?: string; initial?: string; onClose: () => void; onSave: (name: string) => Promise<void> }) {
   const [name, setName] = useState(initial)
   const { saving, run } = useSaving()
   const submit = () => name.trim() && run(() => onSave(name.trim()))
@@ -277,7 +337,7 @@ function NameDialog({ title, label, placeholder, initial = '', onClose, onSave }
   )
 }
 
-function LinkDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: { url: string; name?: string; description?: string }) => Promise<void> }) {
+export function LinkDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: { url: string; name?: string; description?: string }) => Promise<void> }) {
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -300,7 +360,7 @@ function LinkDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: { ur
   )
 }
 
-function DetailsDialog({ file, onClose, onSave }: { file: PmFileItem; onClose: () => void; onSave: (b: { name: string; description: string | null; tags: string[]; url?: string }) => Promise<void> }) {
+export function DetailsDialog({ file, onClose, onSave }: { file: PmFileItem; onClose: () => void; onSave: (b: { name: string; description: string | null; tags: string[]; url?: string }) => Promise<void> }) {
   const [name, setName] = useState(file.name)
   const [description, setDescription] = useState(file.description ?? '')
   const [tags, setTags] = useState(file.tags.join(', '))
@@ -368,7 +428,7 @@ function MoveDialog({ projectKey, moving, onClose, onMove }: { projectKey: strin
   )
 }
 
-function PreviewDialog({ file, onClose }: { file: PmFileItem; onClose: () => void }) {
+export function PreviewDialog({ file, onClose }: { file: PmFileItem; onClose: () => void }) {
   const src = apiUrl(file.previewUrl!)
   const image = file.ext !== 'pdf'
   return (

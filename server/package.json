@@ -43,6 +43,7 @@
     "mailparser": "^3.14.1",
     "node-cron": "^4.6.0",
     "papaparse": "^5.5.4",
+    "unpdf": "2.2.3",
     "web-push": "^3.6.7",
     "zod": "^3.24.1"
   },

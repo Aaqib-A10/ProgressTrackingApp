@@ -1,25 +1,27 @@
 import type { Response } from 'express'
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import type { PmFile, PmFolder } from '@prisma/client'
+import type { PmFile, PmFolder, PmProject } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
-import { HttpError, loadProjectCtx, type ProjectCtx } from '../lib/pm/access'
+import { HttpError, loadProjectCtx, type PmViewer, type ProjectCtx } from '../lib/pm/access'
 import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
 import { recordActivity } from '../lib/audit'
 import { contentDisposition } from '../lib/contentDisposition'
 import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
 import {
-  BLOCKED_EXT, FILES_DIR, MAX_FILE_BYTES, PREVIEW_TYPES, TRASH_DAYS,
-  canAdd, canChange, canRestore, cleanName, extOf, folderNameTaken, folderPath, freeFileName, purgeItem, subtreeIds,
+  BLOCKED_EXT, FILES_DIR, MAX_BIG_FILE_BYTES, MAX_FILE_BYTES, PIECE_BYTES, PREVIEW_TYPES, TRASH_DAYS,
+  canAdd, canChange, canRestore, cleanName, extOf, folderNameTaken, freeFileName, hiddenFolders, loadTree, pathOf, purgeItem,
+  readFileTextLater, shareCovering, subtreeOf, type ShareRow, type Tree,
 } from '../lib/pm/files'
 
 /**
  * /api/projects/:key/files and /api/projects/files/* — the Files tab of a project (lib/pm/files.ts
- * has the rules). Every handler loads the project first, so someone outside the project gets
- * "not found" for its files as for its board.
+ * has the rules). Everyone is answered "not found" for what they may not see: someone outside the
+ * project (unless something was shared with them), a member for a locked folder not opened to them.
  */
 
 const DAY = 24 * 60 * 60 * 1000
@@ -28,232 +30,407 @@ const TASKS_FOLDER = 'tasks' // the read-only folder that shows the files attach
 type Person = { id: string; name: string }
 const PERSON = { select: { id: true, name: true } } as const
 
-async function projectFor(req: AuthedRequest, keyOrId: string): Promise<ProjectCtx> {
+// ---------- Who is asking, and what they may do ----------
+
+interface Access {
+  project: PmProject
+  me: PmViewer
+  /** Null: not in the project; here only through what was shared with them. */
+  ctx: ProjectCtx | null
+  tree: Tree
+  /** Folders this member cannot open (locked, not for them). */
+  hidden: Set<string>
+  /** What is shared with this person in this project. */
+  shares: ShareRow[]
+  linksOn: boolean
+}
+
+async function filesOn(companyId: string): Promise<void> {
+  if (!(await isOn('project-files', companyId))) throw new HttpError(404, 'Files are switched off for this company')
+}
+
+async function build(project: PmProject, me: PmViewer, ctx: ProjectCtx | null): Promise<Access> {
+  await filesOn(project.companyId)
+  const [tree, shares, linksOn] = await Promise.all([
+    loadTree(project.id),
+    prisma.pmFileShare.findMany({ where: { projectId: project.id, userId: me.id } }),
+    isOn('project-files-links', project.companyId),
+  ])
+  return { project, me, ctx, tree, hidden: ctx ? hiddenFolders(tree, me.id, ctx.canManage) : new Set(), shares, linksOn }
+}
+
+/** As a member of the project (404 for anyone else). */
+async function memberAccess(req: AuthedRequest, keyOrId: string): Promise<Access & { ctx: ProjectCtx }> {
   const ctx = await loadProjectCtx(keyOrId, viewer(req))
-  if (!(await isOn('project-files', ctx.project.companyId))) throw new HttpError(404, 'Files are switched off for this company')
-  return ctx
+  return (await build(ctx.project, ctx.me, ctx)) as Access & { ctx: ProjectCtx }
 }
 
-/** A file or folder by id, with its project, refusing anyone who cannot see the project. */
-async function fileCtx(req: AuthedRequest) {
-  const file = await prisma.pmFile.findUnique({ where: { id: req.params.id }, include: { uploadedBy: PERSON } })
-  if (!file) throw new HttpError(404, 'File not found')
-  return { file, ctx: await projectFor(req, file.projectId) }
-}
-async function folderCtx(req: AuthedRequest) {
-  const folder = await prisma.pmFolder.findUnique({ where: { id: req.params.id }, include: { createdBy: PERSON } })
-  if (!folder) throw new HttpError(404, 'Folder not found')
-  return { folder, ctx: await projectFor(req, folder.projectId) }
+/** As a member, or else through what is shared with them there (404 when neither). */
+async function anyAccess(req: AuthedRequest, projectId: string): Promise<Access> {
+  const me = viewer(req)
+  let ctx: ProjectCtx | null = null
+  try { ctx = await loadProjectCtx(projectId, me) } catch (e) { if (!(e instanceof HttpError) || e.status !== 404) throw e }
+  const project = ctx?.project ?? (await prisma.pmProject.findUnique({ where: { id: projectId } }))
+  if (!project) throw new HttpError(404, 'Not found')
+  const a = await build(project, me, ctx)
+  if (!ctx && !a.shares.length) throw new HttpError(404, 'Not found')
+  return a
 }
 
-/** The folder (in this project, not in the Trash) that something goes into; null = the top. */
-async function targetFolder(ctx: ProjectCtx, id: unknown): Promise<string | null> {
-  if (id == null || id === '' || id === 'root') return null
-  const f = await prisma.pmFolder.findFirst({ where: { id: String(id), projectId: ctx.project.id, deletedAt: null }, select: { id: true } })
-  if (!f) throw new HttpError(404, 'That folder does not exist any more')
-  return f.id
+const active = (a: Access) => a.project.status === 'ACTIVE'
+/** A member who may open this place (null = the top of the project's files). */
+const memberSees = (a: Access, folderId: string | null) => !!a.ctx && !(folderId && a.hidden.has(folderId))
+const shareOfFile = (a: Access, f: { id: string; folderId: string | null }) => shareCovering(a.tree, a.shares, { fileId: f.id, folderId: f.folderId })
+const shareOfFolder = (a: Access, folderId: string) => shareCovering(a.tree, a.shares, { folderId })
+
+function seesFile(a: Access, f: { id: string; folderId: string | null; deletedAt: Date | null }): boolean {
+  if (memberSees(a, f.folderId)) return true
+  return !f.deletedAt && !!shareOfFile(a, f)
 }
+function seesFolder(a: Access, f: { id: string; deletedAt: Date | null }): boolean {
+  if (memberSees(a, f.id)) return true
+  return !f.deletedAt && !!shareOfFolder(a, f.id)
+}
+
+/** Rename, describe, give a new version. */
+function mayEditFile(a: Access, f: PmFile): boolean {
+  if (memberSees(a, f.folderId) && canChange(a.ctx!, f)) return true
+  return active(a) && !!shareOfFile(a, f)?.canEdit
+}
+/** To the Trash. Someone a file was shared with deletes only what they added themselves. */
+function mayDeleteFile(a: Access, f: PmFile): boolean {
+  if (memberSees(a, f.folderId) && canChange(a.ctx!, f)) return true
+  return active(a) && !!shareOfFile(a, f)?.canEdit && f.uploadedById === a.me.id
+}
+const mayMoveFile = (a: Access, f: PmFile) => memberSees(a, f.folderId) && canChange(a.ctx!, f)
+
+function mayEditFolder(a: Access, f: PmFolder): boolean {
+  if (memberSees(a, f.id) && canChange(a.ctx!, f)) return true
+  const s = shareOfFolder(a, f.id)
+  return active(a) && !!s?.canEdit && s.folderId !== f.id
+}
+function mayDeleteFolder(a: Access, f: PmFolder): boolean {
+  if (memberSees(a, f.id) && canChange(a.ctx!, f)) return true
+  const s = shareOfFolder(a, f.id)
+  return active(a) && !!s?.canEdit && s.folderId !== f.id && f.createdById === a.me.id
+}
+/** Add files, folders and links here (null = the top). */
+function mayAddIn(a: Access, folderId: string | null): boolean {
+  if (memberSees(a, folderId) && canAdd(a.ctx!)) return true
+  if (!folderId) return false
+  return active(a) && !!shareOfFolder(a, folderId)?.canEdit
+}
+/** Lock a folder and choose who opens it: project admins, and whoever made the folder. */
+const mayLock = (a: Access, f: PmFolder) => memberSees(a, f.id) && canAdd(a.ctx!) && (a.ctx!.canManage || f.createdById === a.me.id)
+/** Share with colleagues: project members who can add, for what they can open. "Can edit" only for what they may change. */
+const mayShare = (a: Access, loc: string | null) => memberSees(a, loc) && canAdd(a.ctx!)
+/** Links for people outside the company: switch on; project admins, and members for what they added. */
+const mayLink = (a: Access, loc: string | null, item: { createdById?: string; uploadedById?: string }) => a.linksOn && memberSees(a, loc) && canChange(a.ctx!, item)
+
+// ---------- Output ----------
 
 const fileUrl = (id: string) => `/api/projects/files/${id}/download`
 
-function fileOut(f: PmFile & { uploadedBy: Person }, ctx: ProjectCtx) {
+interface Counts { shares: Map<string, number>; links: Map<string, number> }
+
+async function itemCounts(a: Access, fileIds: string[], folderIds: string[]): Promise<Counts> {
+  const shares = new Map<string, number>()
+  const links = new Map<string, number>()
+  if (!a.ctx || (!fileIds.length && !folderIds.length)) return { shares, links }
+  const ors = [...(fileIds.length ? [{ fileId: { in: fileIds } }] : []), ...(folderIds.length ? [{ folderId: { in: folderIds } }] : [])]
+  const [s, l] = await Promise.all([
+    prisma.pmFileShare.findMany({ where: { projectId: a.project.id, OR: ors }, select: { fileId: true, folderId: true } }),
+    a.linksOn ? prisma.pmFileLink.findMany({ where: { projectId: a.project.id, revokedAt: null, expiresAt: { gt: new Date() }, OR: ors }, select: { fileId: true, folderId: true } }) : Promise.resolve([]),
+  ])
+  for (const x of s) { const k = (x.fileId ?? x.folderId)!; shares.set(k, (shares.get(k) ?? 0) + 1) }
+  for (const x of l) { const k = (x.fileId ?? x.folderId)!; links.set(k, (links.get(k) ?? 0) + 1) }
+  return { shares, links }
+}
+
+function fileOut(f: PmFile & { uploadedBy: Person }, a: Access, n?: Counts) {
   const ext = extOf(f.name)
+  const edit = mayEditFile(a, f)
   return {
     id: f.id, kind: f.kind as 'FILE' | 'LINK', name: f.name, description: f.description, tags: f.tags,
-    url: f.kind === 'LINK' ? f.url : null, mimeType: f.mimeType, size: f.size, ext, folderId: f.folderId,
+    url: f.kind === 'LINK' ? f.url : null, mimeType: f.mimeType, size: f.size, ext, folderId: f.folderId, version: f.version,
     uploadedBy: f.uploadedBy, createdAt: f.createdAt.toISOString(), updatedAt: f.updatedAt.toISOString(),
     downloadUrl: f.kind === 'FILE' ? fileUrl(f.id) : null,
     previewUrl: f.kind === 'FILE' && PREVIEW_TYPES[ext] ? `${fileUrl(f.id)}?inline=1` : null,
-    canEdit: canChange(ctx, f),
+    hasText: !!f.textAt && !!f.textContent,
+    canEdit: edit, canDelete: mayDeleteFile(a, f), canMove: mayMoveFile(a, f), canVersion: f.kind === 'FILE' && edit,
+    canShare: mayShare(a, f.folderId), canLink: mayLink(a, f.folderId, f),
+    shares: n?.shares.get(f.id) ?? 0, links: n?.links.get(f.id) ?? 0,
   }
 }
 
-function folderOut(f: PmFolder & { createdBy: Person }, ctx: ProjectCtx, items: number) {
-  return { id: f.id, name: f.name, parentId: f.parentId, createdBy: f.createdBy, createdAt: f.createdAt.toISOString(), updatedAt: f.updatedAt.toISOString(), items, canEdit: canChange(ctx, f) }
+function folderOut(f: PmFolder & { createdBy: Person }, a: Access, items: number, n?: Counts) {
+  return {
+    id: f.id, name: f.name, parentId: f.parentId, locked: f.locked, createdBy: f.createdBy, createdAt: f.createdAt.toISOString(), updatedAt: f.updatedAt.toISOString(), items,
+    canEdit: mayEditFolder(a, f), canDelete: mayDeleteFolder(a, f), canMove: memberSees(a, f.id) && !!a.ctx && canChange(a.ctx, f),
+    canLock: mayLock(a, f), canShare: mayShare(a, f.id), canLink: mayLink(a, f.id, f),
+    shares: n?.shares.get(f.id) ?? 0, links: n?.links.get(f.id) ?? 0,
+  }
 }
 
-async function counts(projectId: string, folderIds: string[]): Promise<Map<string, number>> {
+/** How many items are in each folder, leaving out folders this person cannot open. */
+async function counts(a: Access, folderIds: string[], openable: (folderId: string) => boolean): Promise<Map<string, number>> {
   if (!folderIds.length) return new Map()
+  const pid = a.project.id
   const [files, folders] = await Promise.all([
-    prisma.pmFile.groupBy({ by: ['folderId'], where: { projectId, folderId: { in: folderIds }, deletedAt: null }, _count: { _all: true } }),
-    prisma.pmFolder.groupBy({ by: ['parentId'], where: { projectId, parentId: { in: folderIds }, deletedAt: null }, _count: { _all: true } }),
+    prisma.pmFile.groupBy({ by: ['folderId'], where: { projectId: pid, folderId: { in: folderIds }, deletedAt: null }, _count: { _all: true } }),
+    prisma.pmFolder.findMany({ where: { projectId: pid, parentId: { in: folderIds }, deletedAt: null }, select: { id: true, parentId: true } }),
   ])
   const m = new Map<string, number>()
   for (const r of files) if (r.folderId) m.set(r.folderId, (m.get(r.folderId) ?? 0) + r._count._all)
-  for (const r of folders) if (r.parentId) m.set(r.parentId, (m.get(r.parentId) ?? 0) + r._count._all)
+  for (const r of folders) if (r.parentId && openable(r.id)) m.set(r.parentId, (m.get(r.parentId) ?? 0) + 1)
   return m
 }
 
 const taskFilesWhere = (projectId: string) => ({ task: { projectId, deletedAt: null } })
 
-/** Items in the Trash: a deleted folder counts once, however much was in it. */
-async function trashCount(projectId: string): Promise<number> {
-  const [a, b] = await Promise.all([
-    prisma.pmFolder.findMany({ where: { projectId, deletedAt: { not: null } }, select: { trashRoot: true } }),
-    prisma.pmFile.findMany({ where: { projectId, deletedAt: { not: null } }, select: { trashRoot: true } }),
-  ])
-  return new Set([...a, ...b].map((x) => x.trashRoot)).size
+/** A folder of this project that a member may open, not in the Trash; null = the top. */
+function memberFolder(a: Access, id: unknown): string | null {
+  if (id == null || id === '' || id === 'root') return null
+  const f = a.tree.byId.get(String(id))
+  if (!f || f.deletedAt || a.hidden.has(f.id)) throw new HttpError(404, 'That folder does not exist any more')
+  return f.id
 }
 
-// ---------- Listing ----------
+/** Where a search hit is: "Proposals / 2026". */
+function locationOf(a: Access, folderId: string | null): string {
+  return pathOf(a.tree, folderId).map((p) => p.name).join(' / ')
+}
+
+const textMatch = (w: string) => ({ contains: w, mode: 'insensitive' as const })
+
+// ---------- Listing (members) ----------
 
 /** GET /api/projects/:key/files?folder=<id|tasks>&q= — one folder, or what matches a search across the project. */
 export async function listFiles(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  const pid = ctx.project.id
+  const a = await memberAccess(req, req.params.key)
+  const { ctx } = a
+  const pid = a.project.id
   const q = String(req.query.q ?? '').trim().slice(0, 100)
   const folderParam = String(req.query.folder ?? '')
+  const trash = await trashRoots(a)
   const base = {
-    project: { id: pid, key: ctx.project.key, name: ctx.project.name, status: ctx.project.status },
-    perms: { canAdd: canAdd(ctx), canManage: ctx.canManage },
-    trashCount: await trashCount(pid),
+    project: { id: pid, key: a.project.key, name: a.project.name, status: a.project.status },
+    perms: { canAdd: canAdd(ctx), canManage: ctx.canManage, linksOn: a.linksOn },
+    trashCount: trash.size,
   }
+  const openable = (id: string) => !a.hidden.has(id)
 
   if (folderParam === TASKS_FOLDER) {
     const rows = await prisma.pmAttachment.findMany({ where: taskFilesWhere(pid), orderBy: { createdAt: 'desc' }, take: 500, include: { uploadedBy: PERSON, task: { select: { code: true, title: true } } } })
     res.json({
       ...base, folder: { id: TASKS_FOLDER, name: 'From tasks' }, path: [{ id: TASKS_FOLDER, name: 'From tasks' }], folders: [],
-      files: rows.map((a) => ({
-        id: a.id, kind: 'FILE', name: a.originalName, description: null, tags: [], url: null, mimeType: a.mimeType, size: a.size, ext: extOf(a.originalName), folderId: TASKS_FOLDER,
-        uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), updatedAt: a.createdAt.toISOString(),
-        downloadUrl: `/api/projects/attachments/${a.id}/download`, previewUrl: null, canEdit: false, task: { code: a.task.code, title: a.task.title },
+      files: rows.map((x) => ({
+        id: x.id, kind: 'FILE', name: x.originalName, description: null, tags: [], url: null, mimeType: x.mimeType, size: x.size, ext: extOf(x.originalName), folderId: TASKS_FOLDER, version: 1,
+        uploadedBy: x.uploadedBy, createdAt: x.createdAt.toISOString(), updatedAt: x.createdAt.toISOString(),
+        downloadUrl: `/api/projects/attachments/${x.id}/download`, previewUrl: null, hasText: false,
+        canEdit: false, canDelete: false, canMove: false, canVersion: false, canShare: false, canLink: false, shares: 0, links: 0,
+        task: { code: x.task.code, title: x.task.title },
       })),
       taskFiles: rows.length,
     })
     return
   }
 
+  const hiddenIds = [...a.hidden]
   if (q) {
     const words = q.split(/\s+/).filter(Boolean).slice(0, 6)
-    const [files, folders, allFolders] = await Promise.all([
+    const [files, folders] = await Promise.all([
       prisma.pmFile.findMany({
-        where: { projectId: pid, deletedAt: null, AND: words.map((w) => ({ OR: [{ name: { contains: w, mode: 'insensitive' as const } }, { description: { contains: w, mode: 'insensitive' as const } }, { tags: { has: w.toLowerCase() } }] })) },
+        where: {
+          projectId: pid, deletedAt: null,
+          // (written with OR: "not in" would also drop the files at the top, whose folder is empty)
+          ...(hiddenIds.length ? { OR: [{ folderId: null }, { folderId: { notIn: hiddenIds } }] } : {}),
+          AND: words.map((w) => ({ OR: [{ name: textMatch(w) }, { description: textMatch(w) }, { tags: { has: w.toLowerCase() } }, { textContent: textMatch(w) }] })),
+        },
         orderBy: { updatedAt: 'desc' }, take: 200, include: { uploadedBy: PERSON },
       }),
-      prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: null, AND: words.map((w) => ({ name: { contains: w, mode: 'insensitive' as const } })) }, orderBy: { name: 'asc' }, take: 50, include: { createdBy: PERSON } }),
-      prisma.pmFolder.findMany({ where: { projectId: pid }, select: { id: true, name: true, parentId: true } }),
+      prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: null, id: { notIn: hiddenIds }, AND: words.map((w) => ({ name: textMatch(w) })) }, orderBy: { name: 'asc' }, take: 50, include: { createdBy: PERSON } }),
     ])
-    const n = await counts(pid, folders.map((f) => f.id))
-    // Where each hit is, so the list can say "in Proposals / 2026".
-    const byId = new Map(allFolders.map((f) => [f.id, f]))
-    const where = (id: string | null) => {
-      const parts: string[] = []
-      let cur = id
-      for (let i = 0; cur && i < 50; i++) { const f = byId.get(cur); if (!f) break; parts.unshift(f.name); cur = f.parentId }
-      return parts.join(' / ')
+    const [n, ic] = await Promise.all([counts(a, folders.map((f) => f.id), openable), itemCounts(a, files.map((f) => f.id), folders.map((f) => f.id))])
+    // Found by the words inside a PDF only: say so, with the words around the hit.
+    const inside = (f: PmFile) => {
+      const own = words.every((w) => [f.name, f.description ?? '', f.tags.join(' ')].join(' ').toLowerCase().includes(w.toLowerCase()))
+      if (own || !f.textContent) return null
+      const at = f.textContent.toLowerCase().indexOf(words[0].toLowerCase())
+      return at < 0 ? null : `…${f.textContent.slice(Math.max(0, at - 60), at + 100).replace(/\s+/g, ' ').trim()}…`
     }
     res.json({
       ...base, folder: null, path: [], search: q,
-      folders: folders.map((f) => ({ ...folderOut(f, ctx, n.get(f.id) ?? 0), location: where(f.parentId) })),
-      files: files.map((f) => ({ ...fileOut(f, ctx), location: where(f.folderId) })),
+      folders: folders.map((f) => ({ ...folderOut(f, a, n.get(f.id) ?? 0, ic), location: locationOf(a, f.parentId) })),
+      files: files.map((f) => ({ ...fileOut(f, a, ic), location: locationOf(a, f.folderId), match: inside(f) })),
       taskFiles: 0,
     })
     return
   }
 
-  const folderId = await targetFolder(ctx, folderParam)
+  const folderId = memberFolder(a, folderParam)
   const [folders, files, taskFiles] = await Promise.all([
-    prisma.pmFolder.findMany({ where: { projectId: pid, parentId: folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }),
+    prisma.pmFolder.findMany({ where: { projectId: pid, parentId: folderId, deletedAt: null, id: { notIn: hiddenIds } }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }),
     prisma.pmFile.findMany({ where: { projectId: pid, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { uploadedBy: PERSON } }),
     folderId ? Promise.resolve(0) : prisma.pmAttachment.count({ where: taskFilesWhere(pid) }),
   ])
-  const n = await counts(pid, folders.map((f) => f.id))
-  const crumbs = await folderPath(pid, folderId)
+  const [n, ic] = await Promise.all([counts(a, folders.map((f) => f.id), openable), itemCounts(a, files.map((f) => f.id), [...folders.map((f) => f.id), ...(folderId ? [folderId] : [])])])
+  const crumbs = pathOf(a.tree, folderId)
+  const here = folderId ? a.tree.byId.get(folderId)! : null
   res.json({
-    ...base, folder: crumbs.at(-1) ?? null, path: crumbs,
-    folders: folders.map((f) => folderOut(f, ctx, n.get(f.id) ?? 0)),
-    files: files.map((f) => fileOut(f, ctx)),
+    ...base,
+    folder: here ? { id: here.id, name: here.name, locked: here.locked } : null,
+    path: crumbs,
+    folders: folders.map((f) => folderOut(f, a, n.get(f.id) ?? 0, ic)),
+    files: files.map((f) => fileOut(f, a, ic)),
     taskFiles,
   })
 }
 
-/** GET /api/projects/:key/files/folders — every folder (for "Move to"). */
+/** GET /api/projects/:key/files/folders — every folder this member may open (for "Move to"). */
 export async function listAllFolders(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  const rows = await prisma.pmFolder.findMany({ where: { projectId: ctx.project.id, deletedAt: null }, select: { id: true, name: true, parentId: true }, orderBy: { name: 'asc' } })
-  res.json({ folders: rows })
+  const a = await memberAccess(req, req.params.key)
+  const rows = [...a.tree.byId.values()].filter((f) => !f.deletedAt && !a.hidden.has(f.id)).sort((x, y) => x.name.localeCompare(y.name))
+  res.json({ folders: rows.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId, locked: f.locked })) })
 }
 
-// ---------- Folders ----------
+// ---------- Shared with me ----------
+
+/** GET /api/projects/files/shared — everything shared with me, newest first. */
+export async function sharedWithMe(req: AuthedRequest, res: Response): Promise<void> {
+  const me = viewer(req)
+  const rows = await prisma.pmFileShare.findMany({
+    where: { userId: me.id },
+    orderBy: { createdAt: 'desc' },
+    include: {
+      project: { select: { id: true, key: true, name: true, status: true, companyId: true } },
+      sharedBy: PERSON,
+      file: { include: { uploadedBy: PERSON } },
+      folder: { select: { id: true, name: true, deletedAt: true } },
+    },
+  })
+  const on = new Map<string, boolean>()
+  const out = []
+  for (const s of rows) {
+    if (!on.has(s.project.companyId)) on.set(s.project.companyId, await isOn('project-files', s.project.companyId))
+    if (!on.get(s.project.companyId)) continue
+    const item = s.file ?? s.folder
+    if (!item || item.deletedAt) continue
+    out.push({
+      id: s.id, canEdit: s.canEdit, sharedAt: s.createdAt.toISOString(), sharedBy: s.sharedBy,
+      project: { key: s.project.key, name: s.project.name, archived: s.project.status !== 'ACTIVE' },
+      kind: s.file ? (s.file.kind === 'LINK' ? 'LINK' : 'FILE') : 'FOLDER',
+      name: item.name,
+      file: s.file ? { id: s.file.id, size: s.file.size, ext: extOf(s.file.name), url: s.file.kind === 'LINK' ? s.file.url : null, downloadUrl: s.file.kind === 'FILE' ? fileUrl(s.file.id) : null, previewUrl: s.file.kind === 'FILE' && PREVIEW_TYPES[extOf(s.file.name)] ? `${fileUrl(s.file.id)}?inline=1` : null } : null,
+    })
+  }
+  res.json({ items: out })
+}
+
+async function myShare(req: AuthedRequest, id: string) {
+  const me = viewer(req)
+  const share = await prisma.pmFileShare.findFirst({ where: { id, userId: me.id } })
+  if (!share) throw new HttpError(404, 'This is no longer shared with you')
+  const a = await anyAccess(req, share.projectId)
+  return { share, a }
+}
+
+/** GET /api/projects/files/shared/:shareId?folder= — inside something shared with me. */
+export async function browseShared(req: AuthedRequest, res: Response): Promise<void> {
+  const { share, a } = await myShare(req, req.params.shareId)
+  const project = { id: a.project.id, key: a.project.key, name: a.project.name, status: a.project.status }
+  const shareInfo = { id: share.id, canEdit: share.canEdit }
+  if (share.fileId) {
+    const f = await prisma.pmFile.findFirst({ where: { id: share.fileId, deletedAt: null }, include: { uploadedBy: PERSON } })
+    if (!f) throw new HttpError(404, 'This file was deleted')
+    res.json({ project, share: shareInfo, folder: null, path: [], folders: [], files: [fileOut(f, a)], perms: { canAdd: false } })
+    return
+  }
+  const root = share.folderId!
+  const folderId = String(req.query.folder || root)
+  const here = a.tree.byId.get(folderId)
+  if (!here || here.deletedAt || !shareOfFolder(a, folderId) || !subtreeOf(a.tree, root).includes(folderId)) throw new HttpError(404, 'That folder is not shared with you')
+  const opens = (id: string) => !!shareOfFolder(a, id)
+  const [folders, files] = await Promise.all([
+    prisma.pmFolder.findMany({ where: { projectId: a.project.id, parentId: folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }),
+    prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId, deletedAt: null }, orderBy: { name: 'asc' }, include: { uploadedBy: PERSON } }),
+  ])
+  const visible = folders.filter((f) => opens(f.id))
+  const n = await counts(a, visible.map((f) => f.id), opens)
+  const full = pathOf(a.tree, folderId)
+  res.json({
+    project, share: shareInfo,
+    folder: { id: here.id, name: here.name },
+    path: full.slice(full.findIndex((p) => p.id === root)),
+    folders: visible.map((f) => folderOut(f, a, n.get(f.id) ?? 0)),
+    files: files.map((f) => fileOut(f, a)),
+    perms: { canAdd: mayAddIn(a, folderId) },
+  })
+}
+
+// ---------- Adding: as a member (/:key/files/...) or into a shared folder (/files/shared/:shareId/...) ----------
+
+/** Where something new goes, after checking this person may add there. */
+async function addTarget(req: AuthedRequest, folderParam: unknown, what: string): Promise<{ a: Access; folderId: string | null }> {
+  if (req.params.shareId) {
+    const { share, a } = await myShare(req, req.params.shareId)
+    if (!share.folderId) throw new HttpError(403, 'Only a shared folder can take new files')
+    const folderId = String(folderParam || share.folderId)
+    const f = a.tree.byId.get(folderId)
+    if (!f || f.deletedAt || !subtreeOf(a.tree, share.folderId).includes(folderId)) throw new HttpError(404, 'That folder is not shared with you')
+    if (!mayAddIn(a, folderId)) throw new HttpError(403, active(a) ? 'This was shared with you to view only' : 'This project is archived')
+    return { a, folderId }
+  }
+  const a = await memberAccess(req, req.params.key)
+  const folderId = memberFolder(a, folderParam)
+  if (!mayAddIn(a, folderId)) throw new HttpError(403, active(a) ? `Viewers cannot add ${what}` : 'This project is archived')
+  return { a, folderId }
+}
 
 const folderSchema = z.object({ name: z.string().trim().min(1, 'Give the folder a name').max(120), parentId: z.string().nullable().optional() })
 
-const addRefusal = (ctx: ProjectCtx, what: string) => (ctx.project.status === 'ACTIVE' ? `Viewers cannot add ${what}` : 'This project is archived')
-
 export async function createFolder(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  if (!canAdd(ctx)) throw new HttpError(403, addRefusal(ctx, 'folders'))
   const body = parse(folderSchema, req.body)
+  const { a, folderId: parentId } = await addTarget(req, body.parentId, 'folders')
   const name = cleanName(body.name, 120)
   if (!name) throw new HttpError(422, 'Give the folder a name')
-  const parentId = await targetFolder(ctx, body.parentId)
-  if (await folderNameTaken(ctx.project.id, parentId, name)) throw new HttpError(409, `There is already a folder called "${name}" here`)
-  const f = await prisma.pmFolder.create({ data: { projectId: ctx.project.id, parentId, name, createdById: ctx.me.id }, include: { createdBy: PERSON } })
-  await recordActivity(ctx.me.id, 'CREATE', 'PmFolder', f.id, { after: { summary: `Made the folder "${name}" in ${ctx.project.key} Files` } })
-  res.status(201).json({ folder: folderOut(f, ctx, 0) })
+  if (await folderNameTaken(a.project.id, parentId, name)) throw new HttpError(409, `There is already a folder called "${name}" here`)
+  const f = await prisma.pmFolder.create({ data: { projectId: a.project.id, parentId, name, createdById: a.me.id }, include: { createdBy: PERSON } })
+  a.tree.byId.set(f.id, { id: f.id, name, parentId, locked: false, createdById: a.me.id, deletedAt: null })
+  if (parentId) a.tree.kids.set(parentId, [...(a.tree.kids.get(parentId) ?? []), f.id])
+  await recordActivity(a.me.id, 'CREATE', 'PmFolder', f.id, { after: { summary: `Made the folder "${name}" in ${a.project.key} Files` } })
+  res.status(201).json({ folder: folderOut(f, a, 0) })
 }
 
-export async function updateFolder(req: AuthedRequest, res: Response): Promise<void> {
-  const { folder, ctx } = await folderCtx(req)
-  if (folder.deletedAt) throw new HttpError(409, 'That folder is in the Trash')
-  if (!canChange(ctx, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can change it')
-  const body = parse(folderSchema.partial(), req.body)
-  const data: { name?: string; parentId?: string | null } = {}
-  if (body.name !== undefined) {
-    const name = cleanName(body.name, 120)
-    if (!name) throw new HttpError(422, 'Give the folder a name')
-    data.name = name
-  }
-  if (body.parentId !== undefined) {
-    const parentId = await targetFolder(ctx, body.parentId)
-    if (parentId && (await subtreeIds(ctx.project.id, folder.id)).includes(parentId)) throw new HttpError(422, 'A folder cannot go inside itself')
-    data.parentId = parentId
-  }
-  const parent = data.parentId !== undefined ? data.parentId : folder.parentId
-  if (await folderNameTaken(ctx.project.id, parent, data.name ?? folder.name, folder.id)) throw new HttpError(409, `There is already a folder called "${data.name ?? folder.name}" there`)
-  const f = await prisma.pmFolder.update({ where: { id: folder.id }, data, include: { createdBy: PERSON } })
-  const n = await counts(ctx.project.id, [f.id])
-  res.json({ folder: folderOut(f, ctx, n.get(f.id) ?? 0) })
-}
-
-/** DELETE /api/projects/files/folders/:id — the folder and everything in it go to the Trash. */
-export async function trashFolder(req: AuthedRequest, res: Response): Promise<void> {
-  const { folder, ctx } = await folderCtx(req)
-  if (folder.deletedAt) { res.status(204).end(); return }
-  if (!canChange(ctx, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can delete it')
-  const ids = await subtreeIds(ctx.project.id, folder.id)
-  const mark = { deletedAt: new Date(), deletedById: ctx.me.id, trashRoot: folder.id }
-  await prisma.$transaction([
-    prisma.pmFolder.updateMany({ where: { projectId: ctx.project.id, id: { in: ids }, deletedAt: null }, data: mark }),
-    prisma.pmFile.updateMany({ where: { projectId: ctx.project.id, folderId: { in: ids }, deletedAt: null }, data: mark }),
-  ])
-  await recordActivity(ctx.me.id, 'DELETE', 'PmFolder', folder.id, { before: { summary: `Moved the folder "${folder.name}" of ${ctx.project.key} Files to the Trash` } })
-  res.status(204).end()
-}
-
-// ---------- Files and links ----------
-
-/** POST /api/projects/:key/files/upload?folder=&name= — raw binary body, one file. */
+/** POST .../upload?folder=&name= — raw binary body, one file up to 25 MB (bigger files: /files/uploads in pieces). */
 export async function uploadFile(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  if (!canAdd(ctx)) throw new HttpError(403, addRefusal(ctx, 'files'))
   const buf = req.body as Buffer
   if (!Buffer.isBuffer(buf) || buf.length === 0) throw new HttpError(400, 'No file received')
-  if (buf.length > MAX_FILE_BYTES) throw new HttpError(413, 'File is larger than 25 MB')
+  if (buf.length > MAX_FILE_BYTES) throw new HttpError(413, 'File is larger than 25 MB: send it in pieces')
   const asked = cleanName(String(req.query.name || ''), 200) || 'file'
-  const ext = extOf(asked)
-  if (BLOCKED_EXT.has(ext)) throw new HttpError(415, 'That file type is not allowed')
-  const folderId = await targetFolder(ctx, req.query.folder)
-  const name = await freeFileName(ctx.project.id, folderId, asked)
-  const storedName = companyFileName(ext)
+  if (BLOCKED_EXT.has(extOf(asked))) throw new HttpError(415, 'That file type is not allowed')
+  const { a, folderId } = await addTarget(req, req.query.folder, 'files')
+  const storedName = await storeBytes(buf, extOf(asked))
+  const f = await createFileRow(a, folderId, asked, storedName, buf.length, String(req.headers['content-type'] || 'application/octet-stream'))
+  res.status(201).json({ file: fileOut(f, a) })
+}
+
+async function storeBytes(buf: Buffer, ext: string): Promise<string> {
+  const storedName = companyFileName(ext || null)
   await ensureFolderFor(FILES_DIR, storedName, buf.length)
   await fs.writeFile(path.join(FILES_DIR, storedName), buf)
+  return storedName
+}
+
+async function createFileRow(a: Access, folderId: string | null, asked: string, storedName: string, size: number, mime: string) {
+  const name = await freeFileName(a.project.id, folderId, asked)
   const f = await prisma.pmFile.create({
-    data: { projectId: ctx.project.id, folderId, kind: 'FILE', name, storedName, mimeType: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 120), size: buf.length, uploadedById: ctx.me.id },
+    data: { projectId: a.project.id, folderId, kind: 'FILE', name, storedName, mimeType: mime.slice(0, 120), size, uploadedById: a.me.id },
     include: { uploadedBy: PERSON },
   })
-  await recordActivity(ctx.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Uploaded "${name}" to ${ctx.project.key} Files` } })
-  res.status(201).json({ file: fileOut(f, ctx) })
+  readFileTextLater(f.id)
+  await recordActivity(a.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Uploaded "${name}" to ${a.project.key} Files` } })
+  return f
 }
 
 const webUrl = z.string().trim().url('That is not a web address').max(2000).refine((u) => /^https?:\/\//i.test(u), 'Only http and https addresses')
@@ -266,17 +443,108 @@ const linkSchema = z.object({
 })
 
 export async function addLink(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  if (!canAdd(ctx)) throw new HttpError(403, addRefusal(ctx, 'links'))
   const body = parse(linkSchema, req.body)
-  const folderId = await targetFolder(ctx, body.folderId)
+  const { a, folderId } = await addTarget(req, body.folderId, 'links')
   const name = cleanName(body.name || new URL(body.url).hostname, 200) || 'Link'
   const f = await prisma.pmFile.create({
-    data: { projectId: ctx.project.id, folderId, kind: 'LINK', name, url: body.url, description: body.description || null, uploadedById: ctx.me.id },
+    data: { projectId: a.project.id, folderId, kind: 'LINK', name, url: body.url, description: body.description || null, uploadedById: a.me.id },
     include: { uploadedBy: PERSON },
   })
-  await recordActivity(ctx.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Added the link "${name}" to ${ctx.project.key} Files` } })
-  res.status(201).json({ file: fileOut(f, ctx) })
+  await recordActivity(a.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Added the link "${name}" to ${a.project.key} Files` } })
+  res.status(201).json({ file: fileOut(f, a) })
+}
+
+// ---------- One folder ----------
+
+async function folderAccess(req: AuthedRequest) {
+  const folder = await prisma.pmFolder.findUnique({ where: { id: req.params.id }, include: { createdBy: PERSON } })
+  if (!folder) throw new HttpError(404, 'Folder not found')
+  const a = await anyAccess(req, folder.projectId)
+  if (!seesFolder(a, folder)) throw new HttpError(404, 'Folder not found')
+  return { folder, a }
+}
+
+export async function updateFolder(req: AuthedRequest, res: Response): Promise<void> {
+  const { folder, a } = await folderAccess(req)
+  if (folder.deletedAt) throw new HttpError(409, 'That folder is in the Trash')
+  if (!mayEditFolder(a, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can change it')
+  const body = parse(folderSchema.partial(), req.body)
+  const data: { name?: string; parentId?: string | null } = {}
+  if (body.name !== undefined) {
+    const name = cleanName(body.name, 120)
+    if (!name) throw new HttpError(422, 'Give the folder a name')
+    data.name = name
+  }
+  if (body.parentId !== undefined && body.parentId !== folder.parentId) {
+    if (!(memberSees(a, folder.id) && canChange(a.ctx!, folder))) throw new HttpError(403, 'Only project members can move folders')
+    const parentId = memberFolder(a, body.parentId)
+    if (parentId && subtreeOf(a.tree, folder.id).includes(parentId)) throw new HttpError(422, 'A folder cannot go inside itself')
+    data.parentId = parentId
+  }
+  const parent = data.parentId !== undefined ? data.parentId : folder.parentId
+  if (await folderNameTaken(a.project.id, parent, data.name ?? folder.name, folder.id)) throw new HttpError(409, `There is already a folder called "${data.name ?? folder.name}" there`)
+  const f = await prisma.pmFolder.update({ where: { id: folder.id }, data, include: { createdBy: PERSON } })
+  const n = await counts(a, [f.id], (id) => !a.hidden.has(id))
+  res.json({ folder: folderOut(f, a, n.get(f.id) ?? 0) })
+}
+
+/** DELETE /api/projects/files/folders/:id — the folder and everything in it go to the Trash. */
+export async function trashFolder(req: AuthedRequest, res: Response): Promise<void> {
+  const { folder, a } = await folderAccess(req)
+  if (folder.deletedAt) { res.status(204).end(); return }
+  if (!mayDeleteFolder(a, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can delete it')
+  const ids = subtreeOf(a.tree, folder.id)
+  const mark = { deletedAt: new Date(), deletedById: a.me.id, trashRoot: folder.id }
+  await prisma.$transaction([
+    prisma.pmFolder.updateMany({ where: { projectId: a.project.id, id: { in: ids }, deletedAt: null }, data: mark }),
+    prisma.pmFile.updateMany({ where: { projectId: a.project.id, folderId: { in: ids }, deletedAt: null }, data: mark }),
+  ])
+  await recordActivity(a.me.id, 'DELETE', 'PmFolder', folder.id, { before: { summary: `Moved the folder "${folder.name}" of ${a.project.key} Files to the Trash` } })
+  res.status(204).end()
+}
+
+/** GET /api/projects/files/folders/:id/access — is it locked, who opens it, and the project's members to choose from. */
+export async function folderLock(req: AuthedRequest, res: Response): Promise<void> {
+  const { folder, a } = await folderAccess(req)
+  if (!a.ctx) throw new HttpError(404, 'Folder not found')
+  const [people, members] = await Promise.all([
+    prisma.pmFolderAccess.findMany({ where: { folderId: folder.id }, include: { user: PERSON } }),
+    prisma.pmProjectMember.findMany({ where: { projectId: a.project.id }, include: { user: PERSON }, orderBy: { user: { name: 'asc' } } }),
+  ])
+  res.json({
+    locked: folder.locked, createdBy: folder.createdBy, canEdit: mayLock(a, folder),
+    people: people.map((p) => p.user),
+    members: members.map((m) => ({ ...m.user, role: m.role })),
+  })
+}
+
+/** PUT /api/projects/files/folders/:id/access { locked, userIds } */
+export async function setFolderLock(req: AuthedRequest, res: Response): Promise<void> {
+  const { folder, a } = await folderAccess(req)
+  if (folder.deletedAt) throw new HttpError(409, 'That folder is in the Trash')
+  if (!mayLock(a, folder)) throw new HttpError(403, 'Only a project admin or the person who made this folder can lock it')
+  const body = parse(z.object({ locked: z.boolean(), userIds: z.array(z.string()).max(500).default([]) }), req.body)
+  const members = new Set((await prisma.pmProjectMember.findMany({ where: { projectId: a.project.id }, select: { userId: true } })).map((m) => m.userId))
+  const userIds = [...new Set(body.userIds)].filter((id) => members.has(id))
+  await prisma.$transaction([
+    prisma.pmFolder.update({ where: { id: folder.id }, data: { locked: body.locked } }),
+    prisma.pmFolderAccess.deleteMany({ where: { folderId: folder.id, ...(body.locked ? { userId: { notIn: userIds } } : {}) } }),
+    ...(body.locked ? [prisma.pmFolderAccess.createMany({ data: userIds.map((userId) => ({ folderId: folder.id, userId })), skipDuplicates: true })] : []),
+  ])
+  if (body.locked !== folder.locked || body.locked) {
+    await recordActivity(a.me.id, 'UPDATE', 'PmFolder', folder.id, { after: { summary: body.locked ? `Locked the folder "${folder.name}" of ${a.project.key} Files (open to ${userIds.length} chosen ${userIds.length === 1 ? 'person' : 'people'}, project admins and its maker)` : `Unlocked the folder "${folder.name}" of ${a.project.key} Files` } })
+  }
+  res.status(204).end()
+}
+
+// ---------- One file ----------
+
+async function fileAccess(req: AuthedRequest) {
+  const file = await prisma.pmFile.findUnique({ where: { id: req.params.id }, include: { uploadedBy: PERSON } })
+  if (!file) throw new HttpError(404, 'File not found')
+  const a = await anyAccess(req, file.projectId)
+  if (!seesFile(a, file)) throw new HttpError(404, 'File not found')
+  return { file, a }
 }
 
 const fileUpdateSchema = z.object({
@@ -288,11 +556,15 @@ const fileUpdateSchema = z.object({
 })
 
 export async function updateFile(req: AuthedRequest, res: Response): Promise<void> {
-  const { file, ctx } = await fileCtx(req)
+  const { file, a } = await fileAccess(req)
   if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
-  if (!canChange(ctx, file)) throw new HttpError(403, 'Only the person who added this or a project admin can change it')
+  if (!mayEditFile(a, file)) throw new HttpError(403, 'Only the person who added this or a project admin can change it')
   const body = parse(fileUpdateSchema, req.body)
-  const folderId = body.folderId !== undefined ? await targetFolder(ctx, body.folderId) : file.folderId
+  let folderId = file.folderId
+  if (body.folderId !== undefined && body.folderId !== file.folderId) {
+    if (!mayMoveFile(a, file)) throw new HttpError(403, 'Only project members can move files')
+    folderId = memberFolder(a, body.folderId)
+  }
   let name = file.name
   if (body.name !== undefined) {
     name = cleanName(body.name, 200)
@@ -301,7 +573,7 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
     if (file.kind === 'FILE' && extOf(file.name) && !extOf(name)) name = `${name}.${extOf(file.name)}`
     if (file.kind === 'FILE' && BLOCKED_EXT.has(extOf(name))) throw new HttpError(415, 'That file type is not allowed')
   }
-  if (name !== file.name || folderId !== file.folderId) name = await freeFileName(ctx.project.id, folderId, name, file.id)
+  if (name !== file.name || folderId !== file.folderId) name = await freeFileName(a.project.id, folderId, name, file.id)
   const f = await prisma.pmFile.update({
     where: { id: file.id },
     data: {
@@ -312,65 +584,391 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
     },
     include: { uploadedBy: PERSON },
   })
-  res.json({ file: fileOut(f, ctx) })
+  res.json({ file: fileOut(f, a) })
 }
 
 export async function trashFile(req: AuthedRequest, res: Response): Promise<void> {
-  const { file, ctx } = await fileCtx(req)
+  const { file, a } = await fileAccess(req)
   if (file.deletedAt) { res.status(204).end(); return }
-  if (!canChange(ctx, file)) throw new HttpError(403, 'Only the person who added this or a project admin can delete it')
-  await prisma.pmFile.update({ where: { id: file.id }, data: { deletedAt: new Date(), deletedById: ctx.me.id, trashRoot: file.id } })
-  await recordActivity(ctx.me.id, 'DELETE', 'PmFile', file.id, { before: { summary: `Moved "${file.name}" of ${ctx.project.key} Files to the Trash` } })
+  if (!mayDeleteFile(a, file)) throw new HttpError(403, 'Only the person who added this or a project admin can delete it')
+  await prisma.pmFile.update({ where: { id: file.id }, data: { deletedAt: new Date(), deletedById: a.me.id, trashRoot: file.id } })
+  await recordActivity(a.me.id, 'DELETE', 'PmFile', file.id, { before: { summary: `Moved "${file.name}" of ${a.project.key} Files to the Trash` } })
   res.status(204).end()
 }
 
-/** GET /api/projects/files/:id/download[?inline=1] — PDFs and pictures can open in the browser; everything else downloads. */
-export async function downloadFile(req: AuthedRequest, res: Response): Promise<void> {
-  const { file } = await fileCtx(req)
-  if (file.kind !== 'FILE' || !file.storedName) throw new HttpError(404, 'This is a link, not a file')
-  if (file.deletedAt) throw new HttpError(404, 'That file is in the Trash')
-  const filePath = path.join(FILES_DIR, file.storedName)
+/** Send a stored file: PDFs and pictures may open in the browser; everything else downloads. */
+export async function sendStored(req: { query: Record<string, unknown> }, res: Response, storedName: string, name: string): Promise<void> {
+  const filePath = path.join(FILES_DIR, storedName)
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
-  const preview = req.query.inline === '1' ? PREVIEW_TYPES[extOf(file.name)] : undefined
+  const preview = req.query.inline === '1' ? PREVIEW_TYPES[extOf(name)] : undefined
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cache-Control', 'private, no-store')
   if (preview) {
     res.setHeader('Content-Type', preview)
     if (preview.startsWith('image/')) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
-    res.setHeader('Content-Disposition', contentDisposition('inline', file.name))
+    res.setHeader('Content-Disposition', contentDisposition('inline', name))
   } else {
     // Download (never render) so an uploaded file can't run as a page on our site.
     res.setHeader('Content-Type', 'application/octet-stream')
-    res.setHeader('Content-Disposition', contentDisposition('attachment', file.name))
+    res.setHeader('Content-Disposition', contentDisposition('attachment', name))
   }
   res.sendFile(filePath)
 }
 
+/** GET /api/projects/files/:id/download[?inline=1][&version=n] */
+export async function downloadFile(req: AuthedRequest, res: Response): Promise<void> {
+  const { file } = await fileAccess(req)
+  if (file.kind !== 'FILE' || !file.storedName) throw new HttpError(404, 'This is a link, not a file')
+  if (file.deletedAt) throw new HttpError(404, 'That file is in the Trash')
+  const v = Number(req.query.version)
+  if (Number.isInteger(v) && v > 0 && v !== file.version) {
+    const old = await prisma.pmFileVersion.findFirst({ where: { fileId: file.id, number: v } })
+    if (!old) throw new HttpError(404, 'That version does not exist')
+    await sendStored(req, res, old.storedName, old.name)
+    return
+  }
+  await sendStored(req, res, file.storedName, file.name)
+}
+
+// ---------- Versions ----------
+
+/** GET /api/projects/files/:id/versions — the version shown now, then the earlier ones. */
+export async function listVersions(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (file.kind !== 'FILE') throw new HttpError(404, 'A link has no versions')
+  const older = await prisma.pmFileVersion.findMany({ where: { fileId: file.id }, orderBy: { number: 'desc' }, include: { uploadedBy: PERSON } })
+  const nowBy = file.versionById ? await prisma.user.findUnique({ where: { id: file.versionById }, select: { id: true, name: true } }) : file.uploadedBy
+  const url = (n: number) => `${fileUrl(file.id)}?version=${n}`
+  res.json({
+    canAdd: !file.deletedAt && mayEditFile(a, file),
+    versions: [
+      { number: file.version, name: file.name, size: file.size, uploadedBy: nowBy, uploadedAt: (file.versionAt ?? file.createdAt).toISOString(), current: true, downloadUrl: url(file.version) },
+      ...older.map((v) => ({ number: v.number, name: v.name, size: v.size, uploadedBy: v.uploadedBy, uploadedAt: v.uploadedAt.toISOString(), current: false, downloadUrl: url(v.number) })),
+    ],
+  })
+}
+
+/** The file now shows new content; what it showed is kept as an earlier version. */
+async function addVersion(a: Access, file: PmFile, next: { storedName: string; size: number; mime: string | null; name: string }, note: string) {
+  if (!file.storedName) throw new HttpError(409, 'This file has no content to keep')
+  // The new upload keeps the file's name; only the type changes with it ("Proposal.docx" → "Proposal.pdf").
+  const ext = extOf(next.name)
+  let name = file.name
+  if (ext && ext !== extOf(file.name)) {
+    if (BLOCKED_EXT.has(ext)) throw new HttpError(415, 'That file type is not allowed')
+    const base = extOf(file.name) ? file.name.slice(0, -(extOf(file.name).length + 1)) : file.name
+    name = await freeFileName(a.project.id, file.folderId, `${base}.${ext}`, file.id)
+  }
+  const [, f] = await prisma.$transaction([
+    prisma.pmFileVersion.create({
+      data: { fileId: file.id, number: file.version, name: file.name, storedName: file.storedName, mimeType: file.mimeType, size: file.size, uploadedById: file.versionById ?? file.uploadedById, uploadedAt: file.versionAt ?? file.createdAt },
+    }),
+    prisma.pmFile.update({
+      where: { id: file.id },
+      data: { name, storedName: next.storedName, size: next.size, mimeType: (next.mime || 'application/octet-stream').slice(0, 120), version: file.version + 1, versionById: a.me.id, versionAt: new Date(), textContent: null, textAt: null },
+      include: { uploadedBy: PERSON },
+    }),
+  ])
+  readFileTextLater(f.id)
+  await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { after: { summary: `${note} "${f.name}" of ${a.project.key} Files (now version ${f.version})` } })
+  return f
+}
+
+/** POST /api/projects/files/:id/versions?name= — raw body up to 25 MB (bigger: /files/uploads with versionOf). */
+export async function uploadVersion(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (file.kind !== 'FILE' || file.deletedAt) throw new HttpError(409, 'Only a file (not in the Trash) can get a new version')
+  if (!mayEditFile(a, file)) throw new HttpError(403, 'You cannot change this file')
+  const buf = req.body as Buffer
+  if (!Buffer.isBuffer(buf) || buf.length === 0) throw new HttpError(400, 'No file received')
+  if (buf.length > MAX_FILE_BYTES) throw new HttpError(413, 'File is larger than 25 MB: send it in pieces')
+  const asked = cleanName(String(req.query.name || file.name), 200)
+  if (BLOCKED_EXT.has(extOf(asked))) throw new HttpError(415, 'That file type is not allowed')
+  const storedName = await storeBytes(buf, extOf(asked))
+  const f = await addVersion(a, file, { storedName, size: buf.length, mime: String(req.headers['content-type'] || ''), name: asked }, 'Uploaded a new version of')
+  res.status(201).json({ file: fileOut(f, a) })
+}
+
+/** POST /api/projects/files/:id/versions/:number/restore — an earlier version becomes the newest (nothing is lost). */
+export async function restoreVersion(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (file.kind !== 'FILE' || file.deletedAt) throw new HttpError(409, 'Only a file (not in the Trash) has versions')
+  if (!mayEditFile(a, file)) throw new HttpError(403, 'You cannot change this file')
+  const old = await prisma.pmFileVersion.findFirst({ where: { fileId: file.id, number: Number(req.params.number) } })
+  if (!old) throw new HttpError(404, 'That version does not exist')
+  const storedName = companyFileName(extOf(old.name) || null)
+  await ensureFolderFor(FILES_DIR, storedName, old.size)
+  try { await fs.copyFile(path.join(FILES_DIR, old.storedName), path.join(FILES_DIR, storedName)) } catch { throw new HttpError(404, 'That version is missing on the server') }
+  const f = await addVersion(a, file, { storedName, size: old.size, mime: old.mimeType, name: old.name }, `Brought back version ${old.number} of`)
+  res.json({ file: fileOut(f, a) })
+}
+
+// ---------- Big files, in pieces ----------
+// Like chat's videos: small pieces get past the size limit of the proxy in front of the site, and a dropped
+// connection repeats one piece. The upload lives in memory; one with no new piece for an hour is thrown away.
+
+interface PendingUpload {
+  id: string; userId: string; name: string; mime: string; size: number; received: number; pieces: number; tmp: string; lastAt: number
+  target: { key?: string; shareId?: string; folderId?: string | null; versionOf?: string }
+}
+const uploads = new Map<string, PendingUpload>()
+const UPLOAD_TTL_MS = 60 * 60_000
+setInterval(() => {
+  const cutoff = Date.now() - UPLOAD_TTL_MS
+  for (const u of uploads.values()) if (u.lastAt < cutoff) { uploads.delete(u.id); void fs.rm(u.tmp, { force: true }) }
+}, 10 * 60_000).unref()
+
+const startSchema = z.object({
+  name: z.string().min(1).max(300),
+  mime: z.string().max(120).default(''),
+  size: z.number().int().positive(),
+  key: z.string().max(40).optional(),
+  shareId: z.string().max(40).optional(),
+  folderId: z.string().nullable().optional(),
+  versionOf: z.string().max(40).optional(),
+})
+
+/** Checks that this person may still put the file where it is meant to go (at the start and again at the end). */
+async function pieceTarget(req: AuthedRequest, t: PendingUpload['target']): Promise<{ a: Access; folderId: string | null; version?: PmFile }> {
+  if (t.versionOf) {
+    req.params.id = t.versionOf
+    const { file, a } = await fileAccess(req)
+    if (file.kind !== 'FILE' || file.deletedAt) throw new HttpError(409, 'Only a file (not in the Trash) can get a new version')
+    if (!mayEditFile(a, file)) throw new HttpError(403, 'You cannot change this file')
+    return { a, folderId: file.folderId, version: file }
+  }
+  if (t.shareId) req.params.shareId = t.shareId
+  else if (t.key) req.params.key = t.key
+  else throw new HttpError(422, 'Say where the file goes')
+  return addTarget(req, t.folderId, 'files')
+}
+
+/** POST /api/projects/files/uploads { name, mime, size, key | shareId, folderId?, versionOf? } */
+export async function startUpload(req: AuthedRequest, res: Response): Promise<void> {
+  const me = viewer(req)
+  const b = parse(startSchema, req.body ?? {})
+  if (b.size > MAX_BIG_FILE_BYTES) throw new HttpError(413, 'Files are limited to 250 MB')
+  const name = cleanName(b.name, 200) || 'file'
+  if (BLOCKED_EXT.has(extOf(name))) throw new HttpError(415, 'That file type is not allowed')
+  const target = { key: b.key, shareId: b.shareId, folderId: b.folderId ?? null, versionOf: b.versionOf }
+  await pieceTarget(req, target)
+  if ([...uploads.values()].filter((u) => u.userId === me.id).length >= 10) throw new HttpError(429, 'Too many files being sent at once')
+  await fs.mkdir(FILES_DIR, { recursive: true })
+  const id = randomUUID()
+  const tmp = path.join(FILES_DIR, `part-${id}`)
+  await fs.writeFile(tmp, Buffer.alloc(0))
+  uploads.set(id, { id, userId: me.id, name, mime: (b.mime || 'application/octet-stream').slice(0, 120), size: b.size, received: 0, pieces: 0, tmp, lastAt: Date.now(), target })
+  res.status(201).json({ uploadId: id, pieceSize: PIECE_BYTES })
+}
+
+function ownUpload(req: AuthedRequest): PendingUpload {
+  const me = viewer(req)
+  const u = uploads.get(req.params.uploadId)
+  if (!u || u.userId !== me.id) throw new HttpError(404, 'This upload has expired. Please send the file again.')
+  return u
+}
+
+/** POST /api/projects/files/uploads/:uploadId/piece?index=n — raw bytes, in order. */
+export async function uploadPiece(req: AuthedRequest, res: Response): Promise<void> {
+  const u = ownUpload(req)
+  const index = Number(req.query.index)
+  const buf = req.body as Buffer
+  if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, 'Empty piece')
+  if (index < u.pieces) { res.json({ ok: true, received: u.received }); return } // a retry of a piece we already have
+  if (index !== u.pieces) throw new HttpError(409, `Expected piece ${u.pieces}`)
+  if (u.received + buf.length > u.size) throw new HttpError(400, 'More data than the file size')
+  await fs.appendFile(u.tmp, buf)
+  u.pieces++
+  u.received += buf.length
+  u.lastAt = Date.now()
+  res.json({ ok: true, received: u.received })
+}
+
+/** POST /api/projects/files/uploads/:uploadId/finish — the file is complete: save it. */
+export async function finishUpload(req: AuthedRequest, res: Response): Promise<void> {
+  const u = ownUpload(req)
+  if (u.received !== u.size) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
+  uploads.delete(u.id)
+  try {
+    const { a, folderId, version } = await pieceTarget(req, u.target)
+    const storedName = companyFileName(extOf(u.name) || null)
+    await ensureFolderFor(FILES_DIR, storedName, u.size)
+    await fs.rename(u.tmp, path.join(FILES_DIR, storedName))
+    const f = version
+      ? await addVersion(a, version, { storedName, size: u.size, mime: u.mime, name: u.name }, 'Uploaded a new version of')
+      : await createFileRow(a, folderId, u.name, storedName, u.size, u.mime)
+    res.status(201).json({ file: fileOut(f, a) })
+  } finally {
+    await fs.rm(u.tmp, { force: true }).catch(() => undefined)
+  }
+}
+
+/** DELETE /api/projects/files/uploads/:uploadId — stop sending. */
+export async function cancelUpload(req: AuthedRequest, res: Response): Promise<void> {
+  const u = ownUpload(req)
+  uploads.delete(u.id)
+  await fs.rm(u.tmp, { force: true })
+  res.status(204).end()
+}
+
+// ---------- Sharing with colleagues ----------
+
+/** GET /api/projects/files/people — colleagues to share with (active people of the company, not me). */
+export async function sharePeople(req: AuthedRequest, res: Response): Promise<void> {
+  const me = viewer(req)
+  const users = await prisma.user.findMany({
+    where: { isActive: true, status: 'ACTIVE', NOT: { id: me.id } },
+    select: { id: true, name: true, department: { select: { name: true } } },
+    orderBy: { name: 'asc' },
+  })
+  res.json({ users: users.map((u) => ({ id: u.id, name: u.name, department: u.department?.name ?? null })) })
+}
+
+/** The file or folder named by ?file= / ?folder= (or body fileId / folderId), seen by a member who may share it. */
+async function shareable(req: AuthedRequest, fileId?: string | null, folderId?: string | null) {
+  if (fileId) {
+    req.params.id = fileId
+    const { file, a } = await fileAccess(req)
+    if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
+    return { a, file, folder: null as PmFolder | null, name: file.name, loc: file.folderId, mayEdit: !!a.ctx && memberSees(a, file.folderId) && canChange(a.ctx, file) }
+  }
+  if (folderId) {
+    req.params.id = folderId
+    const { folder, a } = await folderAccess(req)
+    if (folder.deletedAt) throw new HttpError(409, 'That folder is in the Trash')
+    return { a, file: null as PmFile | null, folder: folder as PmFolder, name: folder.name, loc: folder.id, mayEdit: !!a.ctx && memberSees(a, folder.id) && canChange(a.ctx, folder) }
+  }
+  throw new HttpError(422, 'Say which file or folder')
+}
+
+/** GET /api/projects/files/shares?file=|folder= — who it is shared with. */
+export async function listShares(req: AuthedRequest, res: Response): Promise<void> {
+  const it = await shareable(req, req.query.file ? String(req.query.file) : null, req.query.folder ? String(req.query.folder) : null)
+  // Who else has it is for the project's members, not for the people it was shared with.
+  if (!it.a.ctx || !memberSees(it.a, it.loc)) throw new HttpError(404, 'Not found')
+  const rows = await prisma.pmFileShare.findMany({
+    where: it.file ? { fileId: it.file.id } : { folderId: it.folder!.id },
+    include: { user: { select: { id: true, name: true, department: { select: { name: true } } } }, sharedBy: PERSON },
+    orderBy: { createdAt: 'asc' },
+  })
+  const manage = !!it.a.ctx?.canManage
+  res.json({
+    canShare: mayShare(it.a, it.loc), canShareEdit: mayShare(it.a, it.loc) && it.mayEdit,
+    shares: rows.map((s) => ({
+      id: s.id, user: { id: s.user.id, name: s.user.name, department: s.user.department?.name ?? null }, canEdit: s.canEdit, sharedBy: s.sharedBy, sharedAt: s.createdAt.toISOString(),
+      canChange: manage || s.sharedById === it.a.me.id,
+    })),
+  })
+}
+
+const shareSchema = z.object({ fileId: z.string().nullable().optional(), folderId: z.string().nullable().optional(), userIds: z.array(z.string()).min(1, 'Choose someone').max(100), canEdit: z.boolean().default(false) })
+
+/** POST /api/projects/files/shares { fileId | folderId, userIds, canEdit } — each person gets a notification. */
+export async function addShares(req: AuthedRequest, res: Response): Promise<void> {
+  const body = parse(shareSchema, req.body)
+  const it = await shareable(req, body.fileId, body.folderId)
+  if (!mayShare(it.a, it.loc)) throw new HttpError(403, it.a.ctx && active(it.a) ? 'Viewers cannot share' : 'You cannot share this')
+  if (body.canEdit && !it.mayEdit) throw new HttpError(403, 'Only the person who added this or a project admin can let others edit it')
+  const people = await prisma.user.findMany({ where: { id: { in: [...new Set(body.userIds)] }, isActive: true, status: 'ACTIVE', NOT: { id: it.a.me.id } }, select: { id: true, name: true } })
+  if (!people.length) throw new HttpError(422, 'Choose someone to share with')
+  const where = (userId: string) => (it.file ? { fileId_userId: { fileId: it.file.id, userId } } : { folderId_userId: { folderId: it.folder!.id, userId } })
+  const meName = (await prisma.user.findUnique({ where: { id: it.a.me.id }, select: { name: true } }))?.name ?? 'Someone'
+  let added = 0
+  for (const p of people) {
+    const had = await prisma.pmFileShare.findUnique({ where: where(p.id) })
+    const s = await prisma.pmFileShare.upsert({
+      where: where(p.id),
+      create: { projectId: it.a.project.id, fileId: it.file?.id ?? null, folderId: it.folder?.id ?? null, userId: p.id, sharedById: it.a.me.id, canEdit: body.canEdit },
+      update: { canEdit: body.canEdit },
+    })
+    if (had) continue
+    added++
+    await prisma.notification.create({
+      data: {
+        userId: p.id, type: 'FILE_SHARED', actorId: it.a.me.id,
+        title: `${meName} shared ${it.file ? 'a file' : 'a folder'} with you`,
+        body: `“${it.name}” from project ${it.a.project.key} ${it.a.project.name}${body.canEdit ? ' (you can edit)' : ''}`,
+        link: `/app/projects/shared?share=${s.id}`, entityType: 'PmFileShare', entityId: s.id,
+      },
+    }).catch(() => undefined)
+  }
+  await recordActivity(it.a.me.id, 'CREATE', 'PmFileShare', (it.file ?? it.folder)!.id, { after: { summary: `Shared "${it.name}" of ${it.a.project.key} Files with ${people.map((p) => p.name).join(', ')}${body.canEdit ? ' (can edit)' : ' (can view)'}` } })
+  res.status(201).json({ added })
+}
+
+async function oneShare(req: AuthedRequest) {
+  const me = viewer(req)
+  const s = await prisma.pmFileShare.findUnique({ where: { id: req.params.id }, include: { user: PERSON, file: { select: { name: true } }, folder: { select: { name: true } } } })
+  if (!s) throw new HttpError(404, 'Not shared any more')
+  if (s.userId === me.id) return { s, a: null as Access | null, mine: true }
+  const a = await memberAccess(req, s.projectId)
+  const loc = s.fileId ? (await prisma.pmFile.findUnique({ where: { id: s.fileId }, select: { folderId: true } }))?.folderId ?? null : s.folderId
+  if (!memberSees(a, loc)) throw new HttpError(404, 'Not shared any more')
+  if (!(a.ctx.canManage || s.sharedById === me.id)) throw new HttpError(403, 'Only the person who shared it or a project admin can change this')
+  return { s, a, mine: false }
+}
+
+/** PATCH /api/projects/files/shares/:id { canEdit } */
+export async function updateShare(req: AuthedRequest, res: Response): Promise<void> {
+  const { s, a, mine } = await oneShare(req)
+  if (mine || !a) throw new HttpError(403, 'Ask the person who shared it')
+  const { canEdit } = parse(z.object({ canEdit: z.boolean() }), req.body)
+  if (canEdit) {
+    const it = await shareable(req, s.fileId, s.folderId)
+    if (!it.mayEdit) throw new HttpError(403, 'Only the person who added this or a project admin can let others edit it')
+  }
+  await prisma.pmFileShare.update({ where: { id: s.id }, data: { canEdit } })
+  res.status(204).end()
+}
+
+/** DELETE /api/projects/files/shares/:id — by whoever shared it, a project admin, or the person it was shared with ("remove from my list"). */
+export async function removeShare(req: AuthedRequest, res: Response): Promise<void> {
+  const { s, mine } = await oneShare(req)
+  await prisma.pmFileShare.delete({ where: { id: s.id } })
+  const name = s.file?.name ?? s.folder?.name ?? ''
+  await recordActivity(viewer(req).id, 'DELETE', 'PmFileShare', s.id, { before: { summary: mine ? `Removed "${name}" from what is shared with them` : `Stopped sharing "${name}" with ${s.user.name}` } })
+  res.status(204).end()
+}
+
 // ---------- Trash ----------
 
-export async function listTrash(req: AuthedRequest, res: Response): Promise<void> {
-  const ctx = await projectFor(req, req.params.key)
-  const pid = ctx.project.id
+/** The Trash items this member may see (the deleted things themselves, not what went with a folder). */
+async function trashRoots(a: Access): Promise<Map<string, { folder?: PmFolder; file?: PmFile }>> {
+  const pid = a.project.id
   const [folders, files] = await Promise.all([
-    prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: { not: null } }, orderBy: { deletedAt: 'desc' } }),
-    prisma.pmFile.findMany({ where: { projectId: pid, deletedAt: { not: null } }, orderBy: { deletedAt: 'desc' } }),
+    prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: { not: null } } }),
+    prisma.pmFile.findMany({ where: { projectId: pid, deletedAt: { not: null } } }),
   ])
-  const all = [...folders, ...files]
+  const out = new Map<string, { folder?: PmFolder; file?: PmFile }>()
+  for (const f of folders) if (f.trashRoot === f.id && !a.hidden.has(f.id)) out.set(f.id, { folder: f })
+  for (const f of files) if (f.trashRoot === f.id && !(f.folderId && a.hidden.has(f.folderId))) out.set(f.id, { file: f })
+  return out
+}
+
+export async function listTrash(req: AuthedRequest, res: Response): Promise<void> {
+  const a = await memberAccess(req, req.params.key)
+  const pid = a.project.id
+  const roots = await trashRoots(a)
+  const [folders, files] = await Promise.all([
+    prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: { not: null } }, select: { id: true, trashRoot: true } }),
+    prisma.pmFile.findMany({ where: { projectId: pid, deletedAt: { not: null } }, select: { id: true, trashRoot: true } }),
+  ])
   const inside = new Map<string, number>()
-  for (const x of all) if (x.trashRoot && x.trashRoot !== x.id) inside.set(x.trashRoot, (inside.get(x.trashRoot) ?? 0) + 1)
+  for (const x of [...folders, ...files]) if (x.trashRoot && x.trashRoot !== x.id) inside.set(x.trashRoot, (inside.get(x.trashRoot) ?? 0) + 1)
+  const all = [...roots.values()].map((r) => (r.folder ?? r.file)!)
   const deleterIds = [...new Set(all.map((x) => x.deletedById).filter((x): x is string => !!x))]
   const deleters = new Map((await prisma.user.findMany({ where: { id: { in: deleterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u]))
   const daysLeft = (d: Date) => Math.max(0, Math.ceil((d.getTime() + TRASH_DAYS * DAY - Date.now()) / DAY))
-  const item = (x: { id: string; name: string; deletedAt: Date | null; deletedById: string | null }, kind: 'FOLDER' | 'FILE' | 'LINK') => ({
-    id: x.id, kind, name: x.name, deletedAt: x.deletedAt!.toISOString(), deletedBy: x.deletedById ? deleters.get(x.deletedById) ?? null : null,
-    daysLeft: daysLeft(x.deletedAt!), inside: inside.get(x.id) ?? 0,
-    canRestore: canRestore(ctx, x), canPurge: ctx.canManage,
-  })
-  const items = [
-    ...folders.filter((f) => f.trashRoot === f.id).map((f) => item(f, 'FOLDER')),
-    ...files.filter((f) => f.trashRoot === f.id).map((f) => item(f, f.kind === 'LINK' ? 'LINK' : 'FILE')),
-  ].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
-  res.json({ items, days: TRASH_DAYS, perms: { canManage: ctx.canManage } })
+  const items = [...roots.values()].map((r) => {
+    const x = (r.folder ?? r.file)!
+    const kind = r.folder ? 'FOLDER' : r.file!.kind === 'LINK' ? 'LINK' : 'FILE'
+    return {
+      id: x.id, kind, name: x.name, deletedAt: x.deletedAt!.toISOString(), deletedBy: x.deletedById ? deleters.get(x.deletedById) ?? null : null,
+      daysLeft: daysLeft(x.deletedAt!), inside: inside.get(x.id) ?? 0,
+      canRestore: canRestore(a.ctx, x), canPurge: a.ctx.canManage,
+    }
+  }).sort((x, y) => y.deletedAt.localeCompare(x.deletedAt))
+  res.json({ items, days: TRASH_DAYS, perms: { canManage: a.ctx.canManage } })
 }
 
 async function trashItem(req: AuthedRequest) {
@@ -379,40 +977,45 @@ async function trashItem(req: AuthedRequest) {
   const file = folder ? null : await prisma.pmFile.findUnique({ where: { id } })
   const x = folder ?? file
   if (!x || !x.deletedAt || x.trashRoot !== x.id) throw new HttpError(404, 'That is not in the Trash')
-  const ctx = await projectFor(req, x.projectId)
-  return { folder, file, x, ctx }
+  const a = await memberAccess(req, x.projectId)
+  if ((folder && a.hidden.has(folder.id)) || (file?.folderId && a.hidden.has(file.folderId))) throw new HttpError(404, 'That is not in the Trash')
+  return { folder, file, x, a }
 }
 
 /** POST /api/projects/files/trash/:id/restore — back where it was (or to the top if that folder is gone). */
 export async function restoreItem(req: AuthedRequest, res: Response): Promise<void> {
-  const { folder, file, x, ctx } = await trashItem(req)
-  if (!canRestore(ctx, x)) throw new HttpError(403, 'Only the person who deleted this or a project admin can put it back')
+  const { folder, file, x, a } = await trashItem(req)
+  if (!canRestore(a.ctx, x)) throw new HttpError(403, 'Only the person who deleted this or a project admin can put it back')
   const back = { deletedAt: null, deletedById: null, trashRoot: null }
+  const pid = a.project.id
   if (folder) {
     const parentOk = !folder.parentId || !!(await prisma.pmFolder.findFirst({ where: { id: folder.parentId, deletedAt: null }, select: { id: true } }))
     const parentId = parentOk ? folder.parentId : null
     let name = folder.name
-    for (let i = 2; await folderNameTaken(ctx.project.id, parentId, name, folder.id); i++) name = `${folder.name} (${i})`
+    for (let i = 2; await folderNameTaken(pid, parentId, name, folder.id); i++) name = `${folder.name} (${i})`
     await prisma.$transaction([
-      prisma.pmFolder.updateMany({ where: { projectId: ctx.project.id, trashRoot: folder.id }, data: back }),
-      prisma.pmFile.updateMany({ where: { projectId: ctx.project.id, trashRoot: folder.id }, data: back }),
+      prisma.pmFolder.updateMany({ where: { projectId: pid, trashRoot: folder.id }, data: back }),
+      prisma.pmFile.updateMany({ where: { projectId: pid, trashRoot: folder.id }, data: back }),
       prisma.pmFolder.update({ where: { id: folder.id }, data: { parentId, name } }),
     ])
   } else if (file) {
     const folderOk = !file.folderId || !!(await prisma.pmFolder.findFirst({ where: { id: file.folderId, deletedAt: null }, select: { id: true } }))
     const folderId = folderOk ? file.folderId : null
-    const name = await freeFileName(ctx.project.id, folderId, file.name, file.id)
+    const name = await freeFileName(pid, folderId, file.name, file.id)
     await prisma.pmFile.update({ where: { id: file.id }, data: { ...back, folderId, name } })
   }
-  await recordActivity(ctx.me.id, 'UPDATE', folder ? 'PmFolder' : 'PmFile', x.id, { after: { summary: `Put "${x.name}" back from the Trash of ${ctx.project.key} Files` } })
+  await recordActivity(a.me.id, 'UPDATE', folder ? 'PmFolder' : 'PmFile', x.id, { after: { summary: `Put "${x.name}" back from the Trash of ${a.project.key} Files` } })
   res.status(204).end()
 }
 
 /** DELETE /api/projects/files/trash/:id — gone for good (project admins). */
 export async function purgeTrashItem(req: AuthedRequest, res: Response): Promise<void> {
-  const { folder, x, ctx } = await trashItem(req)
-  if (!ctx.canManage) throw new HttpError(403, 'Only a project admin can delete for good')
-  await purgeItem(ctx.project.id, x.id)
-  await recordActivity(ctx.me.id, 'DELETE', folder ? 'PmFolder' : 'PmFile', x.id, { before: { summary: `Deleted "${x.name}" of ${ctx.project.key} Files for good` } })
+  const { folder, x, a } = await trashItem(req)
+  if (!a.ctx.canManage) throw new HttpError(403, 'Only a project admin can delete for good')
+  await purgeItem(a.project.id, x.id)
+  await recordActivity(a.me.id, 'DELETE', folder ? 'PmFolder' : 'PmFile', x.id, { before: { summary: `Deleted "${x.name}" of ${a.project.key} Files for good` } })
   res.status(204).end()
 }
+
+// Shared with the outside-links controller.
+export { anyAccess, memberAccess, memberSees, mayLink, shareOfFile, type Access }

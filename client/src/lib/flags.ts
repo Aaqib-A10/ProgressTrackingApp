@@ -49,7 +49,7 @@ export function useFlags(): number {
 }
 
 /** Switches that stay off until the server says they are on (new parts still being tested, like Metra). */
-const OFF_UNTIL_ON = new Set(['metra'])
+const OFF_UNTIL_ON = new Set(['metra', 'project-files-links'])
 
 /** On unless the owner switched it off (the ones above: off unless switched on). */
 export const flagOn = (key: string): boolean => (OFF_UNTIL_ON.has(key) ? flags[key] === true : flags[key] !== false)

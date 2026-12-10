@@ -6,6 +6,7 @@ import * as T from '../controllers/pmTasksController'
 import * as R from '../controllers/pmReportsController'
 import * as X from '../controllers/pmExtrasController'
 import * as F from '../controllers/pmFilesController'
+import * as FL from '../controllers/pmFileLinksController'
 
 /**
  * /api/projects — project management. Static paths are registered before the
@@ -51,6 +52,29 @@ projectsRouter.delete('/attachments/:id', h(T.deleteAttachment))
 projectsRouter.post('/extension-requests/:id/decide', h(T.decideExtension))
 
 // Files tab (folders, files, links, Trash) by id
+// Files: shared with me, colleagues, big files in pieces, versions, locks, outside links (stages 2 to 4).
+projectsRouter.get('/files/shared', h(F.sharedWithMe))
+projectsRouter.get('/files/shared/:shareId', h(F.browseShared))
+projectsRouter.post('/files/shared/:shareId/folders', h(F.createFolder))
+projectsRouter.post('/files/shared/:shareId/links', h(F.addLink))
+projectsRouter.post('/files/shared/:shareId/upload', raw({ type: () => true, limit: '26mb' }), h(F.uploadFile))
+projectsRouter.get('/files/people', h(F.sharePeople))
+projectsRouter.get('/files/shares', h(F.listShares))
+projectsRouter.post('/files/shares', h(F.addShares))
+projectsRouter.patch('/files/shares/:id', h(F.updateShare))
+projectsRouter.delete('/files/shares/:id', h(F.removeShare))
+projectsRouter.post('/files/uploads', h(F.startUpload))
+projectsRouter.post('/files/uploads/:uploadId/piece', raw({ type: () => true, limit: '6mb' }), h(F.uploadPiece))
+projectsRouter.post('/files/uploads/:uploadId/finish', h(F.finishUpload))
+projectsRouter.delete('/files/uploads/:uploadId', h(F.cancelUpload))
+projectsRouter.get('/files/public-links', h(FL.listLinks))
+projectsRouter.post('/files/public-links', h(FL.createLink))
+projectsRouter.delete('/files/public-links/:id', h(FL.stopLink))
+projectsRouter.get('/files/folders/:id/access', h(F.folderLock))
+projectsRouter.put('/files/folders/:id/access', h(F.setFolderLock))
+projectsRouter.get('/files/:id/versions', h(F.listVersions))
+projectsRouter.post('/files/:id/versions', raw({ type: () => true, limit: '26mb' }), h(F.uploadVersion))
+projectsRouter.post('/files/:id/versions/:number/restore', h(F.restoreVersion))
 projectsRouter.get('/files/:id/download', h(F.downloadFile))
 projectsRouter.patch('/files/folders/:id', h(F.updateFolder))
 projectsRouter.delete('/files/folders/:id', h(F.trashFolder))
