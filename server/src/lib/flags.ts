@@ -146,6 +146,13 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'project-docs': {
+    label: 'Projects: documents and the Content tab',
+    description: "Documents are written inside Metriq, in its own editor (headings, tables, pictures, links), with every version kept and what changed shown word by word. Each project gets a Content tab: its pages by section, who is writing, sent for approval, approved by whom, handed to whom, live. Old Google Sheets, Google Docs and Word files can be brought in. Off: the Content tab and the editor are hidden and documents cannot be opened (they stay saved).",
+    default: true,
+    client: true,
+    scope: 'company',
+  },
   'project-files-links': {
     label: 'Projects: links for people outside the company',
     description: 'Project admins (and members, for what they added) can make a link that opens one file or folder of a project, read only, for someone with no Metriq account: it ends on a chosen date, can have a password and can be stopped at any time. Off: no new links, and every link made before stops working.',

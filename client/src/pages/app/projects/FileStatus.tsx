@@ -109,12 +109,13 @@ export function ApprovedBy({ file }: { file: Pick<PmFileItem, 'approvedBy' | 'ap
 export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged: () => void }) {
   const { addToast } = useToast()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
-  const choices = file.canEdit ? statusChoices(file) : []
+  // The server says which statuses this person may set (a writer sends for approval, an admin approves...).
+  const choices = file.statusChoices ?? (file.canEdit ? statusChoices(file) : [])
   async function pick(s: FileStatus | null) {
     setAnchor(null)
     if (s === (file.status ?? null)) return
     try {
-      await projectsApi.updateFile(file.id, { status: s })
+      await projectsApi.setFileStatus(file.id, s)
       addToast({ type: 'success', message: s === 'APPROVED' ? `"${file.name}" approved` : `"${file.name}": ${statusOf(s)?.label ?? 'no status'}` })
       onChanged()
     } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
@@ -135,8 +136,8 @@ export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged:
               <span className={cn('h-2 w-2 rounded-full', statusOf(k)!.dot)} /><span className="flex-1">{statusOf(k)!.label}</span>{file.status === k && <Check size={13} className="text-ink-muted" />}
             </MenuButton>
           ))}
-          {file.status && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
-          {!file.canApprove && <p className="border-t border-line px-3 pb-1 pt-1.5 text-[11px] leading-snug text-ink-faint">Approved and Live are set by a project admin.</p>}
+          {file.status && (file.canApprove || !file.statusChoices) && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
+          {!file.canApprove && <p className="border-t border-line px-3 pb-1 pt-1.5 text-[11px] leading-snug text-ink-faint">Approved is set by a project admin.</p>}
         </FloatingMenu>
       )}
     </div>

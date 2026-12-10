@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Columns3, FolderOpen, List, MessagesSquare, Plus, Search, Settings2, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ClipboardCheck, Columns3, FolderOpen, List, MessagesSquare, Plus, Search, Settings2, X, ScrollText } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
 import { AvatarStack, PRIORITIES, PRIORITY_META, fieldCls } from '../../../components/projects/pmUi'
@@ -13,6 +13,7 @@ import { ListView } from './ListView'
 import { ReviewsView } from './ReviewsView'
 import { CompletedView } from './CompletedView'
 import { FilesView } from './FilesView'
+import { ContentView } from './docs/ContentView'
 import { flagOn } from '../../../lib/flags'
 import { CreateTaskModal } from './CreateTaskModal'
 import { ProjectPicture } from '../../../components/ui/Pictures'
@@ -45,7 +46,7 @@ export default function ProjectBoard() {
   const version = useRef(0)
   const inFlight = useRef(false)
 
-  const view = params.get('view') === 'list' ? 'list' : params.get('view') === 'reviews' ? 'reviews' : params.get('view') === 'completed' ? 'completed' : params.get('view') === 'files' && flagOn('project-files') ? 'files' : 'board'
+  const view = params.get('view') === 'list' ? 'list' : params.get('view') === 'reviews' ? 'reviews' : params.get('view') === 'completed' ? 'completed' : params.get('view') === 'files' && flagOn('project-files') ? 'files' : params.get('view') === 'content' && flagOn('project-docs') ? 'content' : 'board'
   const q = params.get('q') ?? ''
   const assignee = params.get('assignee') ?? ''
   const priority = params.get('priority') ?? ''
@@ -204,6 +205,7 @@ export default function ProjectBoard() {
             <button type="button" role="tab" aria-selected={view === 'reviews'} onClick={() => setParam('view', 'reviews')} className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'reviews' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><ClipboardCheck size={14} /> Reviews</button>
             <button type="button" role="tab" aria-selected={view === 'completed'} onClick={() => setParam('view', 'completed')} title="Every finished task, including ones tucked away from the board" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'completed' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><CheckCircle2 size={14} /> Completed</button>
             {flagOn('project-files') && <button type="button" role="tab" aria-selected={view === 'files'} onClick={() => { const n = new URLSearchParams(params); n.set('view', 'files'); n.delete('folder'); setParams(n, { replace: true }) }} title="This project's folders, files and links" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'files' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><FolderOpen size={14} /> Files</button>}
+            {flagOn('project-docs') && <button type="button" role="tab" aria-selected={view === 'content'} onClick={() => setParam('view', 'content')} title="Every page the team writes for this project, with its status" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'content' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><ScrollText size={14} /> Content</button>}
           </div>
           <Button size="sm" variant="secondary" leadingIcon={<MessagesSquare size={15} />} onClick={() => navigate(`/app/chat?project=${project.key}`)}>Chat</Button>
           {perms.canManage && <Button size="sm" variant="secondary" leadingIcon={<Settings2 size={15} />} onClick={() => navigate(`/app/projects/${project.key}/settings`)}>Settings</Button>}
@@ -218,7 +220,7 @@ export default function ProjectBoard() {
       )}
 
       {/* Filters */}
-      <div className={cn('flex flex-wrap items-center gap-2', (view === 'reviews' || view === 'files') && 'hidden')}>
+      <div className={cn('flex flex-wrap items-center gap-2', (view === 'reviews' || view === 'files' || view === 'content') && 'hidden')}>
         <div className="relative w-full sm:w-56">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
           <input value={q} onChange={(e) => setParam('q', e.target.value || null)} placeholder="Filter by title or code" aria-label="Search tasks" className={cn(fieldCls, 'h-7 pl-8 text-[12.5px]')} />
@@ -238,6 +240,8 @@ export default function ProjectBoard() {
 
       {view === 'files' ? (
         <FilesView projectKey={project.key} />
+      ) : view === 'content' ? (
+        <ContentView projectKey={project.key} />
       ) : view === 'reviews' ? (
         <ReviewsView projectKey={project.key} refreshKey={data.tasks.map((t) => t.updatedAt).sort().at(-1) ?? ''} onOpen={(c) => setParam('task', c)} />
       ) : data.tasks.length === 0 && !creating ? (
@@ -267,7 +271,7 @@ export default function ProjectBoard() {
         <ListView projectKey={project.key} tasks={filtered} columns={data.columns} members={data.members} canManage={perms.canManage} onOpen={(c) => setParam('task', c)} onChanged={() => load()} />
       )}
 
-      {view !== 'files' && view !== 'reviews' && (data.hiddenDoneCount > 0 || showOld) ? (
+      {view !== 'files' && view !== 'content' && view !== 'reviews' && (data.hiddenDoneCount > 0 || showOld) ? (
         <button type="button" className="text-[12.5px] text-ink-muted hover:text-ink hover:underline" onClick={() => setShowOld((s) => !s)}>
           {showOld ? 'Hide older completed tasks' : `Show ${data.hiddenDoneCount} completed task${data.hiddenDoneCount === 1 ? '' : 's'} older than 14 days`}
         </button>

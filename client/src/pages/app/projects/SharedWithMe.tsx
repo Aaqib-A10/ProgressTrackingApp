@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronRight, Download, Eye, Folder, FolderPlus, History, Inbox, Link2, Pencil, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
@@ -74,11 +74,12 @@ export default function SharedWithMe() {
 }
 
 function SharedRow({ it, highlight, onOpenFolder, onForget }: { it: SharedItem; highlight: boolean; onOpenFolder: () => void; onForget: () => void }) {
+  const navigate = useNavigate()
   const [preview, setPreview] = useState(false)
   const ref = useRef<HTMLTableRowElement>(null)
   useEffect(() => { if (highlight) ref.current?.scrollIntoView({ block: 'center' }) }, [highlight])
   const f = it.file
-  const openIt = () => (it.kind === 'FOLDER' ? onOpenFolder() : it.kind === 'LINK' ? window.open(f!.url!, '_blank', 'noopener,noreferrer') : f?.previewUrl ? setPreview(true) : f?.downloadUrl && window.open(apiUrl(f.downloadUrl), '_self'))
+  const openIt = () => (it.kind === 'FOLDER' ? onOpenFolder() : it.kind === 'DOC' && f ? navigate(`/app/projects/${it.project.key}/docs/${f.id}`) : it.kind === 'LINK' ? window.open(f!.url!, '_blank', 'noopener,noreferrer') : f?.previewUrl ? setPreview(true) : f?.downloadUrl && window.open(apiUrl(f.downloadUrl), '_self'))
   return (
     <tr ref={ref} className={cn('group hover:bg-slate-50', highlight && 'bg-primary/[0.05]')}>
       <td className="px-4 py-2.5">
@@ -111,6 +112,7 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
   const [params, setParams] = useSearchParams()
   const folder = params.get('folder')
   const [data, setData] = useState<SharedListing | null>(null)
+  const navigate = useNavigate()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [preview, setPreview] = useState<PmFileItem | null>(null)
@@ -179,7 +181,7 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? navigate(`/app/projects/${data.project.key}/docs/${f.id}`) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted">v{f.version}</span>}

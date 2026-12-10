@@ -127,6 +127,7 @@ const ProjectBoard = lazy(pageModule(() => import('../pages/app/projects/Project
 const ProjectSettings = lazy(pageModule(() => import('../pages/app/projects/ProjectSettings')))
 const ProjectsDashboard = lazy(pageModule(() => import('../pages/app/projects/ProjectsDashboard')))
 const SharedWithMe = lazy(pageModule(() => import('../pages/app/projects/SharedWithMe')))
+const DocPage = lazy(pageModule(() => import('../pages/app/projects/docs/DocPage')))
 const ChatPage = lazy(pageModule(() => import('../pages/app/chat/ChatPage')))
 const CalendarPage = lazy(pageModule(() => import('../pages/app/meetings/CalendarPage')))
 const MeetingPage = lazy(pageModule(() => import('../pages/app/meetings/MeetingPage')))
@@ -272,6 +273,7 @@ export const router = createBrowserRouter([
       { path: 'projects/shared', element: <SharedWithMe /> },
       { path: 'projects/:key', element: <ProjectBoard /> },
       { path: 'projects/:key/settings', element: <ProjectSettings /> },
+      { path: 'projects/:key/docs/:fileId', element: <DocPage /> },
       { path: 'chat', element: <ChatPage /> },
       { path: 'calendar', element: <CalendarPage /> },
       { path: 'meetings/:id', element: <MeetingPage /> },

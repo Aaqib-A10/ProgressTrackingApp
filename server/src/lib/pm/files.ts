@@ -188,7 +188,8 @@ export async function purgeItem(projectId: string, id: string): Promise<number> 
     const ids = await subtreeIds(projectId, id)
     const files = await prisma.pmFile.findMany({ where: { projectId, folderId: { in: ids } }, select: { id: true, storedName: true } })
     const versions = await prisma.pmFileVersion.findMany({ where: { fileId: { in: files.map((f) => f.id) } }, select: { storedName: true } })
-    await removeStored([...files.map((f) => f.storedName), ...versions.map((v) => v.storedName)])
+    const pictures = await prisma.pmDocImage.findMany({ where: { fileId: { in: files.map((f) => f.id) } }, select: { storedName: true } })
+    await removeStored([...files.map((f) => f.storedName), ...versions.map((v) => v.storedName), ...pictures.map((v) => v.storedName)])
     await prisma.pmFile.deleteMany({ where: { projectId, folderId: { in: ids } } })
     await prisma.pmFolder.deleteMany({ where: { projectId, id: { in: ids } } })
     return files.length
@@ -196,7 +197,8 @@ export async function purgeItem(projectId: string, id: string): Promise<number> 
   const file = await prisma.pmFile.findFirst({ where: { id, projectId }, select: { storedName: true } })
   if (!file) return 0
   const versions = await prisma.pmFileVersion.findMany({ where: { fileId: id }, select: { storedName: true } })
-  await removeStored([file.storedName, ...versions.map((v) => v.storedName)])
+  const pictures = await prisma.pmDocImage.findMany({ where: { fileId: id }, select: { storedName: true } })
+  await removeStored([file.storedName, ...versions.map((v) => v.storedName), ...pictures.map((v) => v.storedName)])
   await prisma.pmFile.deleteMany({ where: { id, projectId } })
   return 1
 }

@@ -398,7 +398,9 @@ const PM_FILE: Source = {
     const out = result(ids)
     const rows = await prisma.pmFile.findMany({
       where: { id: { in: ids }, deletedAt: null },
-      include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } }, approvedBy: { select: { name: true } }, category: { select: { name: true } } },
+      include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } }, approvedBy: { select: { name: true } }, category: { select: { name: true } }, assignee: { select: { name: true } },
+        doc: { select: { words: true, revision: true, approvedRevision: true, liveRevision: true, metaTitle: true, metaDescription: true, pageUrl: true, updatedAt: true, updatedBy: { select: { name: true } } } },
+      },
     })
     const trees = new Map<string, Tree>()
     const sharesOf = new Map<string, ShareRow[]>()
@@ -415,18 +417,22 @@ const PM_FILE: Source = {
       const labels = [lock ? `pfl:${lock}` : `proj:${f.projectId}`, 'sa', ...sharedWith]
       const body = lines(
         `In project ${f.project.key} ${f.project.name}, Files${where ? ` / ${where}` : ''}.`,
-        f.kind === 'LINK' ? `A web link: ${f.url}` : `A ${extOf(f.name).toUpperCase() || 'file'} of ${Math.max(1, Math.round(f.size / 1024))} KB${f.version > 1 ? `, version ${f.version}` : ''}.`,
+        f.kind === 'DOC' ? `A document written in Metriq${f.doc ? `, ${f.doc.words} words, version ${f.doc.revision}${f.doc.updatedBy ? `, last changed by ${f.doc.updatedBy.name} on ${day(f.doc.updatedAt)}` : ''}` : ''}.`
+        : f.kind === 'LINK' ? `A web link: ${f.url}` : `A ${extOf(f.name).toUpperCase() || 'file'} of ${Math.max(1, Math.round(f.size / 1024))} KB${f.version > 1 ? `, version ${f.version}` : ''}.`,
         `Added by ${f.uploadedBy.name} on ${day(f.createdAt)}${f.versionAt ? `, last new version ${day(f.versionAt)}` : ''}.`,
         f.category && `Category: ${f.category.name}.`,
         f.status && `Status: ${FILE_STATUS_WORD[f.status] ?? f.status}${f.statusAt ? ` (since ${day(f.statusAt)})` : ''}.`,
         f.approvedBy && `Approved by ${f.approvedBy.name}${f.approvedAt ? ` on ${day(f.approvedAt)}` : ''}.`,
+        f.doc && f.doc.approvedRevision !== null && f.doc.revision > f.doc.approvedRevision && 'The text changed after it was approved.',
+        f.assignee && `Handed over to ${f.assignee.name}${f.assignedAt ? ` on ${day(f.assignedAt)}` : ''}.`,
+        f.doc?.metaTitle && `Meta title: ${f.doc.metaTitle}`, f.doc?.metaDescription && `Meta description: ${f.doc.metaDescription}`, f.doc?.pageUrl && `Page address: ${f.doc.pageUrl}`,
         f.description && `Note: ${f.description}`, f.tags.length && `Tags: ${f.tags.join(', ')}`,
         f.textContent && `What it says:
 ${f.textContent}`,
       )
       out.set(f.id, chunks(`Project file: ${f.name}`, body, {
         title: `${f.project.key} file: ${f.name}`, labels, occurredAt: f.versionAt ?? f.updatedAt,
-        link: `/app/projects/${f.project.key}?view=files${f.folderId ? `&folder=${f.folderId}` : ''}`, meta: { kind: f.kind.toLowerCase(), projectKey: f.project.key },
+        link: f.kind === 'DOC' ? `/app/projects/${f.project.key}/docs/${f.id}` : `/app/projects/${f.project.key}?view=files${f.folderId ? `&folder=${f.folderId}` : ''}`, meta: { kind: f.kind.toLowerCase(), projectKey: f.project.key },
       }))
     }
     return out

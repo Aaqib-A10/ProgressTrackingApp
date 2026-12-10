@@ -103,9 +103,27 @@ export interface TaskAttachment { id: string; originalName: string; mimeType: st
 export interface ChecklistItem { id: string; text: string; isDone: boolean; position: number }
 
 // ---------- Files tab (folders, files and links of one project) ----------
+/** Where the text of a document written in Metriq stands (the text itself comes with the document's page). */
+export interface DocBrief {
+  words: number
+  /** The number of the newest version. */
+  revision: number
+  submittedRevision: number | null
+  approvedRevision: number | null
+  liveRevision: number | null
+  metaTitle: string | null
+  metaDescription: string | null
+  pageUrl: string | null
+  updatedAt: string
+  updatedBy: PersonRef | null
+  /** The text was changed after it was approved (or went live): the new text is not approved yet. */
+  changedSinceApproval: boolean
+  changedSinceLive: boolean
+}
 export interface PmFileItem {
   id: string
-  kind: 'FILE' | 'LINK'
+  /** FILE = uploaded, LINK = a web link, DOC = written in Metriq. */
+  kind: 'FILE' | 'LINK' | 'DOC'
   name: string
   description: string | null
   tags: string[]
@@ -147,7 +165,17 @@ export interface PmFileItem {
   category?: { id: string; name: string; color: string } | null
   /** May approve it or put it live (project admins). */
   canApprove?: boolean
+  /** Who it was handed over to (the person who builds the page, for example). */
+  assignee?: PersonRef | null
+  assignedAt?: string | null
+  doc?: DocBrief | null
+  /** May write in the document. */
+  canWrite?: boolean
+  /** The statuses this person may give it now (the server decides). */
+  statusChoices?: FileStatus[]
+  canAssign?: boolean
 }
+export interface FileEvent { id: string; type: 'CREATED' | 'EDITED' | 'SUBMITTED' | 'APPROVED' | 'CHANGES' | 'LIVE' | 'STATUS' | 'ASSIGNED' | 'RESTORED' | 'COMMENT'; actor: PersonRef; at: string; note: string | null; data: Record<string, unknown> | null }
 export type FileStatus = 'DRAFT' | 'PENDING' | 'IN_REVIEW' | 'CHANGES' | 'APPROVED' | 'LIVE' | 'ARCHIVED'
 export interface FileCategory { id: string; name: string; color: string; count: number; canEdit: boolean }
 export interface PmFolderItem {
@@ -177,7 +205,7 @@ export interface FileShare { id: string; user: SharePerson; canEdit: boolean; sh
 export interface SharedItem {
   id: string; canEdit: boolean; sharedAt: string; sharedBy: PersonRef
   project: { key: string; name: string; archived: boolean }
-  kind: 'FILE' | 'LINK' | 'FOLDER'; name: string
+  kind: 'FILE' | 'LINK' | 'DOC' | 'FOLDER'; name: string
   file: { id: string; size: number; ext: string; url: string | null; downloadUrl: string | null; previewUrl: string | null } | null
 }
 export interface SharedListing {
@@ -308,6 +336,10 @@ export const projectsApi = {
   deleteCategory: (id: string) => api.del(`/projects/files/categories/${id}`),
   updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string; status?: FileStatus | null; categoryId?: string | null }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
+  /** Send for approval, approve, ask for changes, put live: with a word for the people who are told. */
+  setFileStatus: (id: string, status: FileStatus | null, note?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}) }),
+  assignFile: (id: string, userId: string | null, note?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/assign`, { userId, ...(note ? { note } : {}) }),
+  fileEvents: (id: string) => api.get<{ events: FileEvent[] }>(`/projects/files/${id}/events`),
   // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)
   folderLock: (id: string) => api.get<FolderLock>(`/projects/files/folders/${id}/access`),
   setFolderLock: (id: string, locked: boolean, userIds: string[]) => api.put(`/projects/files/folders/${id}/access`, { locked, userIds }),

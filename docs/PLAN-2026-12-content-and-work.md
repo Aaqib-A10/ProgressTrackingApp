@@ -1,0 +1,125 @@
+# Content and work in Metriq: the plan (11 Dec 2026)
+
+Asked by Aaqib on 11 Dec 2026: stop running website content from one Google Sheet ("All Projects 99")
+plus a Google Doc per page, where nobody can tell what changed or who approved it; write and approve the
+content inside Metriq in our own editor; bring the old sheet and docs in; and close the gaps with Jira
+(progress per person and period, a richer task, a clearer board). Then test it all and make it fast.
+
+## 0. Status (kept up to date as stages are built)
+
+| Stage | What | State |
+|---|---|---|
+| 1 | Documents: the editor, saving, history, "what changed", Word in and out | built (11 Dec), not live yet |
+| 2 | Content tab (the sheet's replacement), approval and hand-over, notifications, comments | built (11 Dec), not live yet |
+| 3 | Import: a Google Sheet link with its docs, Google Doc links, Excel and Word files | built (11 Dec), not live yet |
+| 4 | Progress reports: one person or one project over any period | not started |
+| 5 | Tasks like Jira: type, story points, subtasks, sprints, user story layout, board look | not started |
+| 6 | Testing everything and speed | not started |
+
+What is built so far (switch `project-docs`, on for everyone; migration `20261213090000_project_docs`):
+
+- **Editor** (`client/src/pages/app/projects/docs/`): opens at `/app/projects/KEY/docs/ID`, loads only when a document is opened. Styles (title, subtitle, headings 1 to 6), fonts and sizes, bold, italic, underline, strike, colours and highlight, links, pictures (uploaded only, resized by dragging), tables (rows, columns, merge, cell colour), lists and checklists, indent, line spacing, alignment, quote, code, find and replace, outline, word count, zoom, Word and web page download, print or PDF.
+- **Saving**: by itself a moment after typing stops. One writer at a time (others read, and can take over); a stale save is refused, never overwritten. Opening a document saves nothing and takes no lock.
+- **Versions**: one for each sitting (same person, pauses under 30 minutes), closed when it is sent, approved or goes live. Any two are compared word by word; an old one is brought back as a new one.
+- **Flow**: Draft → Send for approval → Approve or Ask for changes → Hand over → Live. Each step tells the right people (5 notification kinds). A change after approval is allowed, flagged on the page, and tells the approver and the builder once.
+- **Content tab** in every project: pages by section in the team's order, status, last change, approved by, handed to, words, the next step as a button, "changed since I looked".
+- **Import** (Content tab, Import): a Google Sheet link or .xlsx (every tab read, each row guessed as section, page or leave out, checked on screen first; documents side by side under headings and "Review Done" marks understood), Google Doc links, .docx files. Google files must be shared with "Anyone with the link" while they are brought in; the server asks only Google's own hosts.
+- **Metra** reads a document's words, status, approver, who has it and its meta title (source PM_FILE).
+- **Tests**: 21 unit (docs, import) and 19 integration tests; the full run of 11 Dec: 366 unit, 725 of 728 integration (the 3 are the two known flaky ones and one timing check that passes when run alone).
+- **Checked on screen** with a stand-in server (typing, saving, lock and conflict banners, the four panels, the approval steps, find and replace, tables, the Content tab, the import of the real sheet). Not yet clicked through signed in against the real local server.
+
+## 1. What is wrong today (from the sheet and the docs themselves)
+
+- The sheet has one tab per client (Shipnest, 99 Technologies, Recycle Technologies, Star Used Computers,
+  CMR, Brand Concept, Clear Erase, School Mentor). Each tab is a list of website pages under headings
+  (SERVICES, INDUSTRIES, LOCATIONS, Blog, Case Studies) with a link to a Google Doc per page.
+- Every tab is laid out differently. Some have a "Review Done" column, some have Meta Title and Meta
+  Description columns (empty), one has "OLD" and "New" columns. Pages with no doc yet look the same as headings.
+- Nothing says who changed a doc, what changed, whether the change was approved, or whether the person
+  who builds the page has seen it. Notes to the team are typed into the doc itself ("This Section was
+  Under discussion, so").
+
+## 2. What we build
+
+### Stage 1: documents
+
+A document is a new kind of item in a project's Files (next to uploaded files and links), so it gets what
+Files already has: folders, locked folders, sharing with colleagues, categories, status, "Approved by",
+search, the Trash, and Metra reading it.
+
+- **The editor** (our own screen, in Metriq's look; the text engine underneath is the open-source
+  ProseMirror/Tiptap, the same family Jira and Confluence use, running entirely in our app):
+  styles (Title, Subtitle, Heading 1 to 4, normal text), font and size, bold, italic, underline,
+  strikethrough, text colour, highlight, links, pictures, tables (add and remove rows and columns, merge
+  cells), bulleted, numbered and tick lists, indent, alignment, line spacing, quote, divider, clear
+  formatting, undo and redo, find and replace, an outline of the headings on the left, word count,
+  zoom, print, keyboard shortcuts, clean paste from Google Docs and Word.
+- **Saving**: by itself a moment after typing stops, with "Saved" shown. One person edits at a time;
+  anyone else sees "Ayesha is editing" and reads the latest saved text (two people typing in the same
+  doc at once is a later step, see section 4).
+- **History**: each sitting of each person is kept as a version (who, when, how many words added and
+  removed). Any version can be opened, compared with any other, and brought back.
+- **What changed**: added text in green, removed text struck through in red, with a list of the changes
+  by heading ("Under Our Services: paragraph changed"). Ready-made comparisons: since I last opened it,
+  since it was approved, since it went live.
+- **Word**: open a .docx (headings, lists, tables, links, pictures come across) and download a document
+  as Word, as a web page or as PDF (through print).
+
+### Stage 2: the Content tab and the approval flow
+
+- A **Content** tab in every project: the list of pages by section, in the order the team sets, each
+  with its document, status, who has it now, who approved it, words, last change, and Meta Title and
+  Meta Description (with a length counter). This replaces the sheet tab of that client.
+- **The flow**: the writer presses **Send for approval** (status In review; the team lead is told) →
+  the team lead presses **Approve** (the approved version is recorded with who and when) or **Ask for
+  changes** with a note (back to the writer) → the approved page is **handed over** to the person who
+  builds it (they are told) → they mark it **Live** (the live version is recorded).
+- **Edits after approval** are allowed and never hidden: the page shows "Changed since approval", the
+  approver and the builder are told, and "what changed since approval / since live" is one click.
+- **Comments** on a document (with the quoted text they are about), resolved when dealt with, and an
+  **activity** list of everything that happened to it.
+
+### Stage 3: import
+
+- Paste the link of the Google Sheet: Metriq shows its tabs, you choose the one for this project, check
+  the preview (which rows are sections, which are pages, which doc belongs to which page) and import.
+  Each linked Google Doc that is shared by link is read and becomes a Metriq document with its text,
+  tables and pictures. Docs that are not shared by link are listed so they can be uploaded as Word files.
+- The same from an Excel file, and from Word files dropped in bulk.
+- Only docs.google.com is ever fetched, by document id, with size and time limits.
+
+### Stage 4: progress reports
+
+On Projects Dashboard, a **Progress** view: choose people, projects and a period (this week, last week,
+this month, custom). It shows per person and per project: tasks finished, made, still open and overdue;
+time logged; documents written, sent for approval, approved, sent back and put live, by category (so
+"blogs published in Shipnest in November" is one filter); with the list behind every number and a CSV.
+
+### Stage 5: tasks like Jira
+
+- Task type (Task, Story, Bug, Epic), story points, subtasks under a parent, the reporter shown,
+  a user story / acceptance criteria layout for the description.
+- Sprints per project (name, dates, goal; start and complete a sprint; a backlog), switched on per
+  project in its settings, so projects that do not use them look as they do today.
+- Board: the task's key, type, points and parent on the card, a search box and person filter on the
+  board, grouping by person or parent.
+
+### Stage 6: testing and speed
+
+Every stage ships with its own tests. At the end: a full pass over the new screens in a browser, the
+whole test suite, Metra's check, and measured load times of the board, the Files tab and the editor
+(the editor's code loads only when a document is opened, so the rest of the app does not get heavier).
+
+## 3. Rules kept
+
+- 99 Technologies' daily screens do not change: everything is a new tab, a new button or an option a
+  project admin turns on. New switch: `project-docs` (documents and the Content tab).
+- Database changes only through migrations that the deploy runs. Company walls on every new table.
+- No secrets in code. Claude does not push or deploy.
+
+## 4. Later, not in this plan
+
+- Two people typing in the same document at the same moment (the engine supports it; it needs a live
+  channel per document).
+- Suggesting mode (proposed edits that the owner accepts one by one).
+- Publishing a document straight to a website.

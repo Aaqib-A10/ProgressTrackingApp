@@ -323,6 +323,14 @@ model User {
   pmFilesApproved        PmFile[]               @relation("PmFileApprover")
   pmFileStatusSet        PmFile[]               @relation("PmFileStatusBy")
   pmFileCategoriesMade   PmFileCategory[]       @relation("PmFileCategoryCreator")
+  pmFilesAssigned        PmFile[]               @relation("PmFileAssignee")
+  pmDocsEditing          PmDoc[]                @relation("PmDocEditor")
+  pmDocsUpdated          PmDoc[]                @relation("PmDocUpdater")
+  pmDocRevisions         PmDocRevision[]        @relation("PmDocRevisionAuthor")
+  pmDocSeen              PmDocSeen[]            @relation("PmDocSeenUser")
+  pmDocComments          PmDocComment[]         @relation("PmDocCommentAuthor")
+  pmDocImages            PmDocImage[]           @relation("PmDocImageUploader")
+  pmFileEvents           PmFileEvent[]          @relation("PmFileEventActor")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
   pmExtDecided           PmExtensionRequest[]   @relation("PmExtDecider")
@@ -1251,6 +1259,11 @@ enum NotificationType {
   APPROVAL_DECIDED
   // Projects: a file or folder shared with you
   FILE_SHARED
+  FILE_REVIEW_REQUESTED
+  FILE_REVIEWED
+  FILE_ASSIGNED
+  FILE_CHANGED
+  FILE_COMMENT
 }
 
 enum BreakType {
@@ -2327,18 +2340,19 @@ model PmProject {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
 
-  members      PmProjectMember[]
-  columns      PmColumn[]
-  tasks        PmTask[]
-  recurrences  PmRecurrence[]
-  labels       PmLabel[]
-  conversation ChatConversation?
-  meetings     Meeting[]
-  fileFolders  PmFolder[]
-  files        PmFile[]
-  fileShares   PmFileShare[]
-  fileLinks    PmFileLink[]
+  members        PmProjectMember[]
+  columns        PmColumn[]
+  tasks          PmTask[]
+  recurrences    PmRecurrence[]
+  labels         PmLabel[]
+  conversation   ChatConversation?
+  meetings       Meeting[]
+  fileFolders    PmFolder[]
+  files          PmFile[]
+  fileShares     PmFileShare[]
+  fileLinks      PmFileLink[]
   fileCategories PmFileCategory[]
+  fileEvents     PmFileEvent[]
 
   @@unique([companyId, name])
   @@unique([companyId, key])
@@ -2602,7 +2616,7 @@ model PmFile {
   project      PmProject       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   folderId     String?
   folder       PmFolder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
-  /// FILE (uploaded, kept in uploads/project-files) or LINK (a web address).
+  /// FILE (uploaded, kept in uploads/project-files), LINK (a web address) or DOC (written in Metriq: see PmDoc).
   kind         String          @default("FILE")
   name         String
   description  String?
@@ -2637,11 +2651,24 @@ model PmFile {
   /// The project's own category (Case studies, Blogs...); null = none.
   categoryId   String?
   category     PmFileCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  /// Who has it now (it was handed over to them), by whom and when; null = nobody in particular.
+  assigneeId   String?
+  assignee     User?           @relation("PmFileAssignee", fields: [assigneeId], references: [id])
+  assignedById String?
+  assignedAt   DateTime?
+  /// Its place inside its section on the Content tab (smaller first).
+  position     Float           @default(0)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   versions     PmFileVersion[]
   shares       PmFileShare[]
   links        PmFileLink[]
+  doc          PmDoc?
+  docRevisions PmDocRevision[]
+  docSeen      PmDocSeen[]
+  docComments  PmDocComment[]
+  docImages    PmDocImage[]
+  events       PmFileEvent[]
 
   @@index([projectId, categoryId])
   @@index([projectId, folderId])
@@ -2660,12 +2687,165 @@ model PmFileCategory {
   name        String
   /// One of the fixed tones of the app (slate, indigo, teal, green, amber, red, pink, violet).
   color       String    @default("slate")
+  /// Its place among the sections of the Content tab (smaller first).
+  position    Float     @default(0)
   createdById String
   createdBy   User      @relation("PmFileCategoryCreator", fields: [createdById], references: [id])
   createdAt   DateTime  @default(now())
   files       PmFile[]
 
   @@unique([projectId, name])
+  @@index([companyId])
+}
+
+/// The text of a document written in Metriq (a PmFile of kind DOC). One row per document.
+model PmDoc {
+  fileId            String    @id
+  file              PmFile    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId         String    @default("")
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// The document as the editor keeps it (checked by lib/pm/docSchema before it is saved).
+  content           Json
+  words             Int       @default(0)
+  /// The number of the version shown (PmDocRevision.number).
+  revision          Int       @default(1)
+  /// The versions that were sent for approval, approved and put live (null = never).
+  submittedRevision Int?
+  approvedRevision  Int?
+  liveRevision      Int?
+  /// For the page this text is for.
+  metaTitle         String?
+  metaDescription   String?
+  pageUrl           String?
+  /// Who is writing in it now (one person at a time); stale after 90 seconds without a sign of life.
+  editingById       String?
+  editingBy         User?     @relation("PmDocEditor", fields: [editingById], references: [id])
+  editingAt         DateTime?
+  updatedById       String?
+  updatedBy         User?     @relation("PmDocUpdater", fields: [updatedById], references: [id])
+  updatedAt         DateTime  @default(now())
+
+  @@index([companyId])
+}
+
+/// One sitting of one person in a document: the text as they left it. The newest is what the document shows.
+model PmDocRevision {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId    String
+  file      PmFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  number    Int
+  content   Json
+  words     Int      @default(0)
+  /// Against the version before it (filled in when first asked for): words added and removed, places changed.
+  added     Int?
+  removed   Int?
+  changes   Int?
+  /// EDIT (typed), IMPORT (came from Word or Google), RESTORE (an earlier version brought back).
+  kind      String   @default("EDIT")
+  /// A name someone gave it, or what it marks ("Sent for approval", "Approved").
+  label     String?
+  /// Closed: the next save starts a new version (set when it is sent for approval, approved or put live).
+  sealed    Boolean  @default(false)
+  authorId  String
+  author    User     @relation("PmDocRevisionAuthor", fields: [authorId], references: [id])
+  createdAt DateTime @default(now())
+  savedAt   DateTime @default(now())
+
+  @@unique([fileId, number])
+  @@index([companyId])
+}
+
+/// The last version of a document each person opened ("3 changes since you last looked").
+model PmDocSeen {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId    String
+  file      PmFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation("PmDocSeenUser", fields: [userId], references: [id], onDelete: Cascade)
+  revision  Int
+  at        DateTime @default(now())
+
+  @@unique([fileId, userId])
+  @@index([companyId])
+}
+
+/// A comment on a document, with the words it is about; replies hang under it.
+model PmDocComment {
+  id           String         @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String         @default("")
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId       String
+  file         PmFile         @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  parentId     String?
+  parent       PmDocComment?  @relation("PmDocCommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies      PmDocComment[] @relation("PmDocCommentReplies")
+  authorId     String
+  author       User           @relation("PmDocCommentAuthor", fields: [authorId], references: [id])
+  body         String
+  /// The words in the document this is about (as they were when the comment was written).
+  quote        String?
+  resolvedAt   DateTime?
+  resolvedById String?
+  editedAt     DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime       @default(now())
+
+  @@index([fileId])
+  @@index([companyId])
+}
+
+/// A picture inside a document (kept in uploads/project-files, opened only by who may open the document).
+model PmDocImage {
+  id           String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String   @default("")
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId       String
+  file         PmFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  storedName   String
+  mimeType     String
+  size         Int      @default(0)
+  uploadedById String
+  uploadedBy   User     @relation("PmDocImageUploader", fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([fileId])
+  @@index([companyId])
+}
+
+/// What happened to a project file or document, for its own history and for the progress reports.
+/// type: CREATED, EDITED (one per sitting), SUBMITTED, APPROVED, CHANGES, LIVE, STATUS, ASSIGNED, RESTORED, COMMENT.
+model PmFileEvent {
+  id           String    @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String    @default("")
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Kept when the file is deleted for good (fileId goes empty), so the reports still count it.
+  fileId       String?
+  file         PmFile?   @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  fileName     String
+  fileKind     String    @default("FILE")
+  categoryName String?
+  type         String
+  actorId      String
+  actor        User      @relation("PmFileEventActor", fields: [actorId], references: [id])
+  note         String?
+  data         Json?
+  at           DateTime  @default(now())
+
+  @@index([projectId, at])
+  @@index([fileId, at])
+  @@index([actorId, at])
   @@index([companyId])
 }
 
@@ -4085,6 +4265,12 @@ model Company {
   pmFileVersionRows        PmFileVersion[]
   pmFileLinkRows           PmFileLink[]
   pmFileCategoryRows       PmFileCategory[]
+  pmDocRows                PmDoc[]
+  pmDocRevisionRows        PmDocRevision[]
+  pmDocSeenRows            PmDocSeen[]
+  pmDocCommentRows         PmDocComment[]
+  pmDocImageRows           PmDocImage[]
+  pmFileEventRows          PmFileEvent[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
   pmDispatchLogRows        PmDispatchLog[]

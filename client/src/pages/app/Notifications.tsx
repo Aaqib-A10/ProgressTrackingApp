@@ -31,6 +31,11 @@ const ICON: Record<string, JSX.Element> = {
   LEAD_DECISION: <CheckCircle2 size={16} className="text-success-ink" />,
   AI_INSIGHT: <Sparkles size={16} className="text-highlight-ink" />,
   FILE_SHARED: <FolderOpen size={16} className="text-primary-ink" />,
+  FILE_REVIEW_REQUESTED: <ClipboardCheck size={16} className="text-warning-ink" />,
+  FILE_REVIEWED: <CheckCircle2 size={16} className="text-success-ink" />,
+  FILE_ASSIGNED: <FolderOpen size={16} className="text-primary-ink" />,
+  FILE_CHANGED: <AlertTriangle size={16} className="text-warning-ink" />,
+  FILE_COMMENT: <MessageSquare size={16} className="text-primary-ink" />,
 }
 
 type Tab = 'all' | NotifyCategory

@@ -1,0 +1,288 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderInput, GripVertical, Import, MessageSquare, MoreHorizontal, Plus, ScrollText, Search, Settings2, Trash2, X } from 'lucide-react'
+import { Button } from '../../../../components/ui/Button'
+import { Modal } from '../../../../components/ui/Modal'
+import { useToast } from '../../../../components/ui/Toast'
+import { PersonAvatar, fieldCls, fmtAgo, fmtDateTime } from '../../../../components/projects/pmUi'
+import { useAuth } from '../../../../lib/auth'
+import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
+import { docsApi, type ContentMap, type ContentPage, type ContentSection } from '../../../../lib/pmDocsApi'
+import { cn } from '../../../../lib/cn'
+import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, MenuButton, STATUSES } from '../FileStatus'
+import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
+
+/**
+ * The Content tab of a project: every page the team writes, by section (Home page, Services,
+ * Blogs...), in the team's own order. One line a page: where it stands, who wrote it, who
+ * approved it, who it is with now, and whether it changed since you last looked.
+ * This is the list the team used to keep in a spreadsheet of links.
+ */
+
+type Who = '' | 'mine' | 'with-me' | 'unseen'
+
+// The import window reads documents with the editor's own code, so it loads only when it is opened.
+const ImportDialog = lazy(() => import('./ImportDialog'))
+
+export function ContentView({ projectKey }: { projectKey: string }) {
+  const { user } = useAuth()
+  const { addToast } = useToast()
+  const navigate = useNavigate()
+  const [data, setData] = useState<ContentMap | null>(null)
+  const [error, setError] = useState('')
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState<FileStatus | 'NONE' | ''>('')
+  const [who, setWho] = useState<Who>('')
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  const [adding, setAdding] = useState<{ sectionId: string | null } | null>(null)
+  const [managing, setManaging] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [deleting, setDeleting] = useState<ContentPage | null>(null)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; page: ContentPage; section: ContentSection } | null>(null)
+  const drag = useRef<{ id: string; from: string | null } | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try { setData(await docsApi.content(projectKey)); setError('') } catch (e) { setError(errMsg(e)) }
+  }, [projectKey])
+  useEffect(() => { void load() }, [load])
+  // Someone else approves or hands over while this list is open: it follows by itself.
+  useEffect(() => {
+    const t = window.setInterval(() => { if (!document.hidden && !drag.current) void load() }, 30_000)
+    return () => window.clearInterval(t)
+  }, [load])
+
+  const all = useMemo(() => (data?.sections ?? []).flatMap((s) => s.pages), [data])
+  const counts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const p of all) m.set(p.status ?? 'NONE', (m.get(p.status ?? 'NONE') ?? 0) + 1)
+    return m
+  }, [all])
+  const term = q.trim().toLowerCase()
+  const shows = (p: ContentPage) =>
+    (!term || p.name.toLowerCase().includes(term) || (p.doc?.metaTitle ?? '').toLowerCase().includes(term) || p.uploadedBy.name.toLowerCase().includes(term) || (p.assignee?.name ?? '').toLowerCase().includes(term)) &&
+    (!status || (status === 'NONE' ? !p.status : p.status === status)) &&
+    (!who || (who === 'mine' ? p.uploadedBy.id === user?.id : who === 'with-me' ? p.assignee?.id === user?.id : p.unseen))
+  const filtering = !!term || !!status || !!who
+
+  const patch = (f: PmFileItem) => setData((d) => d && { ...d, sections: d.sections.map((s) => ({ ...s, pages: s.pages.map((p) => (p.id === f.id ? { ...p, ...f } : p)) })) })
+  const open = (p: ContentPage) => navigate(`/app/projects/${projectKey}/docs/${p.id}`)
+
+  /** Put a page at a place in a section (its own or another) and save the new order. */
+  const place = async (pageId: string, sectionId: string | null, before: string | null) => {
+    if (!data) return
+    const page = all.find((p) => p.id === pageId)
+    if (!page || before === pageId) return
+    const target = data.sections.find((s) => s.id === sectionId)
+    if (!target) return
+    const ids = target.pages.filter((p) => p.id !== pageId).map((p) => p.id)
+    const at = before ? ids.indexOf(before) : -1
+    ids.splice(at < 0 ? ids.length : at, 0, pageId)
+    // Shown at once; the server's answer follows.
+    setData({ ...data, sections: data.sections.map((s) => {
+      const rest = s.pages.filter((p) => p.id !== pageId)
+      return s.id === sectionId ? { ...s, pages: ids.map((i) => (i === pageId ? page : rest.find((p) => p.id === i)!)) } : { ...s, pages: rest }
+    }) })
+    try { await docsApi.order(projectKey, { pages: { categoryId: sectionId, ids } }) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+    void load()
+  }
+  const nudge = (section: ContentSection, page: ContentPage, dir: 1 | -1) => {
+    const i = section.pages.findIndex((p) => p.id === page.id)
+    const j = i + dir
+    if (j < 0 || j >= section.pages.length) return
+    const rest = section.pages.filter((p) => p.id !== page.id)
+    void place(page.id, section.id, rest[j]?.id ?? null)
+  }
+
+  if (error && !data) return <p className="mt-10 text-center text-body-md text-ink-muted">{error}</p>
+  if (!data) return <div className="mt-4 space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded-card bg-slate-100" />)}</div>
+  const canOrder = data.perms.canAdd && !filtering
+  const sections = data.sections.filter((s) => s.id !== null || s.pages.length > 0)
+  const live = counts.get('LIVE') ?? 0
+
+  return (
+    <div className="mt-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <Pill active={!status} onClick={() => setStatus('')}>All <b className="font-semibold tabular-nums">{all.length}</b></Pill>
+          {STATUSES.filter((s) => counts.get(s.key)).map((s) => (
+            <Pill key={s.key} active={status === s.key} onClick={() => setStatus(status === s.key ? '' : s.key)}><span className={cn('h-2 w-2 rounded-full', s.dot)} />{s.label} <b className="font-semibold tabular-nums">{counts.get(s.key)}</b></Pill>
+          ))}
+          {!!counts.get('NONE') && <Pill active={status === 'NONE'} onClick={() => setStatus(status === 'NONE' ? '' : 'NONE')}>No status <b className="font-semibold tabular-nums">{counts.get('NONE')}</b></Pill>}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="w-48"><select aria-label="Whose pages" value={who} onChange={(e) => setWho(e.target.value as Who)} className={cn(fieldCls, 'h-8 text-[12.5px]')}>
+            <option value="">Everyone's pages</option>
+            <option value="mine">Written by me</option>
+            <option value="with-me">Handed to me</option>
+            <option value="unseen">Changed since I looked</option>
+          </select></div>
+          <div className="relative w-52">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages and people" aria-label="Search pages" className={cn(fieldCls, 'h-8 pl-8 text-[12.5px]')} />
+            {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"><X size={13} /></button>}
+          </div>
+          {data.perms.canAdd && <Button size="sm" variant="secondary" leadingIcon={<Settings2 size={15} />} onClick={() => setManaging(true)}>Sections</Button>}
+          {data.perms.canAdd && <Button size="sm" variant="secondary" leadingIcon={<Import size={15} />} onClick={() => setImporting(true)}>Import</Button>}
+          {data.perms.canAdd && <Button size="sm" leadingIcon={<Plus size={15} />} onClick={() => setAdding({ sectionId: null })}>New page</Button>}
+        </div>
+      </div>
+
+      {all.length > 0 && (
+        <div className="mt-3 flex items-center gap-3 text-body-sm text-ink-muted">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-500 transition-[width]" style={{ width: `${Math.round((live / all.length) * 100)}%` }} /></div>
+          <span className="tabular-nums">{live} of {all.length} live · {counts.get('APPROVED') ?? 0} approved · {counts.get('IN_REVIEW') ?? 0} waiting for approval</span>
+        </div>
+      )}
+
+      {all.length === 0 ? (
+        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-card px-6 py-14 text-center">
+          <ScrollText size={26} className="mx-auto text-ink-faint" />
+          <p className="mt-3 text-body-lg font-medium text-ink">No pages yet</p>
+          <p className="mx-auto mt-1 max-w-md text-body-md text-ink-muted">Write each page of the project here: home page, services, blogs. Every change is kept, and a page goes from the writer to approval to whoever builds it.</p>
+          {data.perms.canAdd && (
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Button leadingIcon={<Plus size={15} />} onClick={() => setAdding({ sectionId: null })}>Write the first page</Button>
+              <Button variant="secondary" leadingIcon={<Import size={15} />} onClick={() => setImporting(true)}>Import from Google Sheets, Docs or Word</Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mt-4 space-y-4">
+          {sections.map((s) => {
+            const key = s.id ?? 'none'
+            const pages = s.pages.filter(shows)
+            if (filtering && pages.length === 0) return null
+            const shut = closed.has(key) && !filtering
+            const tone = CATEGORY_TONES[s.color] ?? CATEGORY_TONES.slate
+            const done = s.pages.filter((p) => p.status === 'LIVE').length
+            return (
+              <section
+                key={key} className={cn('overflow-hidden rounded-card border bg-card', over === `s:${key}` ? 'border-primary ring-2 ring-primary/20' : 'border-line')}
+                onDragOver={(e) => { if (drag.current && canOrder) { e.preventDefault(); setOver(`s:${key}`) } }}
+                onDrop={(e) => { if (!drag.current || !canOrder) return; e.preventDefault(); const d = drag.current; drag.current = null; setOver(null); void place(d.id, s.id, null) }}
+              >
+                <header className="flex items-center gap-2 border-b border-line bg-slate-50/70 px-3 py-2">
+                  <button type="button" aria-expanded={!shut} onClick={() => setClosed((c) => { const n = new Set(c); if (n.has(key)) n.delete(key); else n.add(key); return n })} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                    {shut ? <ChevronRight size={15} className="shrink-0 text-ink-faint" /> : <ChevronDown size={15} className="shrink-0 text-ink-faint" />}
+                    <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full', tone?.dot)} />
+                    <span className="truncate text-body-md font-semibold text-ink">{s.name}</span>
+                    <span className="shrink-0 text-body-sm tabular-nums text-ink-muted">{filtering ? `${pages.length} of ${s.pages.length}` : s.pages.length}{s.pages.length > 0 && ` · ${done} live`}</span>
+                  </button>
+                  {data.perms.canAdd && <button type="button" onClick={() => setAdding({ sectionId: s.id })} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-ink-muted hover:bg-slate-100 hover:text-ink"><Plus size={14} />Add page</button>}
+                </header>
+                {!shut && (pages.length === 0 ? <p className="px-4 py-5 text-body-sm text-ink-muted">No pages in this section yet{canOrder ? ': add one, or drag one here.' : '.'}</p> : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[1040px] table-fixed text-body-md">
+                      <colgroup><col className="w-7" /><col /><col className="w-[230px]" /><col className="w-[150px]" /><col className="w-[150px]" /><col className="w-[160px]" /><col className="w-[72px]" /><col className="w-[250px]" /><col className="w-9" /></colgroup>
+                      <thead>
+                        <tr className="border-b border-line text-left text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+                          <th className="w-7" /><th className="px-2 py-2 font-semibold">Page</th><th className="px-2 py-2 font-semibold">Status</th><th className="px-2 py-2 font-semibold">Last change</th>
+                          <th className="px-2 py-2 font-semibold">Approved by</th><th className="px-2 py-2 font-semibold">Handed to</th><th className="px-2 py-2 text-right font-semibold">Words</th><th className="px-2 py-2 font-semibold">Next step</th><th className="w-9" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {pages.map((p) => (
+                          <tr
+                            key={p.id} draggable={canOrder && !!p.canWrite} className={cn('group hover:bg-slate-50', over === p.id && 'shadow-[inset_0_2px_0_rgb(var(--primary))]')}
+                            onDragStart={(e) => { drag.current = { id: p.id, from: s.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.name) }}
+                            onDragEnd={() => { drag.current = null; setOver(null) }}
+                            onDragOver={(e) => { if (drag.current && canOrder) { e.preventDefault(); e.stopPropagation(); setOver(p.id) } }}
+                            onDrop={(e) => { if (!drag.current || !canOrder) return; e.preventDefault(); e.stopPropagation(); const d = drag.current; drag.current = null; setOver(null); void place(d.id, s.id, p.id) }}
+                          >
+                            <td className="pl-2 text-ink-faint">{canOrder && p.canWrite && <GripVertical size={14} className="cursor-grab opacity-0 group-hover:opacity-100" aria-hidden />}</td>
+                            <td className="px-2 py-2">
+                              <button type="button" onClick={() => open(p)} className="flex max-w-full items-center gap-2 text-left">
+                                <span className={cn('h-2 w-2 shrink-0 rounded-full', p.unseen ? 'bg-primary' : 'bg-transparent')} title={p.unseen ? 'New or changed since you last opened it' : undefined} />
+                                <span className="truncate font-medium text-ink hover:text-primary-ink hover:underline">{p.name}</span>
+                                {p.openComments > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold tabular-nums text-amber-800 dark:text-amber-200" title={`${p.openComments} open comment${p.openComments === 1 ? '' : 's'}`}><MessageSquare size={10} />{p.openComments}</span>}
+                              </button>
+                              {p.doc?.metaTitle && <p className="ml-4 truncate text-body-sm text-ink-muted" title={`Meta title: ${p.doc.metaTitle}`}>{p.doc.metaTitle}</p>}
+                            </td>
+                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} onChanged={patch} /><ChangedBadge file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
+                            <td className="px-2 py-2"><Person person={p.doc?.updatedBy ?? p.uploadedBy} sub={fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} title={fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)} /></td>
+                            <td className="px-2 py-2">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : <span className="text-ink-faint">—</span>}</td>
+                            <td className="px-2 py-2"><HandOver compact file={p} members={data.members as PersonRef[]} onChanged={patch} /></td>
+                            <td className="px-2 py-2 text-right tabular-nums text-ink-muted">{(p.doc?.words ?? 0).toLocaleString()}</td>
+                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><WorkflowButtons file={p} onChanged={(f) => { patch(f); void load() }} /></div></td>
+                            <td className="pr-2"><button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={(e) => setMenu({ anchor: e.currentTarget, page: p, section: s })} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={15} /></button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </section>
+            )
+          })}
+          {filtering && !sections.some((s) => s.pages.some(shows)) && <p className="py-8 text-center text-body-md text-ink-muted">No page matches. <button type="button" className="font-medium text-primary-ink hover:underline" onClick={() => { setQ(''); setStatus(''); setWho('') }}>Show all</button></p>}
+        </div>
+      )}
+
+      {menu && (
+        <FloatingMenu anchor={menu.anchor} onClose={() => setMenu(null)} width={220}>
+          <MenuButton onClick={() => { const p = menu.page; setMenu(null); open(p) }}><ScrollText size={14} className="text-ink-muted" />Open</MenuButton>
+          <MenuButton onClick={() => { window.open(`/app/projects/${projectKey}/docs/${menu.page.id}`, '_blank', 'noopener'); setMenu(null) }}><ExternalLink size={14} className="text-ink-muted" />Open in a new tab</MenuButton>
+          {canOrder && menu.page.canWrite && (
+            <>
+              <div className="my-1 border-t border-line" />
+              <MenuButton onClick={() => { const m = menu; setMenu(null); nudge(m.section, m.page, -1) }}><ArrowUp size={14} className="text-ink-muted" />Move up</MenuButton>
+              <MenuButton onClick={() => { const m = menu; setMenu(null); nudge(m.section, m.page, 1) }}><ArrowDown size={14} className="text-ink-muted" />Move down</MenuButton>
+              <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Move to section</p>
+              <div className="max-h-44 overflow-y-auto">
+                {data.sections.filter((s) => s.id !== menu.section.id).map((s) => <MenuButton key={s.id ?? 'none'} onClick={() => { const m = menu; setMenu(null); void place(m.page.id, s.id, null) }}><FolderInput size={14} className="text-ink-muted" /><span className="truncate">{s.name}</span></MenuButton>)}
+              </div>
+            </>
+          )}
+          {menu.page.canDelete && <><div className="my-1 border-t border-line" /><MenuButton danger onClick={() => { setDeleting(menu.page); setMenu(null) }}><Trash2 size={14} />Delete</MenuButton></>}
+        </FloatingMenu>
+      )}
+      {adding && <NewPage sections={data.sections} sectionId={adding.sectionId} onClose={() => setAdding(null)} onCreate={async (name, sectionId) => { const r = await docsApi.create(projectKey, { name, categoryId: sectionId }); navigate(`/app/projects/${projectKey}/docs/${r.file.id}`) }} />}
+      {importing && <Suspense fallback={null}><ImportDialog projectKey={projectKey} sections={data.sections} canApprove={data.perms.canApprove} onClose={() => setImporting(false)} onDone={() => void load()} /></Suspense>}
+      {managing && <CategoriesDialog projectKey={projectKey} categories={data.sections.filter((s) => s.id).map((s) => ({ id: s.id!, name: s.name, color: s.color, count: s.pages.length, canEdit: s.canEdit }))} onClose={() => setManaging(false)} onChanged={() => void load()} />}
+      {deleting && (
+        <Modal open onClose={() => setDeleting(null)} size="sm" title={`Delete "${deleting.name}"?`} footer={<><Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button><Button variant="danger" onClick={async () => { try { await projectsApi.trashFile(deleting.id); setDeleting(null); await load() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Delete</Button></>}>
+          <p className="text-body-md text-ink-muted">It goes to the Trash of the Files tab, where it stays for 30 days and can be brought back with all its versions.</p>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+const Pill = ({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) => (
+  <button type="button" aria-pressed={active} onClick={onClick} className={cn('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium transition-colors', active ? 'border-primary/40 bg-primary/10 text-primary-ink' : 'border-line bg-card text-ink-muted hover:border-line-strong hover:text-ink')}>{children}</button>
+)
+
+function Person({ person, sub, title, icon }: { person: PersonRef; sub: string; title?: string; icon?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5" title={title}>
+      <PersonAvatar person={person} size={20} />
+      <span className="min-w-0"><span className="flex items-center gap-1 truncate text-[12.5px] text-ink">{icon && <CheckCircle2 size={12} className="shrink-0 text-green-600" />}<span className="truncate">{person.name}</span></span>{sub && <span className="block truncate text-[11.5px] text-ink-faint">{sub}</span>}</span>
+    </span>
+  )
+}
+
+function NewPage({ sections, sectionId, onClose, onCreate }: { sections: ContentSection[]; sectionId: string | null; onClose: () => void; onCreate: (name: string, sectionId: string | null) => Promise<void> }) {
+  const { addToast } = useToast()
+  const [name, setName] = useState('')
+  const [section, setSection] = useState(sectionId ?? '')
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    if (!name.trim() || busy) return
+    setBusy(true)
+    try { await onCreate(name.trim(), section || null) } catch (e) { addToast({ type: 'error', message: errMsg(e) }); setBusy(false) }
+  }
+  return (
+    <Modal open onClose={onClose} size="sm" title="New page" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!name.trim() || busy} onClick={go}>Create and write</Button></>}>
+      <form onSubmit={(e) => { e.preventDefault(); void go() }} className="space-y-3">
+        <label className="block"><span className="mb-1 block text-body-sm font-medium text-ink">Name of the page</span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="e.g. Home page copy" className={fieldCls} /></label>
+        <label className="block"><span className="mb-1 block text-body-sm font-medium text-ink">Section</span>
+          <select value={section} onChange={(e) => setSection(e.target.value)} className={fieldCls}>
+            <option value="">No section</option>
+            {sections.filter((s) => s.id).map((s) => <option key={s.id!} value={s.id!}>{s.name}</option>)}
+          </select>
+        </label>
+      </form>
+    </Modal>
+  )
+}

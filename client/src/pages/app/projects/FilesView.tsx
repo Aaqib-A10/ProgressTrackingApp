@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { ChevronRight, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Globe, History, Link2, Lock, MoreHorizontal, Paperclip, Pencil, RotateCcw, Search, Share2, Trash2, Upload, Users, X } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { ChevronRight, Download, Eye, File as FileIcon, ScrollText, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Globe, History, Link2, Lock, MoreHorizontal, Paperclip, Pencil, RotateCcw, Search, Share2, Trash2, Upload, Users, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
@@ -9,6 +9,8 @@ import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory
 import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf } from './FileStatus'
 import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
 import { cn } from '../../../lib/cn'
+import { flagOn } from '../../../lib/flags'
+import { docsApi } from '../../../lib/pmDocsApi'
 
 /**
  * The Files tab of a project: its own folders, files and links (case studies, proposals,
@@ -22,6 +24,7 @@ const TASKS = 'tasks'
 
 export function TypeIcon({ item, size = 18 }: { item: Pick<PmFileItem, 'kind' | 'ext'>; size?: number }) {
   if (item.kind === 'LINK') return <Link2 size={size} className="text-teal-600" />
+  if (item.kind === 'DOC') return <ScrollText size={size} className="text-primary" />
   if (item.ext === 'pdf') return <FileText size={size} className="text-danger" />
   if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(item.ext)) return <FileImage size={size} className="text-primary" />
   if (['xls', 'xlsx', 'csv'].includes(item.ext)) return <FileSpreadsheet size={size} className="text-success" />
@@ -44,6 +47,9 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const [busy, setBusy] = useState<string>('')
   const [dragOver, setDragOver] = useState(false)
   const [newFolder, setNewFolder] = useState(false)
+  const [newDoc, setNewDoc] = useState(false)
+  const navigate = useNavigate()
+  const openDoc = (id: string) => navigate(`/app/projects/${projectKey}/docs/${id}`)
   const [newLink, setNewLink] = useState(false)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [moving, setMoving] = useState<Editing | null>(null)
@@ -142,6 +148,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
             {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"><X size={13} /></button>}
           </div>
           {canAdd && <Button size="sm" variant="secondary" leadingIcon={<FolderPlus size={15} />} onClick={() => setNewFolder(true)}>New folder</Button>}
+          {canAdd && flagOn('project-docs') && <Button size="sm" variant="secondary" leadingIcon={<ScrollText size={15} />} onClick={() => setNewDoc(true)} title="Write a document here, in Metriq's own editor">New document</Button>}
           {canAdd && <Button size="sm" variant="secondary" leadingIcon={<Link2 size={15} />} onClick={() => setNewLink(true)}>Add link</Button>}
           {canAdd && <Button size="sm" leadingIcon={<Upload size={15} />} onClick={() => fileInput.current?.click()} disabled={!!busy}>Upload</Button>}
           <Button size="sm" variant="ghost" leadingIcon={<Trash2 size={15} />} onClick={() => setTrashOpen(true)}>Trash{data.trashCount ? ` (${data.trashCount})` : ''}</Button>
@@ -234,7 +241,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? openDoc(f.id) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
                       <CategoryChip category={f.category} onClick={() => f.category && setFilter('category', f.category.id)} />
@@ -254,9 +261,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                   {!inTasks && <td className="hidden px-3 py-2.5 sm:table-cell">{!f.task && <StatusPicker file={f} onChanged={load} />}</td>}
                   <td className="hidden px-3 py-2.5 md:table-cell">{f.task ? <span className="truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
-                  <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : fmtBytes(f.size)}</td>
+                  <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : f.kind === 'DOC' ? `${(f.doc?.words ?? 0).toLocaleString()} words` : fmtBytes(f.size)}</td>
                   <td className="px-3 py-2.5">
                     <Actions>
+                      {f.kind === 'DOC' && <Act label="Open" onClick={() => openDoc(f.id)}><Eye size={15} /></Act>}
                       {f.previewUrl && <Act label="Open" onClick={() => setPreview(f)}><Eye size={15} /></Act>}
                       {f.downloadUrl && <a href={apiUrl(f.downloadUrl)} title="Download" aria-label={`Download ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Download size={15} /></a>}
                       {f.kind === 'LINK' && <a href={f.url!} target="_blank" rel="noreferrer noopener" title="Open link" aria-label={`Open ${f.name}`} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><Link2 size={15} /></a>}
@@ -278,6 +286,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       </div>
       {inTasks && <p className="text-body-sm text-ink-muted">These are the files attached to this project's tasks. Add or remove them in the task itself.</p>}
 
+      {newDoc && <NameDialog title="New document" label="Name of the document" placeholder="e.g. Home page copy" onClose={() => setNewDoc(false)} onSave={async (name) => { const r = await docsApi.create(projectKey, { name, folderId: here, categoryId: category || null }); setNewDoc(false); openDoc(r.file.id) }} />}
       {newFolder && <NameDialog title="New folder" label="Folder name" placeholder="e.g. Case studies" onClose={() => setNewFolder(false)} onSave={async (name) => { await projectsApi.createFolder(projectKey, name, here); setNewFolder(false); await load() }} />}
       {newLink && <LinkDialog onClose={() => setNewLink(false)} onSave={async (b) => { const r = await projectsApi.addLink(projectKey, { ...b, folderId: here }); await intoCategory(r.file); setNewLink(false); await load() }} />}
       {editing?.kind === 'folder' && <NameDialog title="Rename folder" label="Folder name" initial={editing.item.name} onClose={() => setEditing(null)} onSave={async (name) => { await projectsApi.updateFolder(editing.item.id, { name }); setEditing(null); await load() }} />}

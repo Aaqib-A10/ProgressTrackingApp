@@ -9,6 +9,9 @@ import type { AuthedRequest } from '../middleware/auth'
 import { HttpError, loadProjectCtx, type PmViewer, type ProjectCtx } from '../lib/pm/access'
 import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
+import { applyStatus, recordFileEvent } from '../lib/pm/docs'
+import { pmNotify, trunc } from '../lib/pm/pmNotify'
+import { projectAdminIds, projectMemberIds } from '../lib/pm/access'
 import { recordActivity } from '../lib/audit'
 import { contentDisposition } from '../lib/contentDisposition'
 import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
@@ -30,8 +33,10 @@ const TASKS_FOLDER = 'tasks' // the read-only folder that shows the files attach
 type Person = { id: string; name: string }
 const PERSON = { select: { id: true, name: true } } as const
 /** What a file comes with: who added it, who set its status and approved it, its category. */
-const FILE_INCLUDE = { uploadedBy: PERSON, statusBy: PERSON, approvedBy: PERSON, category: { select: { id: true, name: true, color: true } } } as const
-type FileRow = PmFile & { uploadedBy: Person; statusBy?: Person | null; approvedBy?: Person | null; category?: { id: string; name: string; color: string } | null }
+const DOC_BRIEF = { select: { words: true, revision: true, submittedRevision: true, approvedRevision: true, liveRevision: true, metaTitle: true, metaDescription: true, pageUrl: true, updatedAt: true, updatedBy: PERSON } } as const
+export const FILE_INCLUDE = { uploadedBy: PERSON, statusBy: PERSON, approvedBy: PERSON, assignee: PERSON, category: { select: { id: true, name: true, color: true } }, doc: DOC_BRIEF } as const
+type DocBrief = { words: number; revision: number; submittedRevision: number | null; approvedRevision: number | null; liveRevision: number | null; metaTitle: string | null; metaDescription: string | null; pageUrl: string | null; updatedAt: Date; updatedBy: Person | null }
+export type FileRow = PmFile & { uploadedBy: Person; statusBy?: Person | null; approvedBy?: Person | null; assignee?: Person | null; category?: { id: string; name: string; color: string } | null; doc?: DocBrief | null }
 
 /** Where a file stands. APPROVED and LIVE are set by project admins only, and record who approved it. */
 export const FILE_STATUSES = ['DRAFT', 'PENDING', 'IN_REVIEW', 'CHANGES', 'APPROVED', 'LIVE', 'ARCHIVED'] as const
@@ -43,7 +48,7 @@ export const CATEGORY_COLORS = ['slate', 'indigo', 'teal', 'green', 'amber', 're
 
 // ---------- Who is asking, and what they may do ----------
 
-interface Access {
+export interface Access {
   project: PmProject
   me: PmViewer
   /** Null: not in the project; here only through what was shared with them. */
@@ -71,13 +76,13 @@ async function build(project: PmProject, me: PmViewer, ctx: ProjectCtx | null): 
 }
 
 /** As a member of the project (404 for anyone else). */
-async function memberAccess(req: AuthedRequest, keyOrId: string): Promise<Access & { ctx: ProjectCtx }> {
+export async function memberAccess(req: AuthedRequest, keyOrId: string): Promise<Access & { ctx: ProjectCtx }> {
   const ctx = await loadProjectCtx(keyOrId, viewer(req))
   return (await build(ctx.project, ctx.me, ctx)) as Access & { ctx: ProjectCtx }
 }
 
 /** As a member, or else through what is shared with them there (404 when neither). */
-async function anyAccess(req: AuthedRequest, projectId: string): Promise<Access> {
+export async function anyAccess(req: AuthedRequest, projectId: string): Promise<Access> {
   const me = viewer(req)
   let ctx: ProjectCtx | null = null
   try { ctx = await loadProjectCtx(projectId, me) } catch (e) { if (!(e instanceof HttpError) || e.status !== 404) throw e }
@@ -88,13 +93,13 @@ async function anyAccess(req: AuthedRequest, projectId: string): Promise<Access>
   return a
 }
 
-const active = (a: Access) => a.project.status === 'ACTIVE'
+export const active = (a: Access) => a.project.status === 'ACTIVE'
 /** A member who may open this place (null = the top of the project's files). */
-const memberSees = (a: Access, folderId: string | null) => !!a.ctx && !(folderId && a.hidden.has(folderId))
+export const memberSees = (a: Access, folderId: string | null) => !!a.ctx && !(folderId && a.hidden.has(folderId))
 const shareOfFile = (a: Access, f: { id: string; folderId: string | null }) => shareCovering(a.tree, a.shares, { fileId: f.id, folderId: f.folderId })
 const shareOfFolder = (a: Access, folderId: string) => shareCovering(a.tree, a.shares, { folderId })
 
-function seesFile(a: Access, f: { id: string; folderId: string | null; deletedAt: Date | null }): boolean {
+export function seesFile(a: Access, f: { id: string; folderId: string | null; deletedAt: Date | null }): boolean {
   if (memberSees(a, f.folderId)) return true
   return !f.deletedAt && !!shareOfFile(a, f)
 }
@@ -104,9 +109,20 @@ function seesFolder(a: Access, f: { id: string; deletedAt: Date | null }): boole
 }
 
 /** Rename, describe, give a new version. */
-function mayEditFile(a: Access, f: PmFile): boolean {
+export function mayEditFile(a: Access, f: PmFile): boolean {
   if (memberSees(a, f.folderId) && canChange(a.ctx!, f)) return true
   return active(a) && !!shareOfFile(a, f)?.canEdit
+}
+/** Write in a document: every member who can add to the project (each sitting is kept as a version), or someone it was shared with to edit. */
+export function mayWriteDoc(a: Access, f: { id: string; folderId: string | null; deletedAt: Date | null }): boolean {
+  if (f.deletedAt || !active(a)) return false
+  if (memberSees(a, f.folderId) && canAdd(a.ctx!)) return true
+  return !!shareOfFile(a, f)?.canEdit
+}
+/** Hand a file over to someone: whoever may change it or write in it, and project admins. */
+export function mayAssign(a: Access, f: PmFile): boolean {
+  if (f.deletedAt || !active(a) || !a.ctx) return false
+  return mayEditFile(a, f) || (f.kind === 'DOC' && mayWriteDoc(a, f))
 }
 /** To the Trash. Someone a file was shared with deletes only what they added themselves. */
 function mayDeleteFile(a: Access, f: PmFile): boolean {
@@ -138,7 +154,67 @@ const mayShare = (a: Access, loc: string | null) => memberSees(a, loc) && canAdd
 /** Links for people outside the company: switch on; project admins, and members for what they added. */
 const mayLink = (a: Access, loc: string | null, item: { createdById?: string; uploadedById?: string }) => a.linksOn && memberSees(a, loc) && canChange(a.ctx!, item)
 /** Approve a file or put it live (and change the status of one that is): project admins. */
-const mayApprove = (a: Access, f: { folderId: string | null }) => active(a) && memberSees(a, f.folderId) && !!a.ctx?.canManage
+export const mayApprove = (a: Access, f: { folderId: string | null }) => active(a) && memberSees(a, f.folderId) && !!a.ctx?.canManage
+
+/**
+ * The statuses this person may give this file now. Project admins: any. Everyone else who may change
+ * it (or write in it, for a document): the ones before approval; and once it is approved or live,
+ * only "In review" for a document whose text changed since (it goes back for approval), and "Live"
+ * for the person an approved file was handed over to.
+ */
+export function statusChoices(a: Access, f: FileRow): string[] {
+  if (f.deletedAt || !active(a)) return []
+  if (mayApprove(a, f)) return [...FILE_STATUSES]
+  // Whoever an approved file was handed to puts it live, even someone who only views the project.
+  const handed = f.status === 'APPROVED' && f.assigneeId === a.me.id && (!!a.ctx || !!shareOfFile(a, f)) ? ['LIVE'] : []
+  if (!mayEditFile(a, f) && !(f.kind === 'DOC' && mayWriteDoc(a, f))) return handed
+  if (NEEDS_ADMIN.has(f.status ?? '')) {
+    const changed = f.kind === 'DOC' && !!f.doc && f.doc.approvedRevision != null && f.doc.revision > f.doc.approvedRevision
+    return [...(changed ? ['IN_REVIEW'] : []), ...handed]
+  }
+  return FILE_STATUSES.filter((x) => !NEEDS_ADMIN.has(x))
+}
+
+/** Where a notification about a file leads: the document itself, or its folder in the Files tab. */
+export function fileLink(projectKey: string, f: { id: string; kind: string; folderId: string | null }): string {
+  const key = encodeURIComponent(projectKey)
+  return f.kind === 'DOC' ? `/app/projects/${key}/docs/${f.id}` : `/app/projects/${key}?view=files${f.folderId ? `&folder=${f.folderId}` : ''}`
+}
+
+const nameOf = async (id: string): Promise<string> => (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? 'Someone'
+
+/** Change where a file stands (after the checks), tell the people it concerns, and write it down. */
+export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null): Promise<void> {
+  if ((status ?? null) === file.status) return
+  const choices = statusChoices(a, file)
+  const allowed = status ? choices.includes(status) : choices.length > 0 && (!NEEDS_ADMIN.has(file.status ?? '') || mayApprove(a, file))
+  if (!allowed) {
+    throw new HttpError(403, NEEDS_ADMIN.has(status ?? '')
+      ? (status === 'LIVE' ? 'Only a project admin, or the person an approved file was handed to, can put it live' : 'Only a project admin can approve a file or put it live')
+      : NEEDS_ADMIN.has(file.status ?? '') ? 'This file is approved: only a project admin can change its status' : 'You cannot change the status of this file')
+  }
+  await applyStatus(file, status, a.me.id, note)
+  const word = status ? STATUS_WORD[status] : 'no status'
+  const what = file.kind === 'DOC' ? 'document' : file.kind === 'LINK' ? 'link' : 'file'
+  const summary = status === 'APPROVED' ? `Approved "${file.name}" in ${a.project.key} Files` : `Set "${file.name}" in ${a.project.key} Files to ${word}`
+  await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { before: { summary: file.status ? STATUS_WORD[file.status] : 'no status' }, after: { summary } })
+  if (!status || !['IN_REVIEW', 'APPROVED', 'CHANGES', 'LIVE'].includes(status)) return
+  const who = await nameOf(a.me.id)
+  const where = `Project ${a.project.key} ${a.project.name}`
+  const body = note?.trim() ? `${trunc(note.trim(), 160)} (${where})` : where
+  const link = fileLink(a.project.key, file)
+  // The people who wrote it and sent it; for a decision, also who builds it.
+  const authors = [file.uploadedById, file.doc?.updatedBy?.id, file.status === 'IN_REVIEW' ? file.statusById : null]
+  if (status === 'IN_REVIEW') {
+    await pmNotify({ userIds: await projectAdminIds(a.project.id), actorId: a.me.id, type: 'FILE_REVIEW_REQUESTED', title: `${who} sent the ${what} "${trunc(file.name, 60)}" for approval`, body, link })
+  } else if (status === 'APPROVED') {
+    await pmNotify({ userIds: [...authors, file.assigneeId], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} approved "${trunc(file.name, 60)}"`, body, link })
+  } else if (status === 'CHANGES') {
+    await pmNotify({ userIds: authors, actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} asked for changes to "${trunc(file.name, 60)}"`, body, link })
+  } else {
+    await pmNotify({ userIds: [...authors, file.approvedById], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} put "${trunc(file.name, 60)}" live`, body, link })
+  }
+}
 
 // ---------- Output ----------
 
@@ -160,11 +236,11 @@ async function itemCounts(a: Access, fileIds: string[], folderIds: string[]): Pr
   return { shares, links }
 }
 
-function fileOut(f: FileRow, a: Access, n?: Counts) {
+export function fileOut(f: FileRow, a: Access, n?: Counts) {
   const ext = extOf(f.name)
   const edit = mayEditFile(a, f)
   return {
-    id: f.id, kind: f.kind as 'FILE' | 'LINK', name: f.name, description: f.description, tags: f.tags,
+    id: f.id, kind: f.kind as 'FILE' | 'LINK' | 'DOC', name: f.name, description: f.description, tags: f.tags,
     url: f.kind === 'LINK' ? f.url : null, mimeType: f.mimeType, size: f.size, ext, folderId: f.folderId, version: f.version,
     uploadedBy: f.uploadedBy, createdAt: f.createdAt.toISOString(), updatedAt: f.updatedAt.toISOString(),
     downloadUrl: f.kind === 'FILE' ? fileUrl(f.id) : null,
@@ -176,6 +252,19 @@ function fileOut(f: FileRow, a: Access, n?: Counts) {
     status: f.status, statusBy: f.statusBy ?? null, statusAt: f.statusAt?.toISOString() ?? null,
     approvedBy: f.approvedBy ?? null, approvedAt: f.approvedAt?.toISOString() ?? null,
     category: f.category ?? null, canApprove: edit && mayApprove(a, f),
+    assignee: f.assignee ?? null, assignedAt: f.assignedAt?.toISOString() ?? null,
+    // A document written in Metriq: where its text stands (the text itself comes with the document's own page).
+    doc: f.kind === 'DOC' && f.doc ? {
+      words: f.doc.words, revision: f.doc.revision, submittedRevision: f.doc.submittedRevision, approvedRevision: f.doc.approvedRevision, liveRevision: f.doc.liveRevision,
+      metaTitle: f.doc.metaTitle, metaDescription: f.doc.metaDescription, pageUrl: f.doc.pageUrl,
+      updatedAt: f.doc.updatedAt.toISOString(), updatedBy: f.doc.updatedBy,
+      // Changed after it was approved (or after it went live): the new text has not been approved yet.
+      changedSinceApproval: f.doc.approvedRevision != null && f.doc.revision > f.doc.approvedRevision,
+      changedSinceLive: f.doc.liveRevision != null && f.doc.revision > f.doc.liveRevision,
+    } : null,
+    canWrite: f.kind === 'DOC' && mayWriteDoc(a, f),
+    statusChoices: statusChoices(a, f),
+    canAssign: mayAssign(a, f),
   }
 }
 
@@ -205,7 +294,7 @@ async function counts(a: Access, folderIds: string[], openable: (folderId: strin
 const taskFilesWhere = (projectId: string) => ({ task: { projectId, deletedAt: null } })
 
 /** A folder of this project that a member may open, not in the Trash; null = the top. */
-function memberFolder(a: Access, id: unknown): string | null {
+export function memberFolder(a: Access, id: unknown): string | null {
   if (id == null || id === '' || id === 'root') return null
   const f = a.tree.byId.get(String(id))
   if (!f || f.deletedAt || a.hidden.has(f.id)) throw new HttpError(404, 'That folder does not exist any more')
@@ -316,7 +405,7 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
 }
 
 /** The project's categories, each with how many files (not in the Trash, not in folders this member cannot open). */
-async function categoriesOf(a: Access) {
+export async function categoriesOf(a: Access) {
   if (!a.ctx) return []
   const hiddenIds = [...a.hidden]
   const [rows, used] = await Promise.all([
@@ -414,7 +503,7 @@ export async function sharedWithMe(req: AuthedRequest, res: Response): Promise<v
     out.push({
       id: s.id, canEdit: s.canEdit, sharedAt: s.createdAt.toISOString(), sharedBy: s.sharedBy,
       project: { key: s.project.key, name: s.project.name, archived: s.project.status !== 'ACTIVE' },
-      kind: s.file ? (s.file.kind === 'LINK' ? 'LINK' : 'FILE') : 'FOLDER',
+      kind: s.file ? (s.file.kind === 'LINK' ? 'LINK' : s.file.kind === 'DOC' ? 'DOC' : 'FILE') : 'FOLDER',
       name: item.name,
       file: s.file ? { id: s.file.id, size: s.file.size, ext: extOf(s.file.name), url: s.file.kind === 'LINK' ? s.file.url : null, downloadUrl: s.file.kind === 'FILE' ? fileUrl(s.file.id) : null, previewUrl: s.file.kind === 'FILE' && PREVIEW_TYPES[extOf(s.file.name)] ? `${fileUrl(s.file.id)}?inline=1` : null } : null,
     })
@@ -466,7 +555,7 @@ export async function browseShared(req: AuthedRequest, res: Response): Promise<v
 // ---------- Adding: as a member (/:key/files/...) or into a shared folder (/files/shared/:shareId/...) ----------
 
 /** Where something new goes, after checking this person may add there. */
-async function addTarget(req: AuthedRequest, folderParam: unknown, what: string): Promise<{ a: Access; folderId: string | null }> {
+export async function addTarget(req: AuthedRequest, folderParam: unknown, what: string): Promise<{ a: Access; folderId: string | null }> {
   if (req.params.shareId) {
     const { share, a } = await myShare(req, req.params.shareId)
     if (!share.folderId) throw new HttpError(403, 'Only a shared folder can take new files')
@@ -510,7 +599,7 @@ export async function uploadFile(req: AuthedRequest, res: Response): Promise<voi
   res.status(201).json({ file: fileOut(f, a) })
 }
 
-async function storeBytes(buf: Buffer, ext: string): Promise<string> {
+export async function storeBytes(buf: Buffer, ext: string): Promise<string> {
   const storedName = companyFileName(ext || null)
   await ensureFolderFor(FILES_DIR, storedName, buf.length)
   await fs.writeFile(path.join(FILES_DIR, storedName), buf)
@@ -634,7 +723,7 @@ export async function setFolderLock(req: AuthedRequest, res: Response): Promise<
 
 // ---------- One file ----------
 
-async function fileAccess(req: AuthedRequest) {
+export async function fileAccess(req: AuthedRequest) {
   const file = await prisma.pmFile.findUnique({ where: { id: req.params.id }, include: FILE_INCLUDE })
   if (!file) throw new HttpError(404, 'File not found')
   const a = await anyAccess(req, file.projectId)
@@ -655,8 +744,12 @@ const fileUpdateSchema = z.object({
 export async function updateFile(req: AuthedRequest, res: Response): Promise<void> {
   const { file, a } = await fileAccess(req)
   if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
-  if (!mayEditFile(a, file)) throw new HttpError(403, 'Only the person who added this or a project admin can change it')
   const body = parse(fileUpdateSchema, req.body)
+  // A document's writers (not only whoever made it) can set its status and its section; the rest is for its owner or an admin.
+  const writerOnly = !mayEditFile(a, file) && file.kind === 'DOC' && mayWriteDoc(a, file)
+  if (!mayEditFile(a, file) && !(writerOnly && Object.keys(body).every((k) => k === 'status' || k === 'categoryId'))) {
+    throw new HttpError(403, 'Only the person who added this or a project admin can change it')
+  }
   let folderId = file.folderId
   if (body.folderId !== undefined && body.folderId !== file.folderId) {
     if (!mayMoveFile(a, file)) throw new HttpError(403, 'Only project members can move files')
@@ -675,20 +768,12 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
   if (body.categoryId && !(await prisma.pmFileCategory.findFirst({ where: { id: body.categoryId, projectId: a.project.id }, select: { id: true } }))) {
     throw new HttpError(422, 'That category does not exist any more')
   }
-  // Status: approving, putting live, or changing an approved file is for project admins.
+  // Status: approving, putting live, or changing an approved file is for project admins (setFileStatus has the rules).
   const statusChange = body.status !== undefined && (body.status ?? null) !== file.status
-  if (statusChange && (NEEDS_ADMIN.has(body.status ?? '') || NEEDS_ADMIN.has(file.status ?? '')) && !mayApprove(a, file)) {
-    throw new HttpError(403, NEEDS_ADMIN.has(body.status ?? '') ? 'Only a project admin can approve a file or put it live' : 'This file is approved: only a project admin can change its status')
-  }
-  const now = new Date()
-  const statusData = !statusChange ? {} : {
-    status: body.status ?? null, statusById: a.me.id, statusAt: now,
-    ...(NEEDS_ADMIN.has(body.status ?? '') ? (file.approvedById ? {} : { approvedById: a.me.id, approvedAt: now }) : KEEPS_APPROVAL.has(body.status ?? '') ? {} : { approvedById: null, approvedAt: null }),
-  }
-  const f = await prisma.pmFile.update({
+  let f: FileRow = await prisma.pmFile.update({
     where: { id: file.id },
     data: {
-      name, folderId, ...statusData,
+      name, folderId,
       ...(body.categoryId !== undefined ? { categoryId: body.categoryId || null } : {}),
       ...(body.description !== undefined ? { description: body.description || null } : {}),
       ...(body.tags !== undefined ? { tags: [...new Set(body.tags.map((t) => t.toLowerCase()))] } : {}),
@@ -697,11 +782,60 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
     include: FILE_INCLUDE,
   })
   if (statusChange) {
-    const word = body.status ? STATUS_WORD[body.status] : 'no status'
-    const summary = body.status === 'APPROVED' ? `Approved "${f.name}" in ${a.project.key} Files` : `Set "${f.name}" in ${a.project.key} Files to ${word}`
-    await recordActivity(a.me.id, 'UPDATE', 'PmFile', f.id, { before: { summary: file.status ? STATUS_WORD[file.status] : 'no status' }, after: { summary } })
+    await setFileStatus(a, f, body.status ?? null)
+    f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
   }
   res.json({ file: fileOut(f, a) })
+}
+
+const statusSchema = z.object({ status: z.enum(FILE_STATUSES).nullable(), note: z.string().trim().max(2000).optional() })
+
+/** POST /api/projects/files/:id/status {status, note?} — send for approval, approve, ask for changes, put live: with a word for the people told. */
+export async function changeStatus(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
+  const body = parse(statusSchema, req.body)
+  await setFileStatus(a, file, body.status, body.note)
+  const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
+  res.json({ file: fileOut(f, a) })
+}
+
+const assignSchema = z.object({ userId: z.string().nullable(), note: z.string().trim().max(2000).optional() })
+
+/** POST /api/projects/files/:id/assign {userId|null, note?} — hand the file over to a member of the project (they are told). */
+export async function assignFile(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (!mayAssign(a, file)) throw new HttpError(403, 'You cannot hand this file over')
+  const body = parse(assignSchema, req.body)
+  let to: { id: string; name: string } | null = null
+  if (body.userId) {
+    const members = await projectMemberIds(a.project.id)
+    to = await prisma.user.findFirst({ where: { id: body.userId, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } })
+    if (!to || !members.has(to.id)) throw new HttpError(422, 'Choose a member of this project')
+  }
+  if ((to?.id ?? null) !== file.assigneeId) {
+    await prisma.pmFile.update({ where: { id: file.id }, data: { assigneeId: to?.id ?? null, assignedById: to ? a.me.id : null, assignedAt: to ? new Date() : null } })
+    await recordFileEvent(file, 'ASSIGNED', a.me.id, { note: body.note, data: { to: to?.name ?? null, toId: to?.id ?? null } })
+    await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { after: { summary: to ? `Handed "${file.name}" in ${a.project.key} Files over to ${to.name}` : `"${file.name}" in ${a.project.key} Files is with nobody in particular now` } })
+    if (to) {
+      const where = `Project ${a.project.key} ${a.project.name}`
+      await pmNotify({
+        userIds: [to.id], actorId: a.me.id, type: 'FILE_ASSIGNED',
+        title: `${await nameOf(a.me.id)} handed "${trunc(file.name, 60)}" over to you`,
+        body: body.note?.trim() ? `${trunc(body.note.trim(), 160)} (${where})` : `${file.status ? `${STATUS_WORD[file.status]}. ` : ''}${where}`,
+        link: fileLink(a.project.key, file),
+      })
+    }
+  }
+  const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
+  res.json({ file: fileOut(f, a) })
+}
+
+/** GET /api/projects/files/:id/events — what happened to this file, newest first. */
+export async function listEvents(req: AuthedRequest, res: Response): Promise<void> {
+  const { file } = await fileAccess(req)
+  const rows = await prisma.pmFileEvent.findMany({ where: { fileId: file.id }, orderBy: { at: 'desc' }, take: 300, include: { actor: PERSON } })
+  res.json({ events: rows.map((e) => ({ id: e.id, type: e.type, actor: e.actor, at: e.at.toISOString(), note: e.note, data: e.data })) })
 }
 
 export async function trashFile(req: AuthedRequest, res: Response): Promise<void> {
@@ -1078,7 +1212,7 @@ export async function listTrash(req: AuthedRequest, res: Response): Promise<void
   const daysLeft = (d: Date) => Math.max(0, Math.ceil((d.getTime() + TRASH_DAYS * DAY - Date.now()) / DAY))
   const items = [...roots.values()].map((r) => {
     const x = (r.folder ?? r.file)!
-    const kind = r.folder ? 'FOLDER' : r.file!.kind === 'LINK' ? 'LINK' : 'FILE'
+    const kind = r.folder ? 'FOLDER' : r.file!.kind === 'LINK' ? 'LINK' : r.file!.kind === 'DOC' ? 'DOC' : 'FILE'
     return {
       id: x.id, kind, name: x.name, deletedAt: x.deletedAt!.toISOString(), deletedBy: x.deletedById ? deleters.get(x.deletedById) ?? null : null,
       daysLeft: daysLeft(x.deletedAt!), inside: inside.get(x.id) ?? 0,
@@ -1135,4 +1269,4 @@ export async function purgeTrashItem(req: AuthedRequest, res: Response): Promise
 }
 
 // Shared with the outside-links controller.
-export { anyAccess, memberAccess, memberSees, mayLink, shareOfFile, type Access }
+export { mayLink, shareOfFile }

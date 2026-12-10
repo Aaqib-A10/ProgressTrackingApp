@@ -7,6 +7,7 @@ import * as R from '../controllers/pmReportsController'
 import * as X from '../controllers/pmExtrasController'
 import * as F from '../controllers/pmFilesController'
 import * as FL from '../controllers/pmFileLinksController'
+import * as D from '../controllers/pmDocsController'
 
 /**
  * /api/projects — project management. Static paths are registered before the
@@ -72,6 +73,27 @@ projectsRouter.post('/files/public-links', h(FL.createLink))
 projectsRouter.delete('/files/public-links/:id', h(FL.stopLink))
 projectsRouter.get('/files/folders/:id/access', h(F.folderLock))
 projectsRouter.put('/files/folders/:id/access', h(F.setFolderLock))
+// Documents written in Metriq (switch project-docs): the text, its versions, what changed, pictures, comments.
+projectsRouter.patch('/files/doc-comments/:commentId', h(D.updateComment))
+projectsRouter.delete('/files/doc-comments/:commentId', h(D.deleteComment))
+projectsRouter.get('/files/:id/doc', h(D.getDocument))
+projectsRouter.put('/files/:id/doc', h(D.saveDocument))
+projectsRouter.patch('/files/:id/doc/meta', h(D.updateMeta))
+projectsRouter.post('/files/:id/doc/editing', h(D.setEditing))
+projectsRouter.post('/files/:id/doc/seen', h(D.markSeen))
+projectsRouter.get('/files/:id/doc/revisions', h(D.listRevisions))
+projectsRouter.get('/files/:id/doc/revisions/:number', h(D.getRevision))
+projectsRouter.patch('/files/:id/doc/revisions/:number', h(D.labelRevision))
+projectsRouter.post('/files/:id/doc/revisions/:number/restore', h(D.restoreRevision))
+projectsRouter.get('/files/:id/doc/diff', h(D.diffRevisions))
+projectsRouter.post('/files/:id/doc/images', raw({ type: () => true, limit: '11mb' }), h(D.uploadImage))
+projectsRouter.get('/files/:id/doc/images/:imageId', h(D.getImage))
+projectsRouter.get('/files/:id/doc/comments', h(D.listComments))
+projectsRouter.post('/files/:id/doc/comments', h(D.addComment))
+// Where a file stands, who it is with, and what happened to it.
+projectsRouter.post('/files/:id/status', h(F.changeStatus))
+projectsRouter.post('/files/:id/assign', h(F.assignFile))
+projectsRouter.get('/files/:id/events', h(F.listEvents))
 projectsRouter.get('/files/:id/versions', h(F.listVersions))
 projectsRouter.post('/files/:id/versions', raw({ type: () => true, limit: '26mb' }), h(F.uploadVersion))
 projectsRouter.post('/files/:id/versions/:number/restore', h(F.restoreVersion))
@@ -111,6 +133,13 @@ projectsRouter.patch('/:key', h(P.updateProject))
 projectsRouter.post('/:key/archive', h(P.archiveProject))
 projectsRouter.get('/:key/board', h(P.getBoard))
 projectsRouter.get('/:key/reviews', h(T.listProjectReviews))
+projectsRouter.get('/:key/content', h(D.contentMap))
+projectsRouter.patch('/:key/content/order', h(D.contentOrder))
+projectsRouter.post('/:key/docs', h(D.createDocument))
+projectsRouter.post('/:key/docs/convert', raw({ type: () => true, limit: '26mb' }), h(D.convertWord))
+projectsRouter.post('/:key/docs/import/sheet', h(D.importSheet))
+projectsRouter.post('/:key/docs/import/sheet-file', raw({ type: () => true, limit: '26mb' }), h(D.importSheetFile))
+projectsRouter.post('/:key/docs/import/google-doc', h(D.importGoogleDoc))
 projectsRouter.get('/:key/files', h(F.listFiles))
 projectsRouter.get('/:key/files/folders', h(F.listAllFolders))
 projectsRouter.get('/:key/files/trash', h(F.listTrash))
