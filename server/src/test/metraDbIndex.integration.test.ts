@@ -3,7 +3,8 @@ import { prisma } from './helpers'
 import { HOME_COMPANY_ID } from '../lib/company'
 import { runAsCompany } from '../lib/tenancy'
 import { embedPassages, embedQuery, toBytes, embedModelId, tokens } from '../lib/metra/embed'
-import { indexOf, dropIndex } from '../lib/metra/store'
+import { indexOf, dropIndex, indexStats } from '../lib/metra/store'
+import { reconcileCompany } from '../lib/metra/indexer'
 import { dbSearch, fillVectors, tsWords } from '../lib/metra/dbIndex'
 
 // Metra's search inside the database (plan 2026-11, 3.6, METRA_INDEX=database): it must find what the in-memory
@@ -75,6 +76,20 @@ describe('Metra search in the database', () => {
     const thisYear = await runAsCompany(HOME_COMPANY_ID, () => dbSearch(HOME_COMPANY_ID, vec, words, { ...asker(['all']), from: new Date('2026-01-01T00:00:00Z'), to: new Date('2026-12-31T23:59:59Z') }, 50))
     expect(all(thisYear)).not.toContain('dbx-4')
     expect(all(thisYear)).toContain('dbx-1')
+  })
+
+  // Self check 9 Dec 2026: 1.6 to 3.1 GB in use, because the full pass loaded the in-memory index even in database mode.
+  it('with the index in the database, the full pass keeps nothing in the server’s memory', async () => {
+    dropIndex(HOME_COMPANY_ID)
+    process.env.METRA_INDEX = 'database'
+    try {
+      await runAsCompany(HOME_COMPANY_ID, () => reconcileCompany(HOME_COMPANY_ID))
+      expect((await indexStats(HOME_COMPANY_ID)).loaded).toBe(false)
+    } finally {
+      delete process.env.METRA_INDEX
+    }
+    await runAsCompany(HOME_COMPANY_ID, () => reconcileCompany(HOME_COMPANY_ID))
+    expect((await indexStats(HOME_COMPANY_ID)).loaded).toBe(true) // in memory, as before
   })
 
   it('turns the question into a safe text query', () => {

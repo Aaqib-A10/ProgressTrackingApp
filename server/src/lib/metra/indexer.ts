@@ -9,6 +9,7 @@ import { captureError } from '../health/errors'
 import { embedModelId, embedPassages, toBytes, warmUp } from './embed'
 import { SOURCES, SOURCES_BY_MODEL, SOURCE_BY_TYPE, type ChunkDraft, type Source } from './sources'
 import { applyToIndex, evictIdle, type StoredChunk, indexOf } from './store'
+import { dbIndexOn, fillVectors } from './dbIndex'
 import { startMetraInsights } from './insights'
 
 /**
@@ -163,11 +164,23 @@ async function drain(): Promise<void> {
 
 let started = false
 let fullRunning = false
+/**
+ * One company's full pass. The in-memory copy is loaded first only when Metra searches in memory: with
+ * METRA_INDEX=database nothing reads it, and loading it here at start-up and every 6 hours kept the whole
+ * index in the server's memory anyway (self check 9 Dec 2026: 1.6 to 3.1 GB).
+ */
+export async function reconcileCompany(companyId: string): Promise<void> {
+  // In the database, pieces saved before the switch get their vectors here, 45 s after start, not on someone's question.
+  if (dbIndexOn()) await fillVectors(companyId)
+  else await indexOf(companyId)
+  await reconcile(companyId)
+}
+
 /** Full reconcile of every company with Metra on. */
 export async function reconcileAll(): Promise<void> {
   if (fullRunning) return
   fullRunning = true
-  try { await forEachCompany(async () => { const c = maybeCompanyId(); if (c && (await isOn('metra', c))) { await indexOf(c); await reconcile(c) } }) } finally { fullRunning = false }
+  try { await forEachCompany(async () => { const c = maybeCompanyId(); if (c && (await isOn('metra', c))) await reconcileCompany(c) }) } finally { fullRunning = false }
 }
 
 export function startMetraIndexer(): void {
