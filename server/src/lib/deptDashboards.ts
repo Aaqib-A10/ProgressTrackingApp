@@ -3,6 +3,7 @@ import type { Department, User } from '@prisma/client'
 import { prisma } from './prisma'
 import { companyTz, dbDateFromString, dateStringFromDb, type DateRange, type RangeKey } from './time'
 import { buildSeries, pctDelta, improvementLine } from './trends'
+import { isOn } from './flags'
 
 /**
  * Team lead dashboards for the departments that are not ITAD or Lead Generation:
@@ -117,22 +118,28 @@ export async function ecommerceDashboard(c: DashCtx): Promise<TeamDashboardPaylo
 // ------------------------------------------------------------------ Marketing
 
 /** Marketing sub-departments with a daily log. */
-const logSubs = new Set(['seo', 'content'])
 const DISCIPLINE_LABEL: Record<string, string> = { SEO: 'SEO', SOCIAL: 'Social Media', CONTENT: 'Content' }
 
 export async function marketingDashboard(c: DashCtx): Promise<TeamDashboardPayload> {
   const ids = c.members.map((m) => m.id)
   const todayDate = dbDateFromString(c.todayStr)
+  // The Social workspace (switch "social-studio"): social posts are its posts, not the old planner's tasks. The SEO and
+  // Content parts each have their switch: while one is off, its daily log is not asked for here either.
+  const [socialOn, seoOn, contentOn] = await Promise.all([isOn('social-studio', c.dept.companyId), isOn('marketing-seo', c.dept.companyId), isOn('marketing-content', c.dept.companyId)])
+  const logSubs = new Set([...(seoOn ? ['seo'] : []), ...(contentOn ? ['content'] : [])])
+  const livePosts = (r: DateRange) => (socialOn
+    ? prisma.socialPost.count({ where: { brand: { departmentId: c.dept.id }, archivedAt: null, stage: 'PUBLISHED', publishedAt: timeIn(r) } })
+    : prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', completedAt: timeIn(r) } }))
   const [doneCur, donePrev, posts, postsPrev, blogsCur, blogsPrev, overdue, seoToday, contentToday] = await Promise.all([
     prisma.marketingTask.findMany({ where: { status: 'PUBLISHED', completedAt: timeIn(c.range) }, select: { completedAt: true, discipline: true, assigneeId: true } }),
     prisma.marketingTask.count({ where: { status: 'PUBLISHED', completedAt: timeIn(c.prev) } }),
-    prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', completedAt: timeIn(c.range) } }),
-    prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', completedAt: timeIn(c.prev) } }),
+    livePosts(c.range),
+    livePosts(c.prev),
     prisma.blogPost.count({ where: { status: 'PUBLISHED', publishedAt: dateIn(c.range) } }),
     prisma.blogPost.count({ where: { status: 'PUBLISHED', publishedAt: dateIn(c.prev) } }),
     prisma.marketingTask.count({ where: { status: { not: 'PUBLISHED' }, dueDate: { lt: todayDate } } }),
-    prisma.seoDailyEntry.findMany({ where: { userId: { in: ids }, date: todayDate }, select: { userId: true, status: true } }),
-    prisma.contentDailyEntry.findMany({ where: { userId: { in: ids }, date: todayDate }, select: { userId: true, status: true } }),
+    seoOn ? prisma.seoDailyEntry.findMany({ where: { userId: { in: ids }, date: todayDate }, select: { userId: true, status: true } }) : [],
+    contentOn ? prisma.contentDailyEntry.findMany({ where: { userId: { in: ids }, date: todayDate }, select: { userId: true, status: true } }) : [],
   ])
   const byDiscipline = new Map<string, number>()
   for (const t of doneCur) byDiscipline.set(DISCIPLINE_LABEL[t.discipline] ?? t.discipline, (byDiscipline.get(DISCIPLINE_LABEL[t.discipline] ?? t.discipline) ?? 0) + 1)
@@ -163,7 +170,8 @@ export async function marketingDashboard(c: DashCtx): Promise<TeamDashboardPaylo
     people: (() => {
       const withLog = c.members.filter((m) => logSubs.has(c.subSlugs.get(m.id) ?? '')).length
       const logged = [...todayLog.values()].filter((e) => e.status === 'SUBMITTED').length
-      return { title: 'Team Today', subtitle: `Tasks finished today · ${logged} of ${withLog} SEO and Content daily logs submitted`, showStatus: false }
+      const which = [...(seoOn ? ['SEO'] : []), ...(contentOn ? ['Content'] : [])].join(' and ')
+      return { title: 'Team Today', subtitle: which ? `Tasks finished today · ${logged} of ${withLog} ${which} daily logs submitted` : 'Tasks finished today', showStatus: false }
     })(),
   }
 }

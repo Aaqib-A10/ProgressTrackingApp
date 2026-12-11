@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { companyTz, companyToday, dateStringFromDb } from '../lib/time'
 import { visibleProjectIds } from '../lib/pm/access'
+import { isOn } from '../lib/flags'
 
 /**
  * GET /api/tasks/mine — every task assigned to the caller, unified across the
@@ -60,6 +61,8 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
   const monthStartJs = startOfMonth.toJSDate()
 
   const projectIds = await visibleProjectIds({ id: userId, role: req.user!.role })
+  // An old social planner task opens in the Social workspace's calendar once that is on.
+  const socialOn = await isOn('social-studio', req.user!.companyId)
   const [ecomOpen, mktOpen, ecomDone, mktDone, pmOpen, pmDone] = await Promise.all([
     prisma.ecommerceTask.findMany({
       where: { assignedToId: userId, status: { not: 'DONE' } },
@@ -110,7 +113,7 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
       dueDate: t.dueDate ? dateStringFromDb(t.dueDate) : null,
       overdue: isOverdue(t.dueDate),
       // The Marketing Board screen was retired: a task opens where that kind of work lives now.
-      link: MKT_HOME[t.discipline] ?? '/app/marketing/board',
+      link: (t.discipline === 'SOCIAL' && socialOn ? '/app/social/calendar' : MKT_HOME[t.discipline]) ?? '/app/marketing/board',
     })),
     ...pmOpen.map((t) => ({
       id: t.id,

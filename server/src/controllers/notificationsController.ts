@@ -2,6 +2,7 @@ import type { Response } from 'express'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { companyToday, dbDateFromString } from '../lib/time'
+import { isOn } from '../lib/flags'
 import { countUnreadFeedback } from './feedbackController'
 import { z } from 'zod'
 import type { NotificationType } from '@prisma/client'
@@ -37,10 +38,22 @@ async function dialerLeadStatuses(rows: { entityType: string | null; entityId: s
   return new Map(tasks.map((t) => [t.id, t.dialerLead ? t.dialerLead.statusHere ?? t.dialerLead.status : null]))
 }
 
+/**
+ * The Marketing daily logs still in use. The SEO and Content parts left the Marketing menu (switches
+ * "marketing-seo" and "marketing-content", off unless the owner turns one on for a company): while a part is off,
+ * nobody is reminded of its log and nobody counts as "not submitted" for it.
+ */
+type MarketingLogs = { seo: boolean; content: boolean }
+async function marketingLogs(companyId: string): Promise<MarketingLogs> {
+  const [seo, content] = await Promise.all([isOn('marketing-seo', companyId), isOn('marketing-content', companyId)])
+  return { seo, content }
+}
+
 /** Has the user submitted today for their department/sub-department? */
-async function submittedToday(userId: string, dept?: string | null, sub?: string | null): Promise<boolean> {
+async function submittedToday(userId: string, mk: MarketingLogs, dept?: string | null, sub?: string | null): Promise<boolean> {
   const date = dbDateFromString(companyToday())
   const key = { userId_date: { userId, date } }
+  if (dept === 'MARKETING' && !hasDailyForm(dept, sub, mk)) return true
   if (dept === 'ITAD') return !!(await prisma.itadDailyEntry.findUnique({ where: key }))
   if (dept === 'LEAD_GEN') return !!(await prisma.leadGenDailyEntry.findUnique({ where: key }))
   if (dept === 'MARKETING' && sub === 'seo') return !!(await prisma.seoDailyEntry.findUnique({ where: key }))
@@ -50,8 +63,8 @@ async function submittedToday(userId: string, dept?: string | null, sub?: string
 }
 
 /** Does this member's dept/sub have a daily form to submit? Mirrors submittedToday's coverage. */
-function hasDailyForm(dept?: string | null, sub?: string | null): boolean {
-  return dept === 'ITAD' || dept === 'LEAD_GEN' || dept === 'ECOMMERCE' || (dept === 'MARKETING' && (sub === 'seo' || sub === 'content'))
+function hasDailyForm(dept: string | null | undefined, sub: string | null | undefined, mk: MarketingLogs): boolean {
+  return dept === 'ITAD' || dept === 'LEAD_GEN' || dept === 'ECOMMERCE' || (dept === 'MARKETING' && ((sub === 'seo' && mk.seo) || (sub === 'content' && mk.content)))
 }
 
 /**
@@ -84,19 +97,20 @@ export async function getNotifications(req: AuthedRequest, res: Response): Promi
   const isLead = me.role === 'TEAM_LEAD'
   const deptType = me.department?.type
   const none = Promise.resolve(0)
+  const mk = await marketingLogs(req.user!.companyId)
   // Every check below is independent: run them together (this endpoint is polled by every open tab).
   const [mentions, needsLog, missing, unreadFeedback, unreadQa, coaching, pending, mine] = await Promise.all([
     // Delivered @mention / task notifications (unread), most recent first.
     prisma.notification.findMany({ where: { userId: me.id, readAt: null }, orderBy: { createdAt: 'desc' }, take: 20 }),
     // Member reminder: haven't logged today.
-    me.role === 'MEMBER' && dept ? submittedToday(me.id, dept, sub).then((done) => !done) : Promise.resolve(false),
+    me.role === 'MEMBER' && dept ? submittedToday(me.id, mk, dept, sub).then((done) => !done) : Promise.resolve(false),
     // TL/Admin: members who haven't submitted today.
     (isLead || me.role === 'SUPER_ADMIN') && (dept === 'ITAD' || dept === 'LEAD_GEN' || dept === 'ECOMMERCE' || me.role === 'SUPER_ADMIN')
       ? (async () => {
         const deptFilter = me.role === 'SUPER_ADMIN' ? {} : { departmentId: me.departmentId ?? '__none__' }
         const members = await prisma.user.findMany({ where: { role: 'MEMBER', isActive: true, ...deptFilter }, select: { id: true, department: { select: { type: true } }, subDepartment: { select: { slug: true } } } })
         const submitted = await submittedTodayIds(members.map((m) => m.id))
-        return members.filter((m) => hasDailyForm(m.department?.type, m.subDepartment?.slug) && !submitted.has(m.id)).length
+        return members.filter((m) => hasDailyForm(m.department?.type, m.subDepartment?.slug, mk) && !submitted.has(m.id)).length
       })()
       : none,
     // Unread feedback (members receiving and leads getting replies).
@@ -171,9 +185,10 @@ export async function getNotSubmitted(req: AuthedRequest, res: Response): Promis
 
   // Bucket missing members by department.
   const submitted = await submittedTodayIds(members.map((m) => m.id))
+  const mk = await marketingLogs(req.user!.companyId)
   const byDept = new Map<string, { department: string; label: string; members: { id: string; name: string; email: string; subDepartment: string | null }[] }>()
   for (const m of members) {
-    if (!hasDailyForm(m.department?.type, m.subDepartment?.slug) || submitted.has(m.id)) continue
+    if (!hasDailyForm(m.department?.type, m.subDepartment?.slug, mk) || submitted.has(m.id)) continue
     const type = m.department?.type ?? 'UNASSIGNED'
     if (!byDept.has(type)) byDept.set(type, { department: type, label: DEPT_LABEL[type] ?? 'Unassigned', members: [] })
     byDept.get(type)!.members.push({ id: m.id, name: m.name, email: m.email, subDepartment: m.subDepartment?.name ?? null })

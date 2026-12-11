@@ -33,6 +33,7 @@ import { searchRouter } from './routes/search'
 import { docsRouter } from './routes/docs'
 import { inventoryRouter } from './routes/inventory'
 import { projectsRouter } from './routes/projects'
+import { socialRouter } from './routes/social'
 import { chatRouter } from './routes/chat'
 import { meetingsRouter } from './routes/meetings'
 import { avatarsRouter } from './routes/avatars'
@@ -86,6 +87,7 @@ export const API_MOUNTS: [string, Router][] = [
   ['/api/financials', financialsRouter],
   ['/api/inventory', inventoryRouter],
   ['/api/projects', projectsRouter],
+  ['/api/social', socialRouter],
   ['/api/chat', chatRouter],
   ['/api/meetings', meetingsRouter],
   ['/api/avatars', avatarsRouter],

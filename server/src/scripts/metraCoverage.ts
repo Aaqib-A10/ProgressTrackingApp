@@ -62,6 +62,8 @@ const OWN_TOOL: Record<string, string> = {
 /** Read routes that are not data to ask about: files, pickers, settings and the app's own machinery. Each with its reason. */
 const NOT_DATA: Record<string, string> = {
   '/api/health': 'a ping that says the server is up',
+  '/api/social/people': "the people picker of a social project's team",
+  '/api/social/assets/:id/file': "a creative file of a social post, to look at or download; social.post names a post's files",
   '/api/live': 'the quiet connection of an open tab (it carries only "something is new", never a record)',
   '/api/dialer/settings': 'settings of the Lead Dialer',
   '/api/dialer/prefs': "a person's own Lead Dialer settings",
@@ -358,6 +360,13 @@ async function main() {
         'leads.contacts': [{ item: MORE_TRUTH.business }],
         'projects.ticket_history': ticket ? [{ item: ticket.code }] : [],
         'marketing.social_compare': brand ? [{ item: brand.name }] : [],
+        // With one project named, so the list of projects it is looked up in is really read.
+        'social.posts': [{ item: MORE_TRUTH.social.project }],
+        'social.growth': [{ item: MORE_TRUTH.social.project }],
+        'social.work': [{ item: MORE_TRUTH.social.project }],
+        'social.project': [{ item: MORE_TRUTH.social.project }],
+        'social.post': [{ item: MORE_TRUTH.social.posts[0].title }],
+        'social.counts': [{ item: `Instagram ${MORE_TRUTH.social.accounts[0].handle}` }],
         'qa.evaluation': evaluated ? [{ item: evaluated.agent.name }] : [],
       }
       for (const name of ACCOUNTS) {

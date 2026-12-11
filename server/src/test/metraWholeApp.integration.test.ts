@@ -6,7 +6,7 @@ import { setAuditBaseUrl } from '../lib/health/audit'
 import { setCompanyFlag, resetFlagCache } from '../lib/flags'
 import { HOME_COMPANY_ID } from '../lib/company'
 import { runAsCompany } from '../lib/tenancy'
-import { companyTz } from '../lib/time'
+import { companyTz, companyToday } from '../lib/time'
 import { askerOf, forgetAsker } from '../lib/metra/access'
 import { readData, readable } from '../lib/metra/catalog'
 import { seedMore, MORE_FLAGS, MORE_TRUTH as M } from '../scripts/metraSeedMore'
@@ -35,6 +35,8 @@ beforeAll(async () => {
   setAuditBaseUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
   await setCompanyFlag('metra', HOME_COMPANY_ID, true, 'test')
   await switches(true)
+  // The social project of the seed is made under the Marketing department.
+  await inCompany(() => prisma.department.create({ data: { type: 'MARKETING', name: 'Marketing' } }))
   // The Lead Gen lead manages the business and leads the form's department; the Lead Gen member is the rep.
   await inCompany(() => seedMore(prisma as never, { admin: w.superAdmin, manager: w.leadgenLead, rep: w.leadgenMember, dialer: w.itadMember }, companyTz()))
 }, 120_000)
@@ -139,6 +141,103 @@ describe('Metra reads the rest of the app as the person', () => {
     expect(await read(w.itadLead, 'dialer.imports')).toContain(M.importFile)
     expect(await offered(w.leadgenMember)).not.toContain('dialer.imports')
     expect(await read(w.leadgenMember, 'dialer.imports')).not.toContain(M.importFile)
+  })
+
+  it('the Social workspace: whoever runs a project reads everyone in it, its designer their own work, a person outside nothing', async () => {
+    const S = M.social
+    const every = ['social.counts', 'social.growth', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.work']
+    // The Lead Gen lead runs the project, the Lead Gen member is its designer, the Super Admin runs every project.
+    for (const u of [w.superAdmin, w.leadgenLead, w.leadgenMember]) expect((await offered(u)).filter((k) => k.startsWith('social.')).sort()).toEqual(every)
+    for (const u of [w.itadMember, w.inventoryLead]) {
+      expect((await offered(u)).filter((k) => k.startsWith('social.'))).toEqual([])
+      for (const what of every) {
+        const text = await read(u, what)
+        expect(text, what).not.toContain(S.project)
+        for (const p of S.posts) expect(text, `${what}: ${p.title}`).not.toContain(p.title)
+      }
+    }
+
+    // The projects page: the same gain as the Growth screen, the posts per stage, and what waits for the person.
+    const home = await read(w.leadgenLead, 'social.projects')
+    expect(home).toContain(S.project)
+    expect(home).toContain(`followers gained +${S.gainedMonth}`)
+    expect(home).toContain('followers now 1,605')
+    expect(await read(w.superAdmin, 'social.projects')).toContain(`Waiting for`)
+    expect(await read(w.superAdmin, 'social.projects')).toContain(`"${S.posts[1].title}" (${S.project}, to approve)`)
+    expect(await read(w.leadgenMember, 'social.projects')).toContain(`"${S.posts[2].title}" (${S.project}, to design)`)
+
+    // Growth: the last 30 days unless dates are given; the last 7 days when they are.
+    const month = await read(w.leadgenLead, 'social.growth')
+    expect(month).toContain(`In total: followers gained +${S.gainedMonth}`)
+    expect(month).toContain('counted on 2 of 2 accounts; followers now 1,605')
+    expect(month).toContain('measured from its first count')
+    const today = companyToday()
+    const back = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10)
+    const week = await read(w.leadgenLead, 'social.growth', { from: back(6), to: today })
+    expect(week).toContain(`From ${back(6)} to ${today} (7 days)`)
+    expect(week).toContain(`In total: followers gained +${S.gainedWeek}`)
+    expect(week).toContain('1,040 on ' + back(7))
+    // The designer reads the same accounts (growth is the project's, not a person's).
+    expect(await read(w.leadgenMember, 'social.growth', { item: S.project })).toContain(`In total: followers gained +${S.gainedMonth}`)
+    expect(await read(w.leadgenLead, 'social.growth', { item: 'No such project' })).toContain('Nothing here: no social project')
+    // A network or an account where a project was expected (models pass "Instagram" as the item): those accounts only.
+    const insta = await read(w.leadgenLead, 'social.growth', { item: 'Instagram', from: back(6), to: today })
+    expect(insta).toContain(`The account that fits "instagram": followers gained +${S.instagramWeek}; followers now 1,125.`)
+    expect(insta).toContain(`Every account: followers gained +${S.gainedWeek}`)
+    expect(insta).not.toContain('LinkedIn Metra Check Co')
+    expect(await read(w.leadgenLead, 'social.growth', { item: `${S.project} linkedin` })).toContain(`The account that fits "linkedin": followers gained ${S.linkedinMonth}; followers now 480.`)
+    // Every count of one account.
+    const counts = await read(w.leadgenLead, 'social.counts', { item: 'Instagram @metracheck' })
+    for (const n of ['940', '1040', '1090', '1125']) expect(counts.replace(/,/g, ''), n).toContain(n)
+    expect(await read(w.leadgenLead, 'social.counts')).toContain('Say which account')
+
+    // The posts, and the conditions people ask for.
+    const posts = await read(w.leadgenLead, 'social.posts')
+    for (const p of S.posts) expect(posts, p.title).toContain(p.title)
+    const waiting = await read(w.leadgenLead, 'social.posts', { only: 'waiting for approval' })
+    expect(waiting).toContain(S.posts[1].title)
+    expect(waiting).not.toContain(S.posts[2].title)
+    const designing = await read(w.leadgenMember, 'social.posts', { person: 'me', only: 'with the designer' })
+    expect(designing).toContain(S.posts[2].title)
+    expect(designing).not.toContain(S.posts[3].title)
+    // Between two days: what was planned or published in them (the draft has no day).
+    const lately = await read(w.leadgenLead, 'social.posts', { from: back(2), to: today })
+    expect(lately).toContain(S.posts[0].title)
+    expect(lately).not.toContain(S.posts[3].title)
+
+    // The numbers typed for a published post are in the list; a title given as the item narrows the list to that post.
+    expect(posts).toContain(S.reach.toLocaleString('en-US'))
+    const byTitle = await read(w.leadgenLead, 'social.posts', { item: S.posts[0].title })
+    expect(byTitle).toContain(S.posts[0].title)
+    expect(byTitle).toContain(String(S.likes))
+    expect(byTitle).not.toContain(S.posts[1].title)
+    expect(await read(w.leadgenLead, 'social.posts', { item: 'No such thing at all' })).toContain('Nothing here: no social project and no post')
+    // A person where a project was expected.
+    const hers = await read(w.leadgenLead, 'social.work', { item: 'Test LeadGen Member' })
+    expect(hers).toContain('LeadGen Member')
+    // One post in full: its words, its numbers, its creative, its comments and its history.
+    const one = await read(w.leadgenLead, 'social.post', { item: S.posts[0].title })
+    for (const part of ['Published', 'Think deleting a file is enough? Swipe.', `reach ${S.reach.toLocaleString('en-US')}`, `likes ${S.likes}`, 'myths-slide-1.png', 'Good to go.', 'sent for approval', 'design ready']) expect(one, part).toContain(part)
+    expect(await read(w.leadgenLead, 'social.post')).toContain('Say which post')
+
+    // One project: its team with their jobs, its accounts and its pillars.
+    const project = await read(w.leadgenLead, 'social.project', { item: S.project })
+    for (const part of ['Designer', 'Runs the project', 'Instagram @metracheck', 'LinkedIn Metra Check Co', 'Education (4 posts)']) expect(project, part).toContain(part)
+
+    // Work: whoever runs the project sees everyone; the designer their own numbers.
+    const W = S.work
+    const all = await read(w.leadgenLead, 'social.work')
+    expect(all).toContain('Everyone in these projects.')
+    expect(all).toContain(`In total: posts written ${W.written}, handed to a designer ${W.briefs}, designs delivered ${W.designs} (100% of those with a due date on time), sent for approval ${W.sent}, reviews done ${W.reviews}, sent back 0, approved ${W.approved}, published ${W.published}`)
+    const own = await read(w.leadgenMember, 'social.work')
+    expect(own).toContain('runs no social project, so these are their own numbers only')
+    expect(own).toContain(`In total: posts written 0, handed to a designer 0, designs delivered ${W.designs}`)
+
+    // Switched off: nobody is offered it, and nothing of it is read.
+    await switches(false, ['social-studio'])
+    expect((await offered(w.superAdmin)).filter((k) => k.startsWith('social.'))).toEqual([])
+    expect(await read(w.leadgenLead, 'social.growth')).not.toContain(S.project)
+    await switches(true, ['social-studio'])
   })
 
   it('what only leads see stays with leads: the register, a profile, the trend screens and the tags', async () => {

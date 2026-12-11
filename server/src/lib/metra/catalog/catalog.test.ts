@@ -198,7 +198,7 @@ describe('the catalog', () => {
     expect(keys(asker('MEMBER', ['MARKETING']))).toEqual(expect.arrayContaining(['marketing.tasks', 'marketing.blogs', 'marketing.ads', 'marketing.brands']))
     // The Super Admin reads every data set, once the parts behind a switch (Lead Management, Daily Report, Lead Dialer,
     // and the plan 2026-11 modules: requests, people records, quotes and invoices, the report builder, project extras) are on.
-    const everySwitch = ['leads', 'on:requests', 'on:people-records', 'on:sales-docs', 'on:report-builder', 'on:project-extras']
+    const everySwitch = ['leads', 'social', 'on:requests', 'on:people-records', 'on:sales-docs', 'on:report-builder', 'on:project-extras']
     expect(keys({ ...admin, principals: new Set(everySwitch), sources: new Set(['LEAD', 'REPORT_ENTRY', 'DIALER_LEAD']) }).length).toBe(ENTRIES.filter((e) => e.load && e.table).length)
     // With those modules off (as for 99 Technologies), none of their data sets is offered, to anyone.
     expect(keys({ ...admin, principals: new Set(['leads']), sources: new Set(['LEAD', 'REPORT_ENTRY', 'DIALER_LEAD']) }).filter((k) => /^(requests\.|leave\.balance|people\.records|sales\.|projects\.time|reports\.saved)/.test(k))).toEqual([])
@@ -337,6 +337,25 @@ describe('screens read as they come, and the rest of the app (the full audit of 
     expect(has(asker('QA_LEAD' as Asker['role'], []), 'qa.people')).toBe(true)
     expect(has(asker('QA' as Asker['role'], []), 'qa.scorecard')).toBe(true)
     expect(has(member, 'qa.scorecard')).toBe(false)
+  })
+
+  it('the Social workspace is offered to the people who have a place in it (the social team, the leads, anyone in a social project), with its switch on', () => {
+    const social = (a: Asker) => readable(a).filter((e) => e.key.startsWith('social.')).map((e) => e.key).sort()
+    const every = ['social.counts', 'social.growth', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.work']
+    // Being in Marketing is not enough, and neither is being the Super Admin while the switch is off: the label is what counts.
+    expect(social(asker('MEMBER', ['MARKETING']))).toEqual([])
+    expect(social(asker('SUPER_ADMIN', []))).toEqual([])
+    // A designer from another department who was added to a project.
+    const designer = asker('MEMBER', ['ITAD'])
+    expect(social({ ...designer, principals: new Set([...designer.principals, 'social']) })).toEqual(every)
+    // Their own team's screens: the lists, the growth and the work are always in their guide; one project, one post and one account come when asked.
+    const inIt = { ...asker('MEMBER', ['MARKETING']), principals: new Set(['social']) }
+    const guide = guideFor(inIt).join('\n')
+    for (const k of ['social.projects', 'social.posts', 'social.growth', 'social.work']) expect(guide, k).toContain(k)
+    expect(pick(inIt, 'how many followers did we gain last week')[0]?.key).toBe('social.growth')
+    expect(pick(inIt, 'how much work did the social team do last week').map((e) => e.key)).toContain('social.work')
+    expect(pick(inIt, 'which posts are waiting for approval').map((e) => e.key)).toContain('social.posts')
+    expect(pick(inIt, 'kitne followers barhe is mahine').map((e) => e.key)).toContain('social.growth')
   })
 
   it('every entry points to a real screen address and no two entries share a name', () => {

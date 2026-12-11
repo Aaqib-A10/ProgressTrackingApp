@@ -16,7 +16,7 @@ export const AREA_APP: Record<string, string[]> = {
   itad: ['/app/itad'],
   dialer: ['/app/itad/dialer'],
   leadgen: ['/app/leadgen'],
-  marketing: ['/app/marketing'],
+  marketing: ['/app/marketing', '/app/social'],
   ecommerce: ['/app/ecommerce'],
   inventory: ['/app/inventory'],
   qa: ['/app/qa'],

@@ -15,8 +15,16 @@ export async function personBlocks(u: Person): Promise<string[] | null> {
   const layout = readLayout(u.department.layout)
   if (!layout) return null
   if (!(await isOn('department-studio', u.companyId))) return null
-  return layout[menuOf(u.role)]
+  const blocks = layout[menuOf(u.role)]
+  // A department menu made before the Social workspace: where it had the old social screens, it has the new ones.
+  if (blocks.some((k) => OLD_SOCIAL.includes(k)) && (await isOn('social-studio', u.companyId))) {
+    return [...blocks, ...NEW_SOCIAL.filter((k) => !blocks.includes(k))]
+  }
+  return blocks
 }
+
+const OLD_SOCIAL = ['mkt-planner', 'mkt-social-monthly', 'mkt-social-analytics']
+const NEW_SOCIAL = ['social-projects', 'social-calendar', 'social-growth', 'social-work']
 
 /** The cards on a person's dashboard (part B), or null for the dashboard of their department's kind. */
 export async function personDashboard(u: Person): Promise<DashCard[] | null> {

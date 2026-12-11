@@ -162,6 +162,9 @@ export function Sidebar({ user, onNavigate }: { user: CurrentUser; onNavigate?: 
           <li key={item.to}>
             <NavLink
               to={item.to}
+              // "Social Projects" (/app/social) is not the open page on "Growth" (/app/social/growth): when a
+              // longer link of the same list is open, this one lights up only on its own address.
+              end={items.some((s) => s.to !== item.to && s.to.startsWith(`${item.to}/`) && (location.pathname === s.to || location.pathname.startsWith(`${s.to}/`)))}
               onClick={() => { setQuery(''); onNavigate?.() }}
               className={({ isActive }) =>
                 cn(

@@ -92,6 +92,15 @@ export function RequireFlag({ flag, children }: { flag: string; children: ReactN
   return <>{children}</>
 }
 
+/** A screen that another one replaced: while this switch is on, its address leads to the new screen. */
+export function MovedWhenOn({ flag, to, children }: { flag: string; to: string; children: ReactNode }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => { void refreshFlags().finally(() => setReady(true)) }, [])
+  if (!ready) return null
+  if (flagOn(flag)) return <Navigate to={to} replace />
+  return <>{children}</>
+}
+
 /** Only for people with this power (Company settings, Holidays…; Phase 1, step 4). */
 export function RequirePower({ power, children }: { power: string; children: ReactNode }) {
   const { user } = useAuth()

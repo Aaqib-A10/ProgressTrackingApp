@@ -17,7 +17,7 @@ export const SECTIONS: Section[] = [
   { key: 'itad-docs', kind: 'ITAD', label: 'Docs & links', description: 'Price lists, scripts and documents the team shares.', app: ['/app/itad/docs'] },
   { key: 'leadgen-log', kind: 'LEAD_GEN', label: 'Daily leads log', description: 'Leads found each day by industry, MQL and SQL.', app: ['/app/leadgen/log'] },
   { key: 'leadgen-breakdown', kind: 'LEAD_GEN', label: 'Monthly breakdown', description: 'Leads per category for each month.', app: ['/app/leadgen/breakdown'] },
-  { key: 'mkt-social', kind: 'MARKETING', label: 'Social media', description: 'Planner, monthly social reports and social analytics.', app: ['/app/marketing/planner', '/app/marketing/social'] },
+  { key: 'mkt-social', kind: 'MARKETING', label: 'Social media', description: 'Social projects, posts and their approval, the calendar, growth and team work.', app: ['/app/social', '/app/marketing/planner', '/app/marketing/social'] },
   { key: 'mkt-content', kind: 'MARKETING', label: 'Content', description: 'Master plan, content daily log, blogs and the content board.', app: ['/app/marketing/plan', '/app/marketing/content', '/app/marketing/blogs'] },
   { key: 'mkt-seo', kind: 'MARKETING', label: 'SEO', description: 'SEO daily log and search terms.', app: ['/app/marketing/seo'] },
   { key: 'mkt-ads', kind: 'MARKETING', label: 'Ads campaigns', description: 'Paid campaigns, spend and results.', app: ['/app/marketing/ads'] },

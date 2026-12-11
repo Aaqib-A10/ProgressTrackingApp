@@ -42,9 +42,11 @@ describe("99 Technologies' menus", () => {
     const now: Record<string, string[]> = {}
     // As 99 Technologies has its switches: the Company settings page starts off for them.
     // Notes (Nov 2026) is new for everyone: the frozen menus are the ones from before it.
+    // The Social workspace (Dec 2026) took the place of the Marketing menu: with its switch off, and the Content, SEO,
+    // Ads and Email parts on (not listed: on), the Marketing menu is the frozen one.
     // Requests, People, Quotes and invoices, Report builder and Import (plan 2026-11) start switched off for
     // 99 Technologies (migration 20261122130000_business_switches), so their menus stay as they were.
-    setFlags({ 'company-settings': false, 'daily-report': false, 'lead-management': false, cmr: false, notes: false, requests: false, 'people-records': false, 'sales-docs': false, 'report-builder': false, 'data-import': false, 'project-extras': false, 'metra-proactive': false, 'live-updates': false })
+    setFlags({ 'company-settings': false, 'daily-report': false, 'lead-management': false, cmr: false, notes: false, requests: false, 'people-records': false, 'sales-docs': false, 'report-builder': false, 'data-import': false, 'project-extras': false, 'metra-proactive': false, 'live-updates': false, 'social-studio': false })
     for (const u of people()) now[key(u)] = menu(filterNav({ ...u, permissions: powers(u) }))
     if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(now, null, 1))
     const before = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string[]>
@@ -79,6 +81,47 @@ describe('the Company settings page', () => {
   it("another company's Super Admin does not see System Health", () => {
     const sa = { role: 'SUPER_ADMIN', department: null, subDepartment: null, email: 'e@x.example', isDeveloper: true, permissions: [], company: { id: 'other-co' } }
     expect(menu(filterNav(sa as unknown as U))).not.toContain('/app/admin/health')
+  })
+})
+
+describe('the Marketing menu with the Social workspace (Dec 2026)', () => {
+  const OFF = { 'marketing-ads': false, 'marketing-email': false, 'marketing-content': false, 'marketing-seo': false }
+  const SOCIAL = ['/app/social', '/app/social/calendar', '/app/social/growth', '/app/social/work']
+  const mk = (role: U['role'], subDepartment: string | null, department: U['department'] = 'MARKETING'): U => ({ role, department, subDepartment, email: 's@x.example', isDeveloper: false })
+  const marketing = (u: U, more: Record<string, unknown> = {}) => menu(filterNav({ ...u, permissions: [], ...more } as U)).map((p) => p.slice(p.indexOf('/app'))).filter((p) => p.startsWith('/app/social') || p.startsWith('/app/marketing'))
+
+  it('is the four social screens and nothing else, for the social team, Marketing leads and the Super Admin', () => {
+    setFlags({ 'social-studio': true, ...OFF })
+    expect(marketing(mk('MEMBER', 'social'))).toEqual(SOCIAL)
+    expect(marketing(mk('TEAM_LEAD', 'content'))).toEqual(SOCIAL)
+    expect(marketing(mk('SUPER_ADMIN', null, null))).toEqual(SOCIAL)
+    // Someone of Content or SEO who is in no social project has no Marketing screens left in the menu.
+    expect(marketing(mk('MEMBER', 'content'))).toEqual([])
+    expect(marketing(mk('MEMBER', 'seo'))).toEqual([])
+    expect(filterNav({ ...mk('MEMBER', 'content'), permissions: [] }).some((g) => (g as { title?: string }).title === 'Marketing')).toBe(false)
+  })
+
+  it('opens for anyone who is in a social project, whatever their department or its own menu', () => {
+    setFlags({ 'social-studio': true, ...OFF })
+    const designer = mk('MEMBER', null, 'ITAD')
+    expect(marketing(designer)).toEqual([])
+    expect(marketing(designer, { socialMember: true })).toEqual(SOCIAL)
+    expect(marketing(mk('MEMBER', 'content'), { socialMember: true })).toEqual(SOCIAL)
+    // A department with its own menu (Department Studio) that has no social block in it.
+    expect(marketing(designer, { socialMember: true, blocks: ['dashboard', 'itad-dialer'] })).toEqual(SOCIAL)
+    expect(marketing(designer, { blocks: ['dashboard', 'itad-dialer'] })).toEqual([])
+    // Not when Marketing is switched off for their company role.
+    expect(marketing(designer, { socialMember: true, areasOff: ['marketing'] })).toEqual([])
+  })
+
+  it('each part that left the menu comes back with its own switch, and the old menu with the workspace off', () => {
+    setFlags({ 'social-studio': true, ...OFF, 'marketing-ads': true })
+    expect(marketing(mk('TEAM_LEAD', null))).toEqual([...SOCIAL, '/app/marketing/ads'])
+    setFlags({ 'social-studio': true, ...OFF, 'marketing-content': true, 'marketing-seo': true, 'marketing-email': true })
+    expect(marketing(mk('TEAM_LEAD', null))).toEqual([...SOCIAL, '/app/marketing/plan', '/app/marketing/content/log', '/app/marketing/blogs', '/app/marketing/content', '/app/marketing/seo', '/app/marketing/email'])
+    setFlags({ 'social-studio': false, ...OFF })
+    expect(marketing(mk('TEAM_LEAD', null))).toEqual(['/app/marketing/team', '/app/marketing/analytics', '/app/marketing/brands', '/app/marketing/profiles', '/app/marketing/planner', '/app/marketing/social/monthly', '/app/marketing/social/analytics'])
+    setFlags({})
   })
 })
 

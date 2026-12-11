@@ -36,6 +36,11 @@ const ICON: Record<string, JSX.Element> = {
   FILE_ASSIGNED: <FolderOpen size={16} className="text-primary-ink" />,
   FILE_CHANGED: <AlertTriangle size={16} className="text-warning-ink" />,
   FILE_COMMENT: <MessageSquare size={16} className="text-primary-ink" />,
+  SOCIAL_POST_ASSIGNED: <ClipboardList size={16} className="text-primary-ink" />,
+  SOCIAL_REVIEW_REQUESTED: <ClipboardCheck size={16} className="text-warning-ink" />,
+  SOCIAL_REVIEWED: <CheckCircle2 size={16} className="text-success-ink" />,
+  SOCIAL_POST_UPDATE: <CalendarClock size={16} className="text-primary-ink" />,
+  SOCIAL_COMMENT: <MessageSquare size={16} className="text-primary-ink" />,
 }
 
 type Tab = 'all' | NotifyCategory

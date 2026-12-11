@@ -111,6 +111,11 @@ export const BLOCKS: Block[] = [
   { key: 'inv-requests', label: 'Requests', group: 'inventory', kinds: ['INVENTORY'], description: 'People ask for items; the team hands them out.', app: ['/app/inventory/requests'], api: ['/api/inventory/movements', '/api/inventory/requests'] },
   { key: 'inv-team', label: 'Team', group: 'inventory', kinds: ['INVENTORY'], leadOnly: true, description: 'Who has what.', app: ['/app/inventory/team'] },
   // Marketing
+  // The Social workspace. No api here: the server checks project by project who is in (a designer of another department is a member).
+  { key: 'social-projects', label: 'Social Projects', group: 'marketing', kinds: ['MARKETING'], description: 'Social projects: posts from the writer to the designer to the approver and out.', app: ['/app/social'] },
+  { key: 'social-calendar', label: 'Social Calendar', group: 'marketing', kinds: ['MARKETING'], description: 'Every planned and published post, by day.', app: ['/app/social/calendar'] },
+  { key: 'social-growth', label: 'Growth', group: 'marketing', kinds: ['MARKETING'], description: 'How much each social account grew in any period.', app: ['/app/social/growth'] },
+  { key: 'social-work', label: 'Team Work', group: 'marketing', kinds: ['MARKETING'], description: 'Who did how much on the social posts.', app: ['/app/social/work'] },
   { key: 'mkt-team', label: 'Team', group: 'marketing', kinds: ['MARKETING'], leadOnly: true, description: "The team's work by discipline.", app: ['/app/marketing/team'] },
   { key: 'mkt-analytics', label: 'Analytics', group: 'marketing', kinds: ['MARKETING'], leadOnly: true, description: 'Marketing numbers over time.', app: ['/app/marketing/analytics'] },
   { key: 'mkt-brands', label: 'Brands', group: 'marketing', kinds: ['MARKETING'], leadOnly: true, description: 'Your brands.', app: ['/app/marketing/brands'], api: ['/api/marketing/brands'] },

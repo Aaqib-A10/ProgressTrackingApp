@@ -4,6 +4,7 @@ import { DepartmentType, Prisma, type Role } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import { activeProvider } from '../lib/billing/providers'
 import { leadsCmrOf, leadsHeadOnlyOf, leadsRoleOf } from '../lib/leads/access'
+import { isSocialMember } from '../lib/social/access'
 import { syncCmrMembers } from '../lib/leads/members'
 import { companySectionsOff } from '../lib/sectionsOff'
 import { personBlocks, personDashboard } from '../lib/personBlocks'
@@ -128,6 +129,8 @@ async function publicUser(userId: string) {
     leadsCmr: await leadsCmrOf(user.id, user.role === 'SUPER_ADMIN'),
     // The head of a business who works no leads (Jesse): home is the Lead Dashboard; a lead opens with the Decide button.
     leadsHead: user.role !== 'SUPER_ADMIN' && (await leadsHeadOnlyOf(user.id)),
+    // The Social workspace: in at least one social project (a designer of another department sees the Marketing screens for it).
+    socialMember: await isSocialMember(user.id, user.companyId).catch(() => false),
   }
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ClipboardList, ClipboardCheck, ArrowRight, MessageSquare, LineChart } from 'lucide-react'
 import { canOpen } from '../../lib/access'
+import { flagOn } from '../../lib/flags'
 import { useAuth } from '../../lib/auth'
 import { ROLE_LABEL, type CurrentUser } from '../../lib/types'
 import { Card } from '../../components/ui/Card'
@@ -24,10 +25,11 @@ export function logPath(user: CurrentUser): string | null {
     case 'ECOMMERCE':
       return '/app/ecommerce/log'
     case 'MARKETING':
-      if (user.subDepartment === 'seo') return '/app/marketing/seo'
+      // The SEO and Content daily logs show only while that part of Marketing is switched on.
+      if (user.subDepartment === 'seo') return flagOn('marketing-seo') ? '/app/marketing/seo' : null
       // Social, Ads and Email have no daily log (Social works in the planner and monthly reports).
       if (user.subDepartment === 'social' || user.subDepartment === 'ads' || user.subDepartment === 'email') return null
-      return '/app/marketing/content/log'
+      return flagOn('marketing-content') ? '/app/marketing/content/log' : null
     default:
       return null
   }

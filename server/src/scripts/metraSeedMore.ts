@@ -5,7 +5,8 @@ import type { PrismaClient } from '@prisma/client'
  * Test rows for the parts of Metriq the test company does not use by itself: Lead Management (a business with its
  * people, leads, follow-up tasks and calls, and a second one with the review flow, a lead waiting for the head and a
  * rep's daily report), one Daily Report form with a few days of reports, one Lead Dialer
- * import and one custom block with three records. Used by `npm run metra:coverage` and `npm run metra:check`, on a database on this computer only (both
+ * import, one custom block with three records, and one social project (two accounts with their counts, four posts at
+ * different steps, and what happened to them). Used by `npm run metra:coverage` and `npm run metra:check`, on a database on this computer only (both
  * scripts refuse any other). Every row carries the METRA-CHECK mark and `clearMore` takes exactly those out again.
  *
  * Call inside runAsCompany(the test company).
@@ -15,7 +16,7 @@ export const MORE_MARK = 'METRA-CHECK'
 const FORM_KEY = 'metra-check-freight'
 
 /** The switches these parts sit behind. The scripts turn them on for the test company while they run. */
-export const MORE_FLAGS = ['lead-management', 'deal-board', 'cmr', 'daily-report', 'department-studio', 'requests', 'people-records', 'sales-docs', 'report-builder', 'project-extras'] as const
+export const MORE_FLAGS = ['lead-management', 'deal-board', 'cmr', 'daily-report', 'department-studio', 'requests', 'people-records', 'sales-docs', 'report-builder', 'project-extras', 'social-studio'] as const
 
 export const MORE_TRUTH = {
   business: `${MORE_MARK} Freight`,
@@ -65,6 +66,28 @@ export const MORE_TRUTH = {
     { kind: 'INVOICE', number: 'INV-9001', customer: `${MORE_MARK} Harlow Exports`, total: 1750, status: 'SENT' },
     { kind: 'INVOICE', number: 'INV-9002', customer: `${MORE_MARK} Corvid Supplies`, total: 620, status: 'PAID' },
   ],
+  /**
+   * One social project (made only where the company has a Marketing department): `manager` runs it and writes the
+   * posts, `rep` is its designer, `admin` approves. Counts are [days back, followers].
+   */
+  social: {
+    project: `${MORE_MARK} Social`,
+    accounts: [
+      { platform: 'INSTAGRAM', handle: '@metracheck', counts: [[21, 940], [7, 1040], [3, 1090], [0, 1125]] },
+      { platform: 'LINKEDIN', handle: 'Metra Check Co', counts: [[21, 500], [0, 480]] },
+    ],
+    /** Today's counts together; the last 7 days (1,040 to 1,125 and 500 to 480); the last 30 (from the first counts: 940 to 1,125 and 500 to 480). */
+    followers: 1605, gainedWeek: 65, instagramWeek: 85, gainedMonth: 165, instagramMonth: 185, linkedinMonth: -20,
+    posts: [
+      { title: 'Five myths about data destruction', stage: 'PUBLISHED', format: 'CAROUSEL' },
+      { title: 'Holiday opening hours', stage: 'REVIEW', format: 'IMAGE' },
+      { title: 'Warehouse tour reel', stage: 'DESIGN', format: 'REEL' },
+      { title: 'Customer story Northline', stage: 'DRAFT', format: 'IMAGE' },
+    ],
+    /** What the events add up to in the last 30 days. */
+    work: { written: 4, briefs: 2, designs: 1, sent: 2, reviews: 1, approved: 1, published: 1 },
+    reach: 4200, likes: 310,
+  },
 }
 
 export async function clearMore(prisma: PrismaClient): Promise<number> {
@@ -76,6 +99,7 @@ export async function clearMore(prisma: PrismaClient): Promise<number> {
   n += (await prisma.reportForm.deleteMany({ where: { name: { startsWith: MORE_MARK } } })).count
   n += (await prisma.dialerImport.deleteMany({ where: { fileName: { startsWith: MORE_MARK } } })).count
   n += (await prisma.customBlock.deleteMany({ where: { name: { startsWith: MORE_MARK } } })).count // its records go with it
+  n += (await prisma.brand.deleteMany({ where: { name: { startsWith: MORE_MARK } } })).count // the social project: its accounts, counts, team and posts go with it
   return n
 }
 
@@ -156,5 +180,65 @@ export async function seedMore(prisma: PrismaClient, p: { admin: Who; manager: W
         lines: { create: [{ position: 0, description: 'Freight handling', quantity: 1, unitPrice: d.total }] },
       },
     })
+  }
+
+  // ---- the Social workspace: one project, where the company has a Marketing department
+  const mkt = await prisma.department.findFirst({ where: { type: 'MARKETING' }, select: { id: true } })
+  if (mkt) {
+    const S = MORE_TRUTH.social
+    const brand = await prisma.brand.create({
+      data: {
+        departmentId: mkt.id, name: S.project, slug: 'metra-check-social', about: 'Test project for Metra', color: 'teal', ownerId: p.manager.id,
+        socialMembers: { create: [{ userId: p.manager.id, role: 'MANAGER', job: 'SOCIAL', addedById: p.admin.id }, { userId: p.rep.id, role: 'MEMBER', job: 'DESIGN', addedById: p.manager.id }] },
+        socialPillars: { create: [{ name: 'Education', color: 'green', position: 0 }] },
+      },
+      include: { socialPillars: true },
+    })
+    const accountId = new Map<string, string>()
+    for (const a of S.accounts) {
+      const made = await prisma.brandProfile.create({ data: { brandId: brand.id, platform: a.platform as never, handle: a.handle } })
+      accountId.set(a.platform, made.id)
+      for (const [back, followers] of a.counts) {
+        await prisma.socialAccountStat.create({ data: { profileId: made.id, brandId: brand.id, date: new Date(`${day.minus({ days: back }).toISODate()}T00:00:00.000Z`), followers, enteredById: p.manager.id } })
+      }
+    }
+    const ig = accountId.get('INSTAGRAM')!
+    const base = { brandId: brand.id, createdById: p.manager.id, ownerId: p.manager.id, pillarId: brand.socialPillars[0].id }
+    const [live, waiting, design, draft] = S.posts
+    const event = (postId: string, postTitle: string, type: string, actorId: string, when: Date, subjectId: string | null = null, data?: object) =>
+      prisma.socialPostEvent.create({ data: { brandId: brand.id, postId, postTitle, type, actorId, subjectId, at: when, ...(data ? { data } : {}) } })
+
+    const a1 = await prisma.socialPost.create({
+      data: {
+        ...base, title: live.title, format: live.format, stage: 'PUBLISHED', caption: 'Think deleting a file is enough? Swipe.', hashtags: '#itad #recycling', position: 1,
+        brief: 'Five slides, one myth each.', designerId: p.rep.id, designDueAt: at(-4, 17), designReadyAt: at(-5, 15), round: 1,
+        sentAt: at(-4, 10), sentById: p.manager.id, approvedById: p.admin.id, approvedAt: at(-3, 10), scheduledAt: at(-1, 9), publishedAt: at(-1, 9), createdAt: at(-6, 9),
+        targets: { create: [{ profileId: ig, publishedUrl: 'https://instagram.com/p/metra-check', reach: S.reach, likes: S.likes, metricsAt: at(0, 9), metricsById: p.manager.id }] },
+        assets: { create: [{ round: 1, position: 0, name: 'myths-slide-1.png', url: 'https://example.com/myths-slide-1.png', uploadedById: p.rep.id }] },
+        comments: { create: [{ authorId: p.admin.id, body: 'Good to go.' }] },
+      },
+    })
+    await event(a1.id, live.title, 'CREATED', p.manager.id, at(-6, 9))
+    await event(a1.id, live.title, 'BRIEFED', p.manager.id, at(-6, 10), p.rep.id, { dueAt: at(-4, 17).toISOString() })
+    await event(a1.id, live.title, 'DELIVERED', p.rep.id, at(-5, 15))
+    await event(a1.id, live.title, 'SUBMITTED', p.manager.id, at(-4, 10), p.admin.id)
+    await event(a1.id, live.title, 'APPROVED', p.admin.id, at(-3, 10), p.manager.id, { direct: false })
+    await event(a1.id, live.title, 'SCHEDULED', p.manager.id, at(-3, 11))
+    await event(a1.id, live.title, 'PUBLISHED', p.manager.id, at(-1, 9))
+
+    const a2 = await prisma.socialPost.create({
+      data: { ...base, title: waiting.title, format: waiting.format, stage: 'REVIEW', caption: 'We are closed on the 25th.', position: 2, reviewerId: p.admin.id, sentAt: at(-1, 14), sentById: p.manager.id, scheduledAt: at(5, 9), createdAt: at(-3, 9), targets: { create: [{ profileId: ig }] } },
+    })
+    await event(a2.id, waiting.title, 'CREATED', p.manager.id, at(-3, 9))
+    await event(a2.id, waiting.title, 'SUBMITTED', p.manager.id, at(-1, 14), p.admin.id)
+
+    const a3 = await prisma.socialPost.create({
+      data: { ...base, title: design.title, format: design.format, stage: 'DESIGN', caption: 'A walk through the warehouse.', position: 3, brief: 'Thirty seconds, upbeat.', designerId: p.rep.id, designDueAt: at(2, 17), round: 1, createdAt: at(-2, 9), targets: { create: [{ profileId: ig }] } },
+    })
+    await event(a3.id, design.title, 'CREATED', p.manager.id, at(-2, 9))
+    await event(a3.id, design.title, 'BRIEFED', p.manager.id, at(-2, 10), p.rep.id, { dueAt: at(2, 17).toISOString() })
+
+    const a4 = await prisma.socialPost.create({ data: { ...base, title: draft.title, format: draft.format, stage: 'DRAFT', position: 4, createdAt: at(-1, 9) } })
+    await event(a4.id, draft.title, 'CREATED', p.manager.id, at(-1, 9))
   }
 }

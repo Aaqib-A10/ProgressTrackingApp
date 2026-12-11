@@ -75,6 +75,8 @@ export interface NavItem {
   power?: string
   /** Hidden while this owner switch (company-wise) is off (several: all must be on). */
   flag?: string | string[]
+  /** Hidden while this owner switch is ON: the screen the switched part takes the place of. */
+  notFlag?: string
   /** Not for 99 Technologies (e.g. Billing: they are never billed). */
   notHome?: boolean
   /** System Health: Super Admins and developers (User.isDeveloper) only. */
@@ -228,45 +230,52 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Megaphone,
     color: role('purple-vivid'),
     items: [
-      { label: 'Team', to: '/app/marketing/team', icon: Users },
-      { label: 'Analytics', to: '/app/marketing/analytics', icon: LineChart },
-      { label: 'Brands', to: '/app/marketing/brands', icon: Building2 },
-      { label: 'Profiles & Platforms', to: '/app/marketing/profiles', icon: Globe },
+      // The Social workspace (switch "social-studio", docs/PLAN-2026-12-social.md): what Marketing is now.
+      { label: 'Social Projects', to: '/app/social', icon: FolderKanban, flag: 'social-studio' },
+      { label: 'Social Calendar', to: '/app/social/calendar', icon: CalendarDays, flag: 'social-studio' },
+      { label: 'Growth', to: '/app/social/growth', icon: LineChart, flag: 'social-studio' },
+      { label: 'Team Work', to: '/app/social/work', icon: Users, flag: 'social-studio' },
+      // The screens the Social workspace takes the place of: back in the menu when its switch is off.
+      { label: 'Team', to: '/app/marketing/team', icon: Users, notFlag: 'social-studio' },
+      { label: 'Analytics', to: '/app/marketing/analytics', icon: LineChart, notFlag: 'social-studio' },
+      { label: 'Brands', to: '/app/marketing/brands', icon: Building2, notFlag: 'social-studio' },
+      { label: 'Profiles & Platforms', to: '/app/marketing/profiles', icon: Globe, notFlag: 'social-studio' },
     ],
     subgroups: [
       {
         title: 'Social Media',
         items: [
-          { label: 'Social Planner', to: '/app/marketing/planner', icon: CalendarDays },
-          { label: 'Social Reports', to: '/app/marketing/social/monthly', icon: BarChart3 },
-          { label: 'Social Analytics', to: '/app/marketing/social/analytics', icon: LineChart },
+          { label: 'Social Planner', to: '/app/marketing/planner', icon: CalendarDays, notFlag: 'social-studio' },
+          { label: 'Social Reports', to: '/app/marketing/social/monthly', icon: BarChart3, notFlag: 'social-studio' },
+          { label: 'Social Analytics', to: '/app/marketing/social/analytics', icon: LineChart, notFlag: 'social-studio' },
         ],
       },
+      // Each of these parts has its own switch, off for everyone: out of the menu, nothing lost, back with one click.
       {
         title: 'Content',
         items: [
-          { label: 'Master Plan', to: '/app/marketing/plan', icon: ListChecks },
-          { label: 'Daily Log', to: '/app/marketing/content/log', icon: PenTool },
-          { label: 'Blogs', to: '/app/marketing/blogs', icon: PenTool },
-          { label: 'Content', to: '/app/marketing/content', icon: KanbanSquare },
+          { label: 'Master Plan', to: '/app/marketing/plan', icon: ListChecks, flag: 'marketing-content' },
+          { label: 'Daily Log', to: '/app/marketing/content/log', icon: PenTool, flag: 'marketing-content' },
+          { label: 'Blogs', to: '/app/marketing/blogs', icon: PenTool, flag: 'marketing-content' },
+          { label: 'Content', to: '/app/marketing/content', icon: KanbanSquare, flag: 'marketing-content' },
         ],
       },
       {
         title: 'SEO',
         items: [
-          { label: 'Daily Log', to: '/app/marketing/seo', icon: Search },
+          { label: 'Daily Log', to: '/app/marketing/seo', icon: Search, flag: 'marketing-seo' },
         ],
       },
       {
         title: 'ADS Campaign',
         items: [
-          { label: 'Campaigns', to: '/app/marketing/ads', icon: Megaphone },
+          { label: 'Campaigns', to: '/app/marketing/ads', icon: Megaphone, flag: 'marketing-ads' },
         ],
       },
       {
         title: 'Email Marketing',
         items: [
-          { label: 'Email', to: '/app/marketing/email', icon: Mail },
+          { label: 'Email', to: '/app/marketing/email', icon: Mail, flag: 'marketing-email' },
         ],
       },
     ],
@@ -308,7 +317,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-type NavUser = Pick<CurrentUser, 'role' | 'department' | 'subDepartment' | 'email' | 'isDeveloper' | 'permissions' | 'areasOff' | 'company' | 'leadsRole' | 'leadsCmr' | 'leadsHead'> & { blocks?: string[] | null; customBlocks?: CurrentUser['customBlocks'] }
+type NavUser = Pick<CurrentUser, 'role' | 'department' | 'subDepartment' | 'email' | 'isDeveloper' | 'permissions' | 'areasOff' | 'company' | 'leadsRole' | 'leadsCmr' | 'leadsHead' | 'socialMember'> & { blocks?: string[] | null; customBlocks?: CurrentUser['customBlocks'] }
 
 /** Who sees a menu item comes from lib/access.ts (the same list that guards the pages). */
 function itemVisible(item: NavItem, u: NavUser): boolean {
@@ -316,6 +325,7 @@ function itemVisible(item: NavItem, u: NavUser): boolean {
   if (item.healthOnly) return inHomeCompany(u) && (u.role === 'SUPER_ADMIN' || !!u.isDeveloper)
   // A switched part waits for the switches, so it never shows and then vanishes.
   if (item.flag && (!flagsLoaded() || ![item.flag].flat().every(flagOn))) return false
+  if (item.notFlag && (!flagsLoaded() || flagOn(item.notFlag))) return false
   if (item.notHome && inHomeCompany(u)) return false
   if (item.leadsOnly && u.role !== 'SUPER_ADMIN' && !u.leadsRole) return false
   if (item.cmrOnly && !u.leadsCmr) return false
@@ -352,9 +362,12 @@ export function filterNav(u: NavUser): NavGroup[] {
   return crmNames(navFor(u), u)
 }
 
+/** Someone added to a social project has its screens in their menu, whatever their department's own menu holds. */
+const SOCIAL_BLOCKS = ['social-projects', 'social-calendar', 'social-growth', 'social-work']
+
 function navFor(u: NavUser): NavGroup[] {
   // Department Studio: the department has its own menu for this person's role.
-  if (u.blocks && u.role !== 'SUPER_ADMIN') return blockNav(u, u.blocks)
+  if (u.blocks && u.role !== 'SUPER_ADMIN') return blockNav(u, u.socialMember ? [...u.blocks, ...SOCIAL_BLOCKS.filter((k) => !u.blocks!.includes(k))] : u.blocks)
   if (u.company?.kind === 'PERSONAL') {
     return filterTeamNav(u).map((g) => ({ ...g, items: g.items.filter((i) => !TEAM_ONLY.has(i.to)), subgroups: g.subgroups?.map((sg) => ({ ...sg, items: sg.items.filter((i) => !TEAM_ONLY.has(i.to)) })).filter((sg) => sg.items.length) })).filter((g) => g.items.length || g.subgroups?.length)
   }
@@ -453,6 +466,7 @@ export function blockNav(u: NavUser, blocks: string[]): NavGroup[] {
     const item = navItemOfBlock(key)
     if (!b || !item) continue
     if (item.flag && (!flagsLoaded() || ![item.flag].flat().every(flagOn))) continue
+    if (item.notFlag && (!flagsLoaded() || flagOn(item.notFlag))) continue
     if (areaBlocked(u, item.to)) continue
     let g = out.find((x) => x.key === b.group)
     if (!g) { g = { key: b.group, ...navGroupOf(b.group), items: [] }; out.push(g) }

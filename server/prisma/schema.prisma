@@ -332,6 +332,16 @@ model User {
   pmDocComments          PmDocComment[]         @relation("PmDocCommentAuthor")
   pmDocImages            PmDocImage[]           @relation("PmDocImageUploader")
   pmFileEvents           PmFileEvent[]          @relation("PmFileEventActor")
+  socialMemberships      SocialMember[]         @relation("SocialMemberUser")
+  socialPostsCreated     SocialPost[]           @relation("SocialPostCreator")
+  socialPostsOwned       SocialPost[]           @relation("SocialPostOwner")
+  socialPostsToDesign    SocialPost[]           @relation("SocialPostDesigner")
+  socialPostsToReview    SocialPost[]           @relation("SocialPostReviewer")
+  socialPostsApproved    SocialPost[]           @relation("SocialPostApprover")
+  socialAssets           SocialAsset[]          @relation("SocialAssetUploader")
+  socialComments         SocialPostComment[]    @relation("SocialCommentAuthor")
+  socialEvents           SocialPostEvent[]      @relation("SocialEventActor")
+  socialStatsEntered     SocialAccountStat[]    @relation("SocialStatEnteredBy")
   pmSprintsCreated       PmSprint[]             @relation("PmSprintCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
@@ -1266,6 +1276,13 @@ enum NotificationType {
   FILE_ASSIGNED
   FILE_CHANGED
   FILE_COMMENT
+  // The Social workspace: a post handed to you (to design), sent to you for approval, approved or sent back,
+  // moved on (design ready, published), and a comment that names you.
+  SOCIAL_POST_ASSIGNED
+  SOCIAL_REVIEW_REQUESTED
+  SOCIAL_REVIEWED
+  SOCIAL_POST_UPDATE
+  SOCIAL_COMMENT
 }
 
 enum BreakType {
@@ -1356,18 +1373,26 @@ model Brand {
   gscSiteUrl       String? // Search Console property, e.g. "sc-domain:example.com" or "https://example.com/"
   ga4PropertyId    String? // GA4 property, e.g. "properties/123456789" (or the bare numeric id)
   seoSyncedAt      DateTime? // last successful GSC/GA sync
+  /// The Social workspace (plan 2026-12-social): a brand is a social project. What it is about, and its colour.
+  about            String?
+  color            String?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
-  socialStats BrandSocialMonthly[]
-  seoDaily    BrandSeoDaily[]
-  blogs       BlogPost[]
-  tasks       MarketingTask[]
-  planItems   MarketingPlanItem[]
-  adCampaigns AdCampaign[]
-  targets     Target[]
-  profiles    BrandProfile[]
-  searchTerms SearchTermPage[]
+  socialMembers      SocialMember[]
+  socialPillars      SocialPillar[]
+  socialPosts        SocialPost[]
+  socialEvents       SocialPostEvent[]
+  socialAccountStats SocialAccountStat[]
+  socialStats        BrandSocialMonthly[]
+  seoDaily           BrandSeoDaily[]
+  blogs              BlogPost[]
+  tasks              MarketingTask[]
+  planItems          MarketingPlanItem[]
+  adCampaigns        AdCampaign[]
+  targets            Target[]
+  profiles           BrandProfile[]
+  searchTerms        SearchTermPage[]
 
   @@unique([departmentId, slug])
   @@index([departmentId, isActive])
@@ -1452,6 +1477,9 @@ model BrandProfile {
   note            String?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
+
+  socialTargets SocialPostTarget[]
+  accountStats  SocialAccountStat[]
 
   @@index([brandId])
   @@index([businessSuiteId])
@@ -4324,6 +4352,14 @@ model Company {
   pmDocCommentRows         PmDocComment[]
   pmDocImageRows           PmDocImage[]
   pmFileEventRows          PmFileEvent[]
+  socialMemberRows         SocialMember[]
+  socialPillarRows         SocialPillar[]
+  socialPostRows           SocialPost[]
+  socialPostTargetRows     SocialPostTarget[]
+  socialAssetRows          SocialAsset[]
+  socialPostCommentRows    SocialPostComment[]
+  socialPostEventRows      SocialPostEvent[]
+  socialAccountStatRows    SocialAccountStat[]
   pmSprintRows             PmSprint[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
@@ -5753,5 +5789,242 @@ model OAuthToken {
   createdAt        DateTime   @default(now())
 
   @@index([grantId])
+  @@index([companyId])
+}
+
+// ---------- The Social workspace (docs/PLAN-2026-12-social.md) ----------
+// A Brand is a social project. Its accounts are its BrandProfile rows.
+
+/// A person in a social project: what they may do there, and what they are there for.
+model SocialMember {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation("SocialMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  /// MANAGER (runs the project) | MEMBER (works in it) | VIEWER (reads; approves when a post is sent to them)
+  role      String   @default("MEMBER")
+  /// SOCIAL | DESIGN | REVIEW: what they do (orders the pickers, labels the work numbers)
+  job       String   @default("SOCIAL")
+  addedById String?
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, userId])
+  @@index([userId])
+  @@index([companyId])
+}
+
+/// A content pillar of a project ("Thought leadership", "Product", "Hiring"): a colour on its posts.
+model SocialPillar {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name      String
+  color     String   @default("blue")
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  posts SocialPost[]
+
+  @@unique([brandId, name])
+  @@index([companyId])
+}
+
+/// One post, from the first idea to the day it is live. Metriq does not publish it: it runs the work.
+model SocialPost {
+  id                   String        @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId            String        @default("")
+  company              Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId              String
+  brand                Brand         @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  title                String
+  /// IMAGE | CAROUSEL | VIDEO | REEL | STORY | TEXT | LINK
+  format               String        @default("IMAGE")
+  /// DRAFT | DESIGN | REVIEW | CHANGES | APPROVED | SCHEDULED | PUBLISHED (lib/social/flow.ts)
+  stage                String        @default("DRAFT")
+  caption              String?
+  hashtags             String?
+  firstComment         String?
+  link                 String?
+  pillarId             String?
+  pillar               SocialPillar? @relation(fields: [pillarId], references: [id], onDelete: SetNull)
+  /// What the designer is asked to make: words, the size, a reference.
+  brief                String?
+  briefSize            String?
+  briefLink            String?
+  /// Who made the post (nobody for the posts copied from the old planner) and who owns it now.
+  createdById          String?
+  createdBy            User?         @relation("SocialPostCreator", fields: [createdById], references: [id])
+  ownerId              String?
+  owner                User?         @relation("SocialPostOwner", fields: [ownerId], references: [id])
+  designerId           String?
+  designer             User?         @relation("SocialPostDesigner", fields: [designerId], references: [id])
+  designDueAt          DateTime?
+  /// When the designer said the creative of the open round is ready.
+  designReadyAt        DateTime?
+  /// The round of the creative being worked on (0: none asked for yet). Each time it is sent back a new round opens.
+  round                Int           @default(0)
+  /// The person asked to approve it (only while it is in review; nobody: whoever runs the project).
+  reviewerId           String?
+  reviewer             User?         @relation("SocialPostReviewer", fields: [reviewerId], references: [id])
+  sentAt               DateTime?
+  sentById             String?
+  approvedById         String?
+  approvedBy           User?         @relation("SocialPostApprover", fields: [approvedById], references: [id])
+  approvedAt           DateTime?
+  /// The caption or the creative changed after it was approved (never hidden; cleared when approved again).
+  changedAfterApproval Boolean       @default(false)
+  /// The note of the last "changes needed".
+  changesNote          String?
+  /// When it goes out (the day it sits on in the calendar), and when it did.
+  scheduledAt          DateTime?
+  publishedAt          DateTime?
+  position             Float         @default(0)
+  archivedAt           DateTime?
+  /// The old Social Planner post this was copied from (migration 20261216090000_social_workspace).
+  legacyTaskId         String?       @unique
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  targets  SocialPostTarget[]
+  assets   SocialAsset[]
+  comments SocialPostComment[]
+  events   SocialPostEvent[]
+
+  @@index([brandId, stage])
+  @@index([brandId, scheduledAt])
+  @@index([designerId])
+  @@index([reviewerId])
+  @@index([companyId])
+}
+
+/// An account a post goes to: its own caption when it differs, the link once live, and its numbers.
+model SocialPostTarget {
+  id           String       @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String       @default("")
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  postId       String
+  post         SocialPost   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  profileId    String
+  profile      BrandProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  caption      String?
+  publishedUrl String?
+  reach        Int?
+  views        Int?
+  likes        Int?
+  comments     Int?
+  shares       Int?
+  saves        Int?
+  clicks       Int?
+  metricsAt    DateTime?
+  metricsById  String?
+
+  @@unique([postId, profileId])
+  @@index([profileId])
+  @@index([companyId])
+}
+
+/// A file of a post's creative. Every delivery is a round; the pictures of a round are in order (a carousel).
+model SocialAsset {
+  id           String     @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String     @default("")
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  postId       String
+  post         SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  round        Int        @default(1)
+  position     Int        @default(0)
+  name         String
+  /// A file kept by Metriq, or a link to where the creative lives (Figma, Canva, Drive): one of the two.
+  storedName   String?
+  url          String?
+  mimeType     String?
+  size         Int        @default(0)
+  uploadedById String
+  uploadedBy   User       @relation("SocialAssetUploader", fields: [uploadedById], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@index([postId, round])
+  @@index([companyId])
+}
+
+model SocialPostComment {
+  id        String     @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String     @default("")
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  postId    String
+  post      SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User       @relation("SocialCommentAuthor", fields: [authorId], references: [id])
+  body      String
+  mentions  String[]   @default([])
+  createdAt DateTime   @default(now())
+
+  @@index([postId, createdAt])
+  @@index([companyId])
+}
+
+/// What happened to a post, and when: the post's own history, and where the work numbers come from.
+/// It outlives the post (the title is kept).
+model SocialPostEvent {
+  id        String      @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String      @default("")
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId   String
+  brand     Brand       @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  postId    String?
+  post      SocialPost? @relation(fields: [postId], references: [id], onDelete: SetNull)
+  postTitle String
+  /// CREATED | BRIEFED | DELIVERED | SUBMITTED | APPROVED | CHANGES | SCHEDULED | PUBLISHED | EDITED | MOVED
+  type      String
+  actorId   String
+  actor     User        @relation("SocialEventActor", fields: [actorId], references: [id])
+  /// The person it concerns besides the actor: the designer it was handed to or whose design was sent back, the approver asked.
+  subjectId String?
+  note      String?
+  data      Json?
+  at        DateTime    @default(now())
+
+  @@index([brandId, at])
+  @@index([postId, at])
+  @@index([actorId, at])
+  @@index([companyId])
+}
+
+/// The count of an account on a day, typed in by the team: followers, and what happened since the entry before.
+model SocialAccountStat {
+  id          String       @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId   String       @default("")
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  profileId   String
+  profile     BrandProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  brandId     String
+  brand       Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  date        DateTime     @db.Date
+  followers   Int
+  reach       Int?
+  views       Int?
+  engagements Int?
+  clicks      Int?
+  note        String?
+  source      String       @default("MANUAL")
+  enteredById String
+  enteredBy   User         @relation("SocialStatEnteredBy", fields: [enteredById], references: [id])
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([profileId, date])
+  @@index([brandId, date])
   @@index([companyId])
 }

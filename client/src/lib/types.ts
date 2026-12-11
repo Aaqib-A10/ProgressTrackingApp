@@ -62,6 +62,8 @@ export interface CurrentUser {
   leadsCmr?: boolean
   /** The head of a business who works no leads (Jesse): home is the Lead Dashboard; a lead opens with the Decide button. */
   leadsHead?: boolean
+  /** In at least one social project (the Social workspace): opens its screens whatever the department. */
+  socialMember?: boolean
   /** Department Studio: the blocks in this person's menu, in order (null: the menu of their department's kind). */
   blocks?: string[] | null
   /** Department Studio, part B: the cards on their dashboard (null: the dashboard of their department's kind). */

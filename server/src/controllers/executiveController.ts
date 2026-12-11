@@ -6,6 +6,7 @@ import { sumItad, itadKpis } from '../lib/itad'
 import { sumLeadGen, leadGenKpis } from '../lib/leadgen'
 import { buildSeries, pctDelta, improvementLine } from '../lib/trends'
 import { timeIn } from '../lib/deptDashboards'
+import { isOn } from '../lib/flags'
 
 const inRange = (r: DateRange) => ({ gte: dbDateFromString(r.startDate), lte: dbDateFromString(r.endDate) })
 const submitted = <T extends { status: string }>(rows: T[]): T[] => rows.filter((e) => e.status === 'SUBMITTED')
@@ -31,6 +32,14 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
     const did = id(t)
     return did ? prisma.user.count({ where: { departmentId: did, role: { in: ['MEMBER', 'SUB_DEPT_LEAD', 'TEAM_LEAD'] }, isActive: true } }) : Promise.resolve(0)
   }
+  // Marketing (Dec 2026): posts come from the Social workspace when it is on, and the SEO and Content daily logs
+  // count only while their part of Marketing is on (nobody is "not submitted" for a form they no longer have).
+  const [socialOn, seoOn, contentOn] = await Promise.all([isOn('social-studio', me.companyId), isOn('marketing-seo', me.companyId), isOn('marketing-content', me.companyId)])
+  const mktId = id('MARKETING')
+  const livePosts = (r: DateRange) => (socialOn
+    ? prisma.socialPost.count({ where: { archivedAt: null, stage: 'PUBLISHED', publishedAt: timeIn(r) } })
+    : prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', publishedDate: inRange(r) } }))
+  const logSubs = [...(seoOn ? ['seo'] : []), ...(contentOn ? ['content'] : [])]
   const csrId = id('CSR')
   const ecomId = id('ECOMMERCE')
   const invId = id('INVENTORY')
@@ -63,10 +72,10 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
     prisma.leadGenDailyEntry.findMany({ where: { date: inRange(prev) } }),
     prisma.leadGenDailyEntry.findMany({ where: { date: todayValue } }),
     // Social work is planned and published as SOCIAL tasks (the old social daily log was retired).
-    prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', publishedDate: inRange(range) } }),
-    prisma.marketingTask.count({ where: { discipline: 'SOCIAL', status: 'PUBLISHED', publishedDate: inRange(prev) } }),
-    prisma.contentDailyEntry.findMany({ where: { date: todayValue } }),
-    prisma.seoDailyEntry.findMany({ where: { date: todayValue } }),
+    livePosts(range),
+    livePosts(prev),
+    contentOn ? prisma.contentDailyEntry.findMany({ where: { date: todayValue } }) : Promise.resolve([]),
+    seoOn ? prisma.seoDailyEntry.findMany({ where: { date: todayValue } }) : Promise.resolve([]),
     prisma.marketingTask.count({ where: { status: 'PUBLISHED', publishedDate: inRange(range) } }),
     prisma.marketingTask.count({ where: { status: 'PUBLISHED', publishedDate: inRange(prev) } }),
     prisma.ecommerceDailyEntry.findMany({ where: { date: inRange(range) }, include: { lines: true } }),
@@ -91,6 +100,10 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
   // --- Lead Gen ---
   const lt = sumLeadGen(leadCur), lp = sumLeadGen(leadPrev), lk = leadGenKpis(lt), lkp = leadGenKpis(lp)
   // --- Marketing ---
+  // With both logs on, everyone in Marketing is counted as before; with one or both off, only the people whose log is on.
+  const mktForms = seoOn && contentOn ? hcMkt : (mktId && logSubs.length
+    ? await prisma.user.count({ where: { departmentId: mktId, role: { in: ['MEMBER', 'SUB_DEPT_LEAD', 'TEAM_LEAD'] }, isActive: true, subDepartment: { slug: { in: logSubs } } } })
+    : 0)
   const mktToday = new Set([...submitted(contentToday).map((e) => e.userId), ...submitted(seoToday).map((e) => e.userId)]).size
   // --- Ecommerce ---
   const ecomListings = submitted(ecomCur).reduce((s, e) => s + e.lines.reduce((t, l) => t + l.listings, 0), 0)
@@ -120,8 +133,8 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
       improvement: improvementLine([{ label: 'Leads', delta: pctDelta(lt.leadsGenerated, lp.leadsGenerated) }, { label: 'Qualified', delta: pctDelta(lt.qualifiedMql, lp.qualifiedMql) }]),
     },
     {
-      type: 'MARKETING', name: 'Marketing', members: hcMkt, route: '/app/marketing/analytics',
-      subtitle: `${mktToday}/${hcMkt} submitted today`,
+      type: 'MARKETING', name: 'Marketing', members: hcMkt, route: socialOn ? '/app/social' : '/app/marketing/analytics',
+      subtitle: mktForms ? `${mktToday}/${mktForms} submitted today` : `${hcMkt} ${hcMkt === 1 ? 'person' : 'people'}`,
       headline: [
         { label: 'Posts published', value: posts, format: 'number', delta: pctDelta(posts, postsPrev) },
         { label: 'Content published', value: mktPubCur, format: 'number', delta: pctDelta(mktPubCur, mktPubPrev) },
@@ -169,7 +182,7 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
   const benchmark = [
     { department: 'ITAD', members: hcItad, submitted: `${submitted(itadToday).length}/${hcItad}`, primaryLabel: 'Dials', primaryValue: it.callsDialed, secondary: `${round1(ik.connectRate * 100)}% connect`, delta: pctDelta(it.callsDialed, ip.callsDialed) },
     { department: 'Lead Generation', members: hcLead, submitted: `${submitted(leadToday).length}/${hcLead}`, primaryLabel: 'Leads', primaryValue: lt.leadsGenerated, secondary: `${round1(lk.mqlToSql * 100)}% MQL→SQL`, delta: pctDelta(lt.leadsGenerated, lp.leadsGenerated) },
-    { department: 'Marketing', members: hcMkt, submitted: `${mktToday}/${hcMkt}`, primaryLabel: 'Posts', primaryValue: posts, secondary: `${mktPubCur} content published`, delta: pctDelta(posts, postsPrev) },
+    { department: 'Marketing', members: hcMkt, submitted: mktForms ? `${mktToday}/${mktForms}` : '—', primaryLabel: 'Posts', primaryValue: posts, secondary: `${mktPubCur} content published`, delta: pctDelta(posts, postsPrev) },
     { department: 'CSR', members: hcCsr, submitted: '—', primaryLabel: 'Evaluations', primaryValue: csrCur.length, secondary: `${csrAvg}% avg QA`, delta: pctDelta(csrAvg, csrAvgPrev) },
     { department: 'Ecommerce', members: hcEcom, submitted: `${submitted(ecomToday).length}/${hcEcom}`, primaryLabel: 'Listings', primaryValue: ecomListings, secondary: `${stockOpen} open stock`, delta: pctDelta(ecomListings, ecomListingsPrev) },
     { department: 'Inventory', members: hcInv, submitted: '—', primaryLabel: 'Requests done', primaryValue: invDone, secondary: `${invOpen} open · ${invLow} low stock`, delta: pctDelta(invDone, invDonePrev) },
@@ -178,10 +191,10 @@ export async function executiveDashboard(req: AuthedRequest, res: Response): Pro
   // Company summary (KPI header + alert totals).
   const st = (rows: { status: string }[]) => submitted(rows).length
   const submittedTodayTotal = st(itadToday) + st(leadToday) + mktToday + st(ecomToday)
-  const formMembers = hcItad + hcLead + hcMkt + hcEcom
+  const formMembers = hcItad + hcLead + mktForms + hcEcom
   const notSubmitted =
     Math.max(0, hcItad - st(itadToday)) + Math.max(0, hcLead - st(leadToday)) +
-    Math.max(0, hcMkt - mktToday) + Math.max(0, hcEcom - st(ecomToday))
+    Math.max(0, mktForms - mktToday) + Math.max(0, hcEcom - st(ecomToday))
   const summary = {
     employees,
     departments: depts.length,

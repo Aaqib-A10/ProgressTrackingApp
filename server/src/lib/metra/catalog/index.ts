@@ -16,12 +16,13 @@ import { MARKETING } from './marketing'
 import { WORK } from './work'
 import { MORE } from './more'
 import { BUSINESS } from './business'
+import { SOCIAL } from './social'
 
 /**
  * The catalog: every entry, the guide made from it for one person and one question, and the `metriq_data` reader.
  * Order matters for the guide: personal screens, the calendar, then each area.
  */
-export const ENTRIES: Entry[] = [...CORE_PERSONAL, ...CALENDAR, ...PEOPLE, ...CORE_WORK, ...NUMBERS, ...MARKETING, ...ECOMMERCE, ...INVENTORY, ...WORK, ...MORE, ...BUSINESS]
+export const ENTRIES: Entry[] = [...CORE_PERSONAL, ...CALENDAR, ...PEOPLE, ...CORE_WORK, ...NUMBERS, ...MARKETING, ...SOCIAL, ...ECOMMERCE, ...INVENTORY, ...WORK, ...MORE, ...BUSINESS]
 
 export type { Entry, Args, Ctx } from './types'
 

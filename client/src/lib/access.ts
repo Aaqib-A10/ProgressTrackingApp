@@ -99,6 +99,12 @@ export const ACCESS: Record<string, AccessLine[]> = {
   '/app/marketing/brands': lead(['MARKETING']),
   '/app/marketing/profiles': lead(['MARKETING']),
   // ---- Marketing by discipline
+  // The Social workspace: the social team and Marketing leads; anyone added to a social project gets in through canOpen.
+  '/app/social': mkt('social'),
+  '/app/social/calendar': mkt('social'),
+  '/app/social/growth': mkt('social'),
+  '/app/social/work': mkt('social'),
+  '/app/social/p/:slug': mkt('social'),
   '/app/marketing/planner': mkt('social'),
   '/app/marketing/social/monthly': mkt('social'),
   '/app/marketing/social/analytics': mkt('social'),
@@ -123,7 +129,7 @@ export const ACCESS: Record<string, AccessLine[]> = {
   '/app/admin/activity': [{ roles: LEAD }],
 }
 
-type Who = Pick<CurrentUser, 'role' | 'department' | 'subDepartment' | 'areasOff'> & { company?: CurrentUser['company']; blocks?: string[] | null }
+type Who = Pick<CurrentUser, 'role' | 'department' | 'subDepartment' | 'areasOff'> & { company?: CurrentUser['company']; blocks?: string[] | null; socialMember?: boolean }
 
 function lineAllows(line: AccessLine, u: Who): boolean {
   if (line.roles && !line.roles.includes(u.role)) return false
@@ -149,6 +155,8 @@ export function canOpen(u: Who | null | undefined, pathname: string): boolean {
   // A company role can have parts of Metriq switched off (Phase 1, step 4), Super Admin based ones too.
   if (areaBlocked(u, pathname)) return false
   if (u.role === 'SUPER_ADMIN') return true
+  // The Social workspace: someone added to a social project opens it whatever their department or its menu.
+  if (u.socialMember && /^\/app\/social(\/|$)/.test(pathname)) return true
   // Department Studio: a screen that belongs to a block opens only when the block is in the person's menu.
   // A block the company made itself: only for people whose menu has it.
   const custom = /^\/app\/custom\/([a-z0-9]+)/.exec(pathname)

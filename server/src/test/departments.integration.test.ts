@@ -4,6 +4,7 @@ import type { Role } from '@prisma/client'
 import { app, auth, prisma, seedWorld, type SeededWorld } from './helpers'
 import { hashPassword } from '../lib/auth'
 import { companyToday, dbDateFromString } from '../lib/time'
+import { setFlag, resetFlagCache } from '../lib/flags'
 
 // Each department sees only its own things: the department wall on every department's
 // API, the per-department team lead dashboards, Top Achiever, and the cross-department leaks
@@ -141,11 +142,18 @@ describe('team lead dashboards for every department', () => {
   it('Marketing: tasks published, posts, who logged today (sub-dept leads count as team)', async () => {
     await prisma.marketingTask.create({ data: { title: 'Post', discipline: 'SOCIAL', status: 'PUBLISHED', completedAt: new Date(), assigneeId: u.mktSdl.id } })
     await prisma.seoDailyEntry.create({ data: { userId: u.mktSeo.id, date: today } })
+    // The SEO and Content parts are off the menu (switches "marketing-seo", "marketing-content"): no daily log is asked for.
+    const off = (await get('/api/dashboard/team', u.mktLead).expect(200)).body
+    expect(off.counts).toEqual({ submitted: 0, total: 0 })
+    expect(off.people.subtitle).toBe('Tasks finished today')
+    await setFlag('marketing-seo', true, 'test')
     const d = (await get('/api/dashboard/team', u.mktLead).expect(200)).body
+    await prisma.featureFlag.deleteMany({ where: { key: 'marketing-seo' } })
+    resetFlagCache()
     expect(d.kpis.find((x: { label: string }) => x.label === 'Tasks Published').value).toBe(1)
     expect(d.breakdown).toEqual([{ name: 'Social Media', value: 1 }])
-    expect(d.counts).toEqual({ submitted: 1, total: 1 }) // only SEO and Content keep a daily log
-    expect(d.people.subtitle).toContain('1 of 1')
+    expect(d.counts).toEqual({ submitted: 1, total: 1 }) // with SEO on, only the SEO person keeps a daily log
+    expect(d.people.subtitle).toContain('1 of 1 SEO daily logs')
     expect(d.todaySubmissions.find((x: { name: string }) => x.name === 'mktSdl').metricValue).toBe(1)
   })
 

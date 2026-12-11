@@ -3,7 +3,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import Login from '../pages/auth/Login'
 import NotFound from '../pages/NotFound'
-import { RequireAuth, RequireRole, RequireFinance, AppShellRoute, RequireHealth, RequirePower, RequireFlag } from './guards'
+import { RequireAuth, RequireRole, RequireFinance, AppShellRoute, RequireHealth, RequirePower, RequireFlag, MovedWhenOn } from './guards'
 import { RouteError } from './RouteError'
 import { pageModule } from '../lib/staleChunks'
 import { isNativeApp } from '../mobile/native'
@@ -85,6 +85,11 @@ const MarketingBrands = lazy(pageModule(() => import('../pages/app/marketing/Mar
 const MarketingProfiles = lazy(pageModule(() => import('../pages/app/marketing/MarketingProfiles')))
 const SocialMonthly = lazy(pageModule(() => import('../pages/app/marketing/SocialMonthly')))
 const SocialAnalytics = lazy(pageModule(() => import('../pages/app/marketing/SocialAnalytics')))
+const SocialHome = lazy(pageModule(() => import('../pages/app/social/SocialHome')))
+const SocialProject = lazy(pageModule(() => import('../pages/app/social/SocialProject')))
+const SocialCalendar = lazy(pageModule(() => import('../pages/app/social/SocialCalendar')))
+const SocialGrowth = lazy(pageModule(() => import('../pages/app/social/SocialGrowth')))
+const SocialWork = lazy(pageModule(() => import('../pages/app/social/SocialWork')))
 const MarketingBlogs = lazy(pageModule(() => import('../pages/app/marketing/MarketingBlogs')))
 const MasterPlan = lazy(pageModule(() => import('../pages/app/marketing/MasterPlan')))
 const MyAttendance = lazy(pageModule(() => import('../pages/app/attendance/MyAttendance')))
@@ -293,10 +298,16 @@ export const router = createBrowserRouter([
       { path: 'marketing/team', element: <RequireRole roles={['TEAM_LEAD', 'SUB_DEPT_LEAD', 'SUPER_ADMIN']}><MarketingTeam /></RequireRole> },
       // Social Planner replaces the old editorial calendar — keep the link alive.
       { path: 'marketing/calendar', element: <Navigate to="/app/marketing/planner" replace /> },
-      { path: 'marketing/planner', element: <SocialPlanner /> },
+      // The Social workspace (Dec 2026): projects, posts and their approval, calendar, growth, team work.
+      { path: 'social', element: <RequireFlag flag="social-studio"><SocialHome /></RequireFlag> },
+      { path: 'social/calendar', element: <RequireFlag flag="social-studio"><SocialCalendar /></RequireFlag> },
+      { path: 'social/growth', element: <RequireFlag flag="social-studio"><SocialGrowth /></RequireFlag> },
+      { path: 'social/work', element: <RequireFlag flag="social-studio"><SocialWork /></RequireFlag> },
+      { path: 'social/p/:slug', element: <RequireFlag flag="social-studio"><SocialProject /></RequireFlag> },
+      { path: 'marketing/planner', element: <MovedWhenOn flag="social-studio" to="/app/social/calendar"><SocialPlanner /></MovedWhenOn> },
       { path: 'marketing/seo', element: <SeoActivity /> },
-      { path: 'marketing/social/monthly', element: <SocialMonthly /> },
-      { path: 'marketing/social/analytics', element: <SocialAnalytics /> },
+      { path: 'marketing/social/monthly', element: <MovedWhenOn flag="social-studio" to="/app/social/growth"><SocialMonthly /></MovedWhenOn> },
+      { path: 'marketing/social/analytics', element: <MovedWhenOn flag="social-studio" to="/app/social/growth"><SocialAnalytics /></MovedWhenOn> },
       { path: 'marketing/content', element: <ContentActivity /> },
       { path: 'marketing/content/log', element: <ContentDailyLog /> },
       { path: 'marketing/ads', element: <AdsCampaigns /> },

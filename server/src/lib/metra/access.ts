@@ -8,6 +8,7 @@ import { menuOf } from '../blocks'
 import { isOn } from '../flags'
 import { SOURCES } from './sources'
 import { hiddenFolders, loadTree } from '../pm/files'
+import { socialMeFor } from '../social/access'
 
 /**
  * Who is asking, and what they may retrieve (docs/metra/DESIGN.md §1). Worked out LIVE from today's memberships
@@ -94,6 +95,13 @@ export async function askerOf(userId: string): Promise<Asker> {
 
   // The parts of plan 2026-11 a company has switched on (their data sets are offered only then).
   for (const f of ['requests', 'people-records', 'sales-docs', 'report-builder', 'project-extras'] as const) if (await isOn(f, u.companyId)) p.add(`on:${f}`)
+
+  // The Social workspace (while its switch is on): the people who run every social project, the social team, and
+  // anyone in a social project. Which projects they then read is decided by /api/social itself.
+  if (await isOn('social-studio', u.companyId)) {
+    const s = await socialMeFor(u.id, u.companyId)
+    if (s.lead || s.canCreate || (await prisma.socialMember.count({ where: { userId: u.id, brand: { isActive: true } } })) > 0) p.add('social')
+  }
 
   // Lead Dialer managers (Super Admin, or a Team Lead acting as ITAD) see the leads of the dialer's people, as itadUserIds.
   if (sa || (u.role === 'TEAM_LEAD' && kinds.includes('ITAD'))) {

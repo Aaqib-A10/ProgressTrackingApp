@@ -186,6 +186,16 @@ const CASES: Case[] = [
   { as: 'admin', ask: 'which invoices are not paid yet, and how much are we owed?', names: () => ['Harlow Exports'], absent: ['Corvid Supplies'], numbers: () => [1750], note: 'Quotes and invoices: unpaid invoices (the paid one is left out)' },
   { as: 'admin', ask: 'which quotes did we send that have no answer yet and what are they worth?', names: () => ['Bluewater Imports'], numbers: () => [2400], note: 'Quotes and invoices: open quotes' },
   { as: 'leadgenlead', ask: 'what is the job title of Test LeadGen Member and who do they report to?', names: () => [M.job], note: 'People: a job title and a manager' },
+  // The Social workspace (docs/PLAN-2026-12-social.md): the Lead Gen lead runs the seeded project, the Lead Gen member is its designer.
+  { as: 'leadgenlead', ask: 'how many followers did our social accounts gain in the last 30 days, and how many do we have now?', numbers: () => [M.social.gainedMonth, M.social.followers], note: 'Social growth: the gain of a period and the followers now, all accounts together' },
+  { as: 'leadgenlead', ask: 'how much did our Instagram grow in the last 7 days?', numbers: () => [M.social.instagramWeek], note: 'Social growth: one account, a period the person names' },
+  { as: 'leadgenlead', ask: 'did our LinkedIn gain or lose followers in the last 30 days, and how many?', numbers: () => [Math.abs(M.social.linkedinMonth)], names: () => ['lost'], note: 'Social growth: an account that lost followers is said as a loss' },
+  { as: 'leadgenlead', ask: 'which social posts are waiting for approval?', names: () => [M.social.posts[1].title], absent: [M.social.posts[2].title, M.social.posts[3].title], note: 'Social posts: only the ones in review' },
+  { as: 'leadgen', ask: 'which social posts do I have to design?', names: () => [M.social.posts[2].title], absent: [M.social.posts[3].title], note: 'Social posts: what waits for the designer' },
+  { as: 'leadgenlead', ask: 'how much did the social team do in the last 30 days: how many posts written, designs delivered and posts published?', numbers: () => [M.social.work.written, M.social.work.designs, M.social.work.published], note: 'Social team work: the numbers of a period' },
+  { as: 'leadgenlead', ask: 'social team ne pichle 30 din mein kitni posts likhi aur kitni publish ki?', numbers: () => [M.social.work.written, M.social.work.published], note: 'Social team work (Roman Urdu)' },
+  { as: 'leadgenlead', ask: 'what reach and how many likes did the post "Five myths about data destruction" get?', numbers: () => [M.social.reach, M.social.likes], note: 'One social post: the numbers of the published post' },
+  { as: 'leadgenlead', ask: 'which of our social posts got the most reach?', names: () => [M.social.posts[0].title], numbers: () => [M.social.reach], note: 'Social posts: the numbers of published posts are in the list' },
 
   // ---- To 200 (plan 2026-11, 3.1): the same seeded data asked the other ways people ask: other words, Roman Urdu,
   // a count where the first question asked for names and the other way round. The right answer still comes from the

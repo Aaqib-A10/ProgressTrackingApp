@@ -29,7 +29,7 @@ export const AREAS = [
   { key: 'itad', label: 'ITAD (daily log, bids, documents)', api: ['/api/itad', '/api/docs'], app: ['/app/itad'] },
   { key: 'dialer', label: 'Lead Dialer', api: ['/api/dialer'], app: ['/app/itad/dialer'] },
   { key: 'leadgen', label: 'Lead Generation', api: ['/api/leadgen'], app: ['/app/leadgen'] },
-  { key: 'marketing', label: 'Marketing', api: ['/api/marketing'], app: ['/app/marketing'] },
+  { key: 'marketing', label: 'Marketing', api: ['/api/marketing', '/api/social'], app: ['/app/marketing', '/app/social'] },
   { key: 'ecommerce', label: 'E-commerce', api: ['/api/ecommerce', '/api/rdp'], app: ['/app/ecommerce'] },
   { key: 'inventory', label: 'Inventory', api: ['/api/inventory'], app: ['/app/inventory'] },
   { key: 'qa', label: 'Quality Assurance', api: ['/api/qa'], app: ['/app/qa'] },

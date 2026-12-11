@@ -35,6 +35,12 @@ export const NOTIFY_TYPE_CATEGORY: Record<string, NotifyCategory> = {
   FILE_ASSIGNED: 'tasks',
   FILE_CHANGED: 'tasks',
   FILE_COMMENT: 'tasks',
+  // The Social workspace: a post to design, to approve, approved or sent back, moved on, a comment.
+  SOCIAL_POST_ASSIGNED: 'tasks',
+  SOCIAL_REVIEW_REQUESTED: 'tasks',
+  SOCIAL_REVIEWED: 'tasks',
+  SOCIAL_POST_UPDATE: 'tasks',
+  SOCIAL_COMMENT: 'tasks',
   NOTE_MENTION: 'tasks',
   NOTE_REMINDER: 'tasks',
   APPROVAL_REQUESTED: 'tasks',
