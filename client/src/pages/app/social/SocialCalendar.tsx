@@ -51,7 +51,7 @@ export default function SocialCalendar() {
       </div>
       <PostCalendar project={slug || null} refresh={tick} showProject={!slug} onOpen={(id) => set({ post: id })} onNew={project?.me.works && !project.archived ? setDay : undefined} />
       {!slug && projects.length > 1 && <p className="text-body-sm text-ink-muted">Pick one project to start a post from a day of the calendar.</p>}
-      {postId && <PostWindow postId={postId} project={project} onClose={() => set({ post: null })} onChanged={() => setTick((n) => n + 1)} onOpen={(id) => set({ post: id })} />}
+      {postId && <PostWindow key={postId} postId={postId} project={project} onClose={() => set({ post: null })} onChanged={() => setTick((n) => n + 1)} onOpen={(id) => set({ post: id })} />}
       {day && project && <NewPostDialog project={project} day={day} onClose={() => setDay(null)} onCreated={(p) => { setDay(null); setTick((n) => n + 1); set({ post: p.id }) }} />}
     </div>
   )

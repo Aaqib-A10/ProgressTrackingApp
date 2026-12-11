@@ -64,6 +64,10 @@ const NOT_DATA: Record<string, string> = {
   '/api/health': 'a ping that says the server is up',
   '/api/social/people': "the people picker of a social project's team",
   '/api/social/assets/:id/file': "a creative file of a social post, to look at or download; social.post names a post's files",
+  '/api/social/connect/:network/callback': 'where a network sends a person back after they signed in there: it saves the sign-in and sends them on',
+  '/api/social/media/:id/:exp/:sig/:file': "a picture or a video of a post, for the network that is about to post it (a signed address for one file)",
+  '/api/social/connections/:id/accounts': 'the pages of a network sign-in, read live from the network to pick one: a picker; social.connections says what is connected',
+  '/api/social/posts/:id/check': "what the networks would refuse about a post, while it is written: the post's screen; social.post gives the post",
   '/api/live': 'the quiet connection of an open tab (it carries only "something is new", never a record)',
   '/api/dialer/settings': 'settings of the Lead Dialer',
   '/api/dialer/prefs': "a person's own Lead Dialer settings",
@@ -367,6 +371,9 @@ async function main() {
         'social.project': [{ item: MORE_TRUTH.social.project }],
         'social.post': [{ item: MORE_TRUTH.social.posts[0].title }],
         'social.counts': [{ item: `Instagram ${MORE_TRUTH.social.accounts[0].handle}` }],
+        'social.networks': [{ item: MORE_TRUTH.social.project }],
+        'social.results': [{ item: MORE_TRUTH.social.project }],
+        'social.connections': [{ item: MORE_TRUTH.social.project }],
         'qa.evaluation': evaluated ? [{ item: evaluated.agent.name }] : [],
       }
       for (const name of ACCOUNTS) {

@@ -21,6 +21,8 @@ export const JOBS: { name: string; label: string; everyMs: number | null }[] = [
   { name: 'pm-deadlines', label: 'Project due and overdue alerts', everyMs: 5 * MIN },
   { name: 'pm-recurrences', label: 'Repeating tasks', everyMs: 15 * MIN },
   { name: 'lead-sla', label: 'Lead alerts (not assigned, not contacted)', everyMs: 5 * MIN },
+  { name: 'social-sync', label: 'Social: followers and post numbers read from the networks', everyMs: 60 * MIN },
+  { name: 'social-publish', label: 'Social: scheduled posts sent out', everyMs: MIN },
   { name: 'lead-inbox', label: 'Lead email inboxes', everyMs: 2 * MIN },
   { name: 'cleanup', label: 'Daily cleanup', everyMs: 24 * 60 * MIN },
   { name: 'health-audit', label: 'Hourly self check', everyMs: 60 * MIN },

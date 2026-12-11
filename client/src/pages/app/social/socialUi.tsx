@@ -59,10 +59,10 @@ export const networkLabel = (platform: string) => (NETWORK_META[platform] ?? NET
 /** "Instagram · @rti" (the handle when the account has one). */
 export const accountName = (a: { platform: string; handle: string | null }) => (a.handle ? `${networkLabel(a.platform)} · ${a.handle}` : networkLabel(a.platform))
 
-export function NetworkMark({ platform, size = 20, live, className }: { platform: string; size?: number; live?: boolean; className?: string }) {
+export function NetworkMark({ platform, size = 20, live, liveLabel = 'live', className }: { platform: string; size?: number; live?: boolean; /** What the dot means here: the post is live, or the account is connected. */ liveLabel?: string; className?: string }) {
   const n = NETWORK_META[platform] ?? NETWORK_META.OTHER
   return (
-    <span title={live ? `${n.label} · live` : n.label} style={{ width: size, height: size, fontSize: Math.max(8.5, size * 0.42) }}
+    <span title={live ? `${n.label} · ${liveLabel}` : n.label} style={{ width: size, height: size, fontSize: Math.max(8.5, size * 0.42) }}
       className={cn('relative inline-flex shrink-0 items-center justify-center rounded-md font-semibold leading-none tracking-[-0.02em]', n.cls, className)}>
       {n.code}
       {live && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-teal-vivid ring-2 ring-card" />}

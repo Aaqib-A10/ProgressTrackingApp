@@ -22,6 +22,8 @@ export const PROJECT_TONES = ['indigo', 'sky', 'emerald', 'amber', 'rose', 'viol
 export interface Person { id: string; name: string }
 export interface ProjectRef { id: string; slug: string; name: string; color: string | null }
 export interface AccountRef { id: string; platform: string; handle: string | null }
+/** WAITING: goes out at its time. SENDING: going out now. SENT: out. FAILED: the network refused it. null: a person posts it. */
+export type SendState = 'WAITING' | 'SENDING' | 'SENT' | 'FAILED' | null
 export interface Pillar { id: string; name: string; color: string }
 
 export interface GrowthTotal {
@@ -62,7 +64,9 @@ export interface PostCard {
   stage: Stage
   preview: string
   pillar: Pillar | null
-  accounts: (AccountRef & { live: boolean })[]
+  accounts: (AccountRef & { live: boolean; auto?: boolean; state?: SendState })[]
+  /** An account Metriq was to post did not go out. */
+  sendFailed?: boolean
   owner: Person | null
   designer: Person | null
   designDueAt: string | null
@@ -106,8 +110,60 @@ export interface PostTarget {
   saves: number | null
   clicks: number | null
   metricsAt: string | null
+  /** Who the numbers come from: read by Metriq from the network, or typed by a person. */
+  metricsBy: 'NETWORK' | 'PERSON' | null
+  /** What this account gets of its own, the kind of post it goes out as, and who posts it. */
+  options: TargetOptions
+  kind: string
+  kinds: Kind[]
+  connected: boolean
+  name: string | null
+  /** Metriq can post this kind of post to this account itself. */
+  canAuto: boolean
+  /** Metriq posts it at the time (true), or a person does (false). */
+  auto: boolean
+  state: SendState
+  error: string | null
+  sentAt: string | null
+  attempts: number
 }
-export interface PostAsset { id: string; round: number; position: number; name: string; url: string | null; file: boolean; mimeType: string | null; size: number; uploadedBy: Person; createdAt: string }
+export interface Kind { key: string; label: string; hint: string }
+export interface Shape { key: string; label: string; ratio: number; goodFor: string }
+export interface TargetOptions {
+  kind?: string
+  title?: string | null
+  link?: string | null
+  shareToFeed?: boolean
+  collaborators?: string[]
+  privacy?: 'public' | 'unlisted' | 'private'
+  tags?: string[]
+  category?: string | null
+  madeForKids?: boolean
+  notifySubscribers?: boolean
+  coverAtMs?: number | null
+}
+export interface Problem {
+  accountId: string
+  platform: string
+  field: 'account' | 'caption' | 'media' | 'cover' | 'title' | 'kind' | 'options'
+  fileId?: string
+  message: string
+  /** The network would refuse it: the post cannot be scheduled for this account until it is put right. */
+  stops: boolean
+  fix?: { do: 'JPEG' } | { do: 'CROP'; shape: string }
+}
+export interface PostAsset {
+  id: string; round: number; position: number; name: string; url: string | null; file: boolean; mimeType: string | null; size: number; uploadedBy: Person; createdAt: string
+  /** MEDIA: goes out with the post. COVER: the cover or thumbnail of its video. */
+  role: 'MEDIA' | 'COVER'
+  width: number | null
+  height: number | null
+  durationMs: number | null
+  altText: string | null
+  /** What was done to it ("4:5", "jpeg"); `cropped` says the file as it was uploaded can be brought back. */
+  crop: string | null
+  cropped: boolean
+}
 export interface PostComment { id: string; author: Person; body: string; mentions: string[]; createdAt: string }
 export interface PostEvent { id: string; type: string; actor: Person; subject: Person | null; note: string | null; at: string }
 
@@ -124,6 +180,8 @@ export interface PostDetail extends PostCard {
   assets: PostAsset[]
   thread: PostComment[]
   history: PostEvent[]
+  problems: Problem[]
+  shapes: Shape[]
 }
 
 export interface ProjectCard extends ProjectRef {
@@ -149,8 +207,21 @@ export interface Overview {
 }
 
 export interface Member { id: string; name: string; department: string | null; role: SocialRole; job: SocialJob }
-export interface Account { id: string; platform: string; handle: string | null; url: string | null; status: string }
-export interface Network { label: string; caption: number | null; hashtags: number | null }
+/** How an account is tied to its network (never a key). */
+export interface AccountLink {
+  /** The network Metriq signs in to for this kind of account; null when it does not connect to it. `ready`: the server has its keys. */
+  network: { key: string; label: string; ready: boolean } | null
+  connected: boolean
+  name: string | null
+  since: string | null
+  syncedAt: string | null
+  error: string | null
+  /** The sign-in ran out: someone has to sign in again. */
+  reconnect: boolean
+  expiresAt: string | null
+}
+export interface Account { id: string; platform: string; handle: string | null; url: string | null; status: string; link: AccountLink }
+export interface Network { label: string; caption: number | null; hashtags: number | null; /** The kinds of post an account of this network can get, and the ones Metriq can post itself. */ kinds: Kind[]; auto: string[] }
 export interface Project extends ProjectRef {
   about: string | null
   website: string | null
@@ -162,6 +233,9 @@ export interface Project extends ProjectRef {
   pillars: (Pillar & { posts: number })[]
   stages: Record<Stage, number>
   networks: Record<string, Network>
+  /** The company's two switches: accounts can be connected, and Metriq may post. */
+  connect: boolean
+  publish: boolean
 }
 
 export interface AccountGrowth {
@@ -185,8 +259,93 @@ export interface GrowthReport {
   beforeNet: number | null
   series: { bucket: 'day' | 'week' | 'month'; points: { start: string; label: string; gained: number }[] }
 }
-export interface StatRow { id: string; date: string; followers: number; gained: number | null; reach: number | null; views: number | null; engagements: number | null; clicks: number | null; note: string | null; enteredBy: Person; canRemove: boolean }
+export interface StatRow { id: string; date: string; followers: number; gained: number | null; reach: number | null; views: number | null; engagements: number | null; clicks: number | null; note: string | null; source?: 'AUTO' | 'MANUAL' | string; enteredBy: Person; canRemove: boolean }
 export interface AccountStats { account: { id: string; platform: string; handle: string | null; url: string | null; project: { slug: string; name: string } }; canEnter: boolean; rows: StatRow[] }
+
+// ---------- Connecting accounts ----------
+
+export interface ConnectSetup {
+  /** Connecting is switched on for this company. */
+  on: boolean
+  /** Posting from Metriq is switched on for this company. */
+  publish: boolean
+  networks: { key: string; label: string; platforms: string[]; ready: boolean; env?: string[]; redirect?: string }[]
+  connections: { id: string; network: string; label: string; name: string; status: string; error: string | null; expiresAt: string | null; by: Person | null; mine: boolean; accounts: number; since: string }[]
+}
+export interface NetPage {
+  platform: string
+  externalId: string
+  name: string
+  handle: string | null
+  url: string | null
+  picture: string | null
+  followers: number | null
+  /** `project` is the name of the project it is tied in; null when that is another project the person may not see. */
+  linkedTo: { accountId: string; here: boolean; project: string | null } | null
+  /** The account of this project it plainly is (same name or link). */
+  suggest: string | null
+}
+export interface SyncResult { ok: boolean; followers: number | null; posts: number; error: string | null; reconnect: boolean }
+
+// ---------- Analytics ----------
+
+export type NumberKey = 'reach' | 'views' | 'likes' | 'comments' | 'shares' | 'saves' | 'clicks'
+export type Numbers = Record<NumberKey, number | null>
+export interface Sum extends Numbers { posts: number; interactions: number | null; rate: number | null; rateOf: 'reach' | 'views' | null }
+export interface PostLine extends Numbers {
+  key: string
+  accountId: string
+  platform: string
+  handle: string | null
+  project: ProjectRef
+  url: string | null
+  postId: string | null
+  title: string | null
+  text: string | null
+  kind: string
+  thumbUrl: string | null
+  postedAt: string
+  interactions: number | null
+  rate: number | null
+  source: 'NETWORK' | 'TYPED'
+}
+export interface AccountLine {
+  id: string
+  platform: string
+  handle: string | null
+  url: string | null
+  status: string
+  project: ProjectRef
+  connected: boolean
+  connectable: boolean
+  syncedAt: string | null
+  syncError: string | null
+  growth: Growth
+  beforeNet: number | null
+  daysSince: number | null
+  stale: boolean
+  posts: Sum
+}
+export interface NetworkLine { platform: string; label: string; accounts: number; connected: number; followers: GrowthTotal; beforeNet: number | null; posts: Sum; postsBefore: Sum }
+export interface Analytics {
+  period: { from: string; to: string; days: number }
+  before: { from: string; to: string }
+  followers: GrowthTotal
+  followersBefore: number | null
+  posts: Sum
+  postsBefore: Sum
+  networks: NetworkLine[]
+  projects: (ProjectRef & { canEnter: boolean; followers: GrowthTotal; beforeNet: number | null; posts: Sum })[]
+  accounts: AccountLine[]
+  series: { bucket: 'day' | 'week' | 'month'; points: { start: string; label: string; gained: number; posts: number; reach: number; views: number; interactions: number }[] }
+  top: PostLine[]
+  list: PostLine[]
+  /** How many posts the period has; `list` holds the newest of them. */
+  listTotal: number
+  bestTimes: { weekday: number; hour: number; posts: number; interactions: number }[]
+  readAt: string | null
+}
+export interface AnalyticsQuery { from: string; to: string; project?: string | null; network?: string | null; account?: string | null }
 
 export interface WorkTotals { created: number; briefed: number; delivered: number; submitted: number; reviews: number; sentBack: number; approved: number; published: number; designHours: number | null; reviewHours: number | null; onTimeRate: number | null }
 export interface PersonWork extends WorkTotals { userId: string; name: string; job: SocialJob | null; dueCount: number; onTime: number }
@@ -216,6 +375,10 @@ export interface PostInput {
   scheduledAt?: string | null
   accountIds?: string[]
   captions?: Record<string, string | null>
+  /** Per account: what it gets of its own (kind of post, title, privacy, tags...). */
+  options?: Record<string, TargetOptions>
+  /** Per account: Metriq posts it itself (true) or a person does (false). */
+  autos?: Record<string, boolean>
 }
 export interface StepInput {
   step: Step
@@ -228,6 +391,8 @@ export interface StepInput {
   note?: string | null
   redo?: boolean
   scheduledAt?: string | null
+  /** Schedule: post it now, by the server's clock (instead of scheduledAt). */
+  now?: boolean
   publishedAt?: string | null
   links?: { accountId: string; url: string | null }[]
 }
@@ -262,6 +427,15 @@ export const socialApi = {
   saveStats: (slug: string, date: string, rows: StatInput[]) => api.post<{ saved: number }>(`/social/projects/${e(slug)}/stats`, { date, rows }),
   accountStats: (id: string) => api.get<AccountStats>(`/social/accounts/${e(id)}/stats`),
   removeStat: (id: string) => api.del<{ ok: true }>(`/social/stats/${e(id)}`),
+  connectSetup: () => api.get<ConnectSetup>('/social/connect/setup'),
+  /** Where to send the browser to sign in to the network. */
+  connectStart: (slug: string, network: string) => api.post<{ url: string }>(`/social/projects/${e(slug)}/connect/${e(network)}`),
+  connectionPages: (id: string, slug: string) => api.get<{ connection: { id: string; network: string; name: string }; accounts: NetPage[] }>(`/social/connections/${e(id)}/accounts${qs({ project: slug })}`),
+  removeConnection: (id: string) => api.del<{ ok: true; disconnected: number }>(`/social/connections/${e(id)}`),
+  linkAccount: (slug: string, body: { connectionId: string; platform: string; externalId: string; accountId?: string | null }) => api.post<{ accountId: string; read: SyncResult }>(`/social/projects/${e(slug)}/link`, body),
+  unlinkAccount: (id: string) => api.post<{ ok: true }>(`/social/accounts/${e(id)}/unlink`),
+  syncAccount: (id: string) => api.post<{ read: SyncResult }>(`/social/accounts/${e(id)}/sync`),
+  analytics: (q: AnalyticsQuery) => api.get<Analytics>(`/social/analytics${qs({ ...q })}`),
   growth: (from: string, to: string, project?: string | null) => api.get<GrowthReport>(`/social/growth${qs({ from, to, project })}`),
   work: (from: string, to: string, project?: string | null) => api.get<WorkReport>(`/social/work${qs({ from, to, project })}`),
 
@@ -273,7 +447,17 @@ export const socialApi = {
   archivePost: (id: string) => api.del<{ ok: true }>(`/social/posts/${e(id)}`),
   restorePost: (id: string) => api.post<P>(`/social/posts/${e(id)}/restore`),
   duplicatePost: (id: string) => api.post<P>(`/social/posts/${e(id)}/duplicate`),
-  uploadAsset: (id: string, file: File) => api.postRaw<P>(`/social/posts/${e(id)}/assets?name=${e(file.name)}`, file, file.type || 'application/octet-stream'),
+  /** One file up to 25 MB. `more`: what the browser measured (w, h, ms), `role: 'COVER'` for a cover, `replaces` + `crop` for a cut or a JPEG made from a file that is there. */
+  uploadAsset: (id: string, file: Blob, name: string, more: { role?: 'COVER'; w?: number | null; h?: number | null; ms?: number | null; replaces?: string; crop?: string } = {}) =>
+    api.postRaw<P>(`/social/posts/${e(id)}/assets${qs({ name, ...more })}`, file, file.type || 'application/octet-stream'),
+  startUpload: (id: string, body: { name: string; mime?: string; size: number; w?: number; h?: number; ms?: number }) => api.post<{ uploadId: string; pieceSize: number }>(`/social/posts/${e(id)}/uploads`, body),
+  uploadPiece: (uploadId: string, index: number, piece: Blob) => api.postRaw<{ ok: true; received: number }>(`/social/uploads/${e(uploadId)}/piece?index=${index}`, piece, 'application/octet-stream'),
+  finishUpload: (uploadId: string) => api.post<P>(`/social/uploads/${e(uploadId)}/finish`),
+  cancelUpload: (uploadId: string) => api.del<unknown>(`/social/uploads/${e(uploadId)}`),
+  updateAsset: (id: string, body: { altText: string | null }) => api.patch<P>(`/social/assets/${e(id)}`, body),
+  restoreOriginal: (id: string) => api.post<P>(`/social/assets/${e(id)}/original`),
+  sendTarget: (id: string) => api.post<P>(`/social/targets/${e(id)}/send`),
+  check: (id: string) => api.get<{ problems: Problem[] }>(`/social/posts/${e(id)}/check`),
   addLink: (id: string, url: string, name?: string) => api.post<P>(`/social/posts/${e(id)}/links`, { url, name: name || null }),
   removeAsset: (id: string) => api.del<P>(`/social/assets/${e(id)}`),
   orderAssets: (id: string, ids: string[]) => api.put<P>(`/social/posts/${e(id)}/assets/order`, { ids }),
@@ -284,5 +468,8 @@ export const socialApi = {
 
 /** The address of a creative that is a file: it downloads as it is, and shows as a picture with `?inline=1` after it. */
 export const assetHref = (id: string) => `${apiBase()}/social/assets/${e(id)}/file`
+/** The analytics as a file: one of its three tables. */
+export const analyticsCsvHref = (q: AnalyticsQuery, table: 'accounts' | 'networks' | 'posts') => `${apiBase()}/social/analytics${qs({ ...q, csv: table })}`
+export const isVideoFile = (a: { name: string; mimeType: string | null }) => /^video\//.test(a.mimeType ?? '') || /\.(mp4|mov|m4v|webm)$/i.test(a.name)
 /** A creative the browser can show as a picture. */
 export const isPicture = (a: { file: boolean; name: string; mimeType: string | null }) => a.file && /\.(png|jpe?g|gif|webp)$/i.test(a.name)

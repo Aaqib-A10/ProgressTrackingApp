@@ -1,3 +1,5 @@
+import { SHAPES, canAuto, checkTarget, kindOf, kindsFor } from './rules'
+import { rulePost, ruleTarget } from './publish'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { dateStringFromDb } from '../time'
@@ -265,7 +267,7 @@ export async function postDetail(me: SocialMe, id: string) {
     include: {
       ...CARD_INCLUDE,
       createdBy: PERSON,
-      targets: { include: { profile: { select: { platform: true, handle: true, url: true } } }, orderBy: { profile: { platform: 'asc' } } },
+      targets: { include: { profile: { select: { platform: true, handle: true, url: true, externalId: true, externalName: true, connectionId: true } } }, orderBy: { profile: { platform: 'asc' } } },
       assets: { include: { uploadedBy: PERSON }, orderBy: [{ round: 'desc' }, { position: 'asc' }] },
       comments: { include: { author: PERSON }, orderBy: { createdAt: 'asc' } },
       events: { include: { actor: PERSON }, orderBy: { at: 'desc' }, take: 200 },
@@ -275,6 +277,7 @@ export async function postDetail(me: SocialMe, id: string) {
   let ctx: SocialCtx
   try { ctx = await loadSocialById(me, row.brandId) } catch { throw new HttpError(404, 'Post not found') }
   const card = cardOut(row as never, { id: me.id, role: ctx.role })
+  const rules = rulePost(row, row.assets)
   const subjectIds = [...new Set(row.events.map((e) => e.subjectId).filter((x): x is string => !!x))]
   const subjects = subjectIds.length ? await prisma.user.findMany({ where: { id: { in: subjectIds } }, select: { id: true, name: true } }) : []
   const subjectOf = new Map(subjects.map((u) => [u.id, u]))
@@ -288,12 +291,26 @@ export async function postDetail(me: SocialMe, id: string) {
     briefSize: row.briefSize,
     briefLink: row.briefLink,
     createdBy: row.createdBy,
-    targets: row.targets.map((t) => ({
+    targets: row.targets.map((t) => {
+      const rt = ruleTarget(t)
+      const kind = kindOf(rules, rt)
+      return {
       id: t.id, profileId: t.profileId, platform: t.profile.platform, handle: t.profile.handle, url: t.profile.url,
       caption: t.caption, publishedUrl: t.publishedUrl,
-      reach: t.reach, views: t.views, likes: t.likes, comments: t.comments, shares: t.shares, saves: t.saves, clicks: t.clicks, metricsAt: t.metricsAt,
+      // What this account gets of its own, the kind of post it goes out as, and who posts it.
+      options: rt.options, kind, kinds: kindsFor(t.profile.platform), connected: rt.connected, name: t.profile.externalName,
+      canAuto: rt.connected && canAuto(t.profile.platform, kind), auto: t.auto,
+      state: t.publishState, error: t.publishError, sentAt: t.publishedAt, attempts: t.attempts,
+      reach: t.reach, views: t.views, likes: t.likes, comments: t.comments, shares: t.shares, saves: t.saves, clicks: t.clicks, metricsAt: t.metricsAt, metricsBy: t.metricsById ? 'PERSON' : t.metricsAt ? 'NETWORK' : null,
+      }
+    }),
+    assets: row.assets.map((a) => ({
+      id: a.id, round: a.round, position: a.position, name: a.name, url: a.url, file: !!a.storedName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt,
+      role: a.role, width: a.width, height: a.height, durationMs: a.durationMs, altText: a.altText, crop: a.crop, cropped: !!a.originalName,
     })),
-    assets: row.assets.map((a) => ({ id: a.id, round: a.round, position: a.position, name: a.name, url: a.url, file: !!a.storedName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt })),
+    // What the networks would refuse (stops) and what is worth knowing, account by account.
+    problems: row.targets.flatMap((t) => checkTarget(rules, ruleTarget(t))),
+    shapes: SHAPES,
     thread: row.comments.map((c) => ({ id: c.id, author: c.author, body: c.body, mentions: c.mentions, createdAt: c.createdAt })),
     history: row.events.map((e) => ({ id: e.id, type: e.type, actor: e.actor, subject: e.subjectId ? (subjectOf.get(e.subjectId) ?? null) : null, note: e.note, at: e.at })),
   }

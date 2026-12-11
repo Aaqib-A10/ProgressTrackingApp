@@ -166,7 +166,8 @@ describe('company walls in the app', () => {
           const m = /^:([A-Za-z0-9_]+)\??$/.exec(parts[i])
           if (!m) { paths = paths.map((p) => (i === 0 ? parts[i] : `${p}/${parts[i]}`)); continue }
           const vals = valuesFor(m[1], parts[i - 1] ?? '')
-          paths = paths.flatMap((p) => vals.map((v) => `${p}/${encodeURIComponent(v)}`))
+          // Cut at every step (the first 40 are the same ones as cutting at the end): an address with four ids would otherwise be millions of paths.
+          paths = paths.flatMap((p) => vals.map((v) => `${p}/${encodeURIComponent(v)}`)).slice(0, 40)
         }
         if (e.method === 'GET' && !e.path.includes(':')) paths.push(e.path + c1Query)
         for (const p of paths.slice(0, 40)) {

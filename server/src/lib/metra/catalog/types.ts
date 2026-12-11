@@ -47,6 +47,8 @@ export interface Table {
   date?: string
   /** Number columns that are added up. */
   sums?: string[]
+  /** An empty number here means "nobody knows", not zero: a column with no number at all is totalled as "not known". */
+  unknownNotZero?: boolean
   flags?: Record<string, Flag>
   /** Stored value -> the word the screen shows, per column ({ status: { OUT: 'Out of stock' } }). */
   words?: Record<string, Record<string, string>>

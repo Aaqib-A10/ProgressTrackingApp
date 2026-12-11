@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { CalendarClock, FolderKanban, Hourglass, Megaphone, Plus, Search, TrendingUp, Users, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
@@ -34,6 +34,14 @@ export default function SocialHome() {
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [tick, setTick] = useState(0)
+  // Back from a network's sign-in page that went wrong before Metriq knew which project it was for.
+  const told = useRef('')
+  useEffect(() => {
+    if (!params.get('connect') || told.current === params.toString()) return
+    told.current = params.toString() // said once, also where an effect runs twice
+    addToast({ type: params.get('connect') === 'cancelled' ? 'info' : 'error', message: params.get('connect') === 'cancelled' ? 'The sign-in was cancelled. Nothing was connected.' : params.get('why') || 'The sign-in did not work. Open the project, Settings, and press Connect again.' })
+    setParams((prev) => { const next = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'found', 'why', 'view']) next.delete(k); return next }, { replace: true })
+  }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let on = true
@@ -111,7 +119,7 @@ export default function SocialHome() {
       )}
       </section>
 
-      {postId && <PostWindow postId={postId} onClose={() => openPost(null)} onChanged={() => setTick((n) => n + 1)} onOpen={openPost} />}
+      {postId && <PostWindow key={postId} postId={postId} onClose={() => openPost(null)} onChanged={() => setTick((n) => n + 1)} onOpen={openPost} />}
       {creating && <NewProject onClose={() => setCreating(false)} onCreated={(slug) => navigate(`/app/social/p/${slug}?view=settings`)} />}
     </div>
   )

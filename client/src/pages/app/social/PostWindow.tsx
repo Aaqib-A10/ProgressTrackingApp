@@ -1,30 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Download, ExternalLink, FileText, Link2, Trash2, Upload, X } from 'lucide-react'
+import { AlertTriangle, Copy, ExternalLink, Trash2 } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
-import { MediaViewer, type MediaItem } from '../../../components/ui/MediaViewer'
 import { useToast } from '../../../components/ui/Toast'
-import { PersonAvatar, fieldCls, fmtAgo, fmtBytes } from '../../../components/projects/pmUi'
+import { PersonAvatar, fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
-import { FORMATS, assetHref, isPicture, socialApi, type PostAsset, type PostDetail, type PostInput, type PostTarget, type Project, type Step } from '../../../lib/socialApi'
+import { FORMATS, socialApi, type PostDetail, type PostInput, type Project, type Step, type TargetOptions } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { FORMAT_LABEL, NetworkMark, STAGE_META, StageChip, Tabs, accountName, eventText, networkLabel, num, when, fieldBare } from './socialUi'
+import { FORMAT_LABEL, NetworkMark, STAGE_META, StageChip, Tabs, eventText, networkLabel, when } from './socialUi'
 import { StepButtons, StepDialog } from './StageActions'
+import { Creative } from './PostMedia'
+import { HowItGoesOut, Numbers, tidy } from './PostOut'
 
 /**
  * One post, opened: its words (with a count against each network's limit and, where wanted, words
- * of its own for one account), the accounts it goes to, the brief and the creative round by round,
- * the comments, the history, and its numbers once it is live. The steps are the buttons at the top.
+ * of its own for one account), the accounts it goes to and how it goes out to each (PostOut.tsx), the
+ * brief and the creative round by round (PostMedia.tsx), the comments, the history, and its numbers
+ * once it is live. The steps are the buttons at the top.
  */
 
-type Draft = { title: string; format: PostDetail['format']; caption: string; hashtags: string; firstComment: string; link: string; pillarId: string; accountIds: string[]; captions: Record<string, string> }
+type Draft = { title: string; format: PostDetail['format']; caption: string; hashtags: string; firstComment: string; link: string; pillarId: string; accountIds: string[]; captions: Record<string, string>; options: Record<string, TargetOptions>; autos: Record<string, boolean> }
 
 const draftOf = (p: PostDetail): Draft => ({
   title: p.title, format: p.format, caption: p.caption ?? '', hashtags: p.hashtags ?? '', firstComment: p.firstComment ?? '', link: p.link ?? '', pillarId: p.pillar?.id ?? '',
   accountIds: p.targets.map((t) => t.profileId),
   captions: Object.fromEntries(p.targets.filter((t) => t.caption).map((t) => [t.profileId, t.caption as string])),
+  options: Object.fromEntries(p.targets.map((t) => [t.profileId, tidy(t.options)])),
+  autos: Object.fromEntries(p.targets.map((t) => [t.profileId, t.auto])),
 })
-const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
+/** Compared without the order of the keys: an option set and taken back is no change. */
+const flat = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : x))
+const clean = (d: Draft): Draft => ({ ...d, options: Object.fromEntries(d.accountIds.map((id) => [id, tidy(d.options[id])])), autos: Object.fromEntries(d.accountIds.filter((id) => id in d.autos).map((id) => [id, d.autos[id]])) })
+const same = (a: Draft, b: Draft) => flat(clean(a)) === flat(clean(b))
+/** The post changed on the server (a file, a step, Metriq posting it): what was typed here and not saved stays, the rest follows the post. */
+const rebase = (d: Draft, was: Draft, now: Draft): Draft => Object.fromEntries((Object.keys(now) as (keyof Draft)[]).map((k) => [k, flat(d[k]) === flat(was[k]) ? now[k] : d[k]])) as unknown as Draft
 const tagsIn = (s: string) => (s.match(/#[^\s#]+/g) ?? []).length
 const Label = ({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) => (
   <span className="mb-1 flex items-baseline justify-between gap-2 text-body-sm font-medium text-ink">{children}{hint && <span className="text-[11.5px] font-normal text-ink-muted">{hint}</span>}</span>
@@ -42,8 +51,19 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
   const [words, setWords] = useState<string>('all')
   const [confirmArchive, setConfirmArchive] = useState(false)
   const touched = useRef(false)
+  const shown = useRef<PostDetail | null>(null)
+  shown.current = post
 
-  const take = useCallback((p: PostDetail) => { setPost(p); setDraft(draftOf(p)) }, [])
+  // Counts what was put on screen: an answer asked for before a save and arriving after it is older than the screen, and is dropped.
+  const version = useRef(0)
+  const take = useCallback((p: PostDetail) => { version.current++; setPost(p); setDraft(draftOf(p)) }, [])
+  const changed = useCallback((p: PostDetail) => {
+    version.current++
+    const was = shown.current
+    setDraft((d) => (d && was ? rebase(d, draftOf(was), draftOf(p)) : draftOf(p)))
+    setPost(p)
+    touched.current = true
+  }, [])
   useEffect(() => {
     let on = true
     setPost(null)
@@ -59,6 +79,29 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
     return () => { on = false }
   }, [postId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (given) setProject(given) }, [given])
+  // While Metriq is posting it, the window follows along (nothing typed here is thrown away: only what is saved is read again).
+  // "Being posted" and "waits" both count: a post sent now waits a moment before it is picked up, and a video goes
+  // back to waiting between its steps. A post that waits for a later day is left alone until its time is near.
+  const sending = !!post?.targets.some((t) => t.state === 'SENDING' || t.state === 'WAITING')
+  useEffect(() => {
+    if (!sending) return
+    let asked = 0
+    const timer = window.setInterval(() => {
+      const p = shown.current
+      if (!p || p.archived) return
+      const busy = p.targets.some((t) => t.state === 'SENDING')
+      const over = p.scheduledAt ? Date.now() - new Date(p.scheduledAt).getTime() : -Infinity
+      const due = !p.changedAfterApproval && over >= -90_000 && p.targets.some((t) => t.state === 'WAITING')
+      if (!busy && !due) return
+      // Every 5 seconds while it is going out. A post that still waits long after its time (posting was switched
+      // off, the server is behind) is looked at once a minute, and after 4 hours not at all: by then it was given up.
+      if (!busy && (over > 4 * 3600_000 || (over > 10 * 60_000 && Date.now() - asked < 60_000))) return
+      asked = Date.now()
+      const v = version.current
+      socialApi.post(postId).then((r) => { if (version.current === v) changed(r.post) }).catch(() => undefined)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [sending, postId, changed])
 
   const dirty = !!post && !!draft && !same(draft, draftOf(post))
   const canEdit = !!post?.canEdit
@@ -75,6 +118,12 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
         link: draft.link.trim() || null, pillarId: draft.pillarId || null, accountIds: draft.accountIds,
         captions: Object.fromEntries(draft.accountIds.map((id) => [id, draft.captions[id] || null])),
       }
+      // What an account gets of its own and who posts it: sent only where it was changed here.
+      const was = draftOf(post)
+      const options = Object.fromEntries(draft.accountIds.filter((id) => flat(tidy(draft.options[id])) !== flat(was.options[id] ?? {})).map((id) => [id, tidy(draft.options[id])]))
+      const autos = Object.fromEntries(draft.accountIds.filter((id) => id in draft.autos && draft.autos[id] !== was.autos[id]).map((id) => [id, draft.autos[id]]))
+      if (Object.keys(options).length) body.options = options
+      if (Object.keys(autos).length) body.autos = autos
       const r = await socialApi.updatePost(post.id, body)
       take(r.post)
       touched.current = true
@@ -92,7 +141,6 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
     if (touched.current) onChanged()
     onClose()
   }
-  const changed = (p: PostDetail) => { take(p); touched.current = true }
   /** A step is taken on what is saved: what is on screen is saved first. */
   async function startStep(s: Step) {
     if (dirty && !(await save())) return
@@ -236,6 +284,9 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                   </label>
                 </div>
 
+                <HowItGoesOut post={post} project={project} accounts={picked} format={draft.format} options={draft.options} autos={draft.autos} dirty={dirty} canEdit={canEdit && !post.archived}
+                  onOptions={(id, o) => set('options', { ...draft.options, [id]: o })} onAuto={(id, v) => set('autos', { ...draft.autos, [id]: v })} onChanged={changed} />
+
                 {post.stage === 'PUBLISHED' && post.targets.length > 0 && <Numbers post={post} canEdit={canEdit} onSaved={changed} />}
               </div>
 
@@ -304,106 +355,6 @@ function Who({ label, person, extra, none = 'Nobody yet', late }: { label: strin
   )
 }
 
-// ---------- The creative, round by round ----------
-
-function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEdit: boolean; onChanged: (p: PostDetail) => void }) {
-  const { addToast } = useToast()
-  const input = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [link, setLink] = useState<string | null>(null)
-  const [view, setView] = useState<MediaItem | null>(null)
-  const current = Math.max(post.round, 1)
-  const rounds = [...new Set(post.assets.map((a) => a.round))].sort((a, b) => b - a)
-  if (!rounds.includes(current)) rounds.unshift(current)
-
-  async function upload(files: FileList | null) {
-    if (!files?.length) return
-    setBusy(true)
-    let last: PostDetail | null = null
-    try {
-      for (const f of Array.from(files)) {
-        if (f.size > 25 * 1024 * 1024) { addToast({ type: 'error', message: `${f.name} is larger than 25 MB: add a link to where it is kept instead` }); continue }
-        last = (await socialApi.uploadAsset(post.id, f)).post
-      }
-    } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not upload') }) } finally {
-      setBusy(false)
-      if (input.current) input.current.value = ''
-      if (last) onChanged(last)
-    }
-  }
-  const act = async (fn: () => Promise<{ post: PostDetail }>) => { try { onChanged((await fn()).post) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }
-  const move = (list: PostAsset[], i: number, by: number) => {
-    const ids = list.map((a) => a.id)
-    const j = i + by
-    if (j < 0 || j >= ids.length) return
-    ;[ids[i], ids[j]] = [ids[j], ids[i]]
-    void act(() => socialApi.orderAssets(post.id, ids))
-  }
-
-  return (
-    <div>
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <p className="text-body-sm font-medium text-ink">Creative</p>
-        {canEdit && (
-          <span className="flex items-center gap-1">
-            <input ref={input} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
-            <Button size="sm" variant="secondary" leadingIcon={<Upload size={13} />} disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Uploading…' : 'Add files'}</Button>
-            <Button size="sm" variant="ghost" leadingIcon={<Link2 size={13} />} onClick={() => setLink(link == null ? '' : null)}>Add a link</Button>
-          </span>
-        )}
-      </div>
-      {link != null && (
-        <form className="mb-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (!link.trim()) return; void act(() => socialApi.addLink(post.id, link.trim())).then(() => setLink(null)) }}>
-          <input autoFocus value={link} onChange={(e) => setLink(e.target.value)} placeholder="Figma, Canva or Drive link — https://" aria-label="Link to the creative" className={cn(fieldBare, 'h-8 w-full text-[13px] px-3')} />
-          <Button size="sm" type="submit" disabled={!/^https?:\/\/\S+$/i.test(link.trim())}>Add</Button>
-        </form>
-      )}
-      {rounds.map((r) => {
-        const list = post.assets.filter((a) => a.round === r)
-        const now = r === current
-        return (
-          <div key={r} className={cn('mb-2 rounded-btn border px-2.5 py-2', now ? 'border-line' : 'border-dashed border-line opacity-75')}>
-            {(rounds.length > 1 || current > 1) && <p className="mb-1.5 text-[11.5px] font-medium text-ink-muted">Round {r}{now ? ' · current' : ' · earlier'}</p>}
-            {!list.length ? <p className="py-3 text-center text-body-sm text-ink-faint">{now && current > 1 ? 'The new creative goes here.' : 'No creative yet. Add the picture, the video or a link to it.'}</p> : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {list.map((a, i) => (
-                  <div key={a.id} className="group relative">
-                    {isPicture(a) ? (
-                      <button type="button" onClick={() => setView({ href: assetHref(a.id), name: a.name, kind: 'image', size: fmtBytes(a.size) })} className="block aspect-square w-full overflow-hidden rounded-md border border-line bg-slate-100" title={a.name}>
-                        <img src={`${assetHref(a.id)}?inline=1`} alt={a.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                      </button>
-                    ) : (
-                      <a href={a.file ? assetHref(a.id) : a.url ?? '#'} target={a.file ? undefined : '_blank'} rel="noreferrer noopener" title={a.name}
-                        className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border border-line bg-slate-50 px-1.5 text-center text-[11px] text-ink-muted hover:border-line-strong hover:text-ink">
-                        {a.file ? <FileText size={18} /> : <ExternalLink size={18} />}<span className="line-clamp-2 break-all">{a.name}</span>{a.file && <span className="inline-flex items-center gap-0.5 text-[10px] text-ink-faint"><Download size={9} />{fmtBytes(a.size)}</span>}
-                      </a>
-                    )}
-                    {canEdit && now && (
-                      <span className="absolute inset-x-0.5 top-0.5 flex justify-between opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                        <span className="flex gap-0.5">
-                          {list.length > 1 && i > 0 && <IconBtn label="Move earlier" onClick={() => move(list, i, -1)}><ArrowLeft size={11} /></IconBtn>}
-                          {list.length > 1 && i < list.length - 1 && <IconBtn label="Move later" onClick={() => move(list, i, 1)}><ArrowRight size={11} /></IconBtn>}
-                        </span>
-                        <IconBtn label={`Remove ${a.name}`} onClick={() => void act(() => socialApi.removeAsset(a.id))}><X size={11} /></IconBtn>
-                      </span>
-                    )}
-                    {list.length > 1 && now && <span className="absolute bottom-0.5 left-0.5 rounded bg-card/90 px-1 text-[10px] font-medium tabular-nums text-ink-muted">{i + 1}</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
-      {view && <MediaViewer item={view} onClose={() => setView(null)} />}
-    </div>
-  )
-}
-
-const IconBtn = ({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) => (
-  <button type="button" aria-label={label} title={label} onClick={onClick} className="rounded bg-card/95 p-1 text-ink-muted shadow-xs ring-1 ring-line hover:text-ink">{children}</button>
-)
-
 // ---------- Comments ----------
 
 function Thread({ post, project, onChanged }: { post: PostDetail; project: Project; onChanged: (p: PostDetail) => void }) {
@@ -448,63 +399,6 @@ function Thread({ post, project, onChanged }: { post: PostDetail; project: Proje
             <Button size="sm" className="ml-auto" disabled={busy || !body.trim()} onClick={() => void send()}>Comment</Button>
           </div>
         </div>
-      )}
-    </div>
-  )
-}
-
-// ---------- Numbers of a live post ----------
-
-const METRICS = ['reach', 'views', 'likes', 'comments', 'shares', 'saves', 'clicks'] as const
-
-function Numbers({ post, canEdit, onSaved }: { post: PostDetail; canEdit: boolean; onSaved: (p: PostDetail) => void }) {
-  return (
-    <div>
-      <p className="mb-1 text-body-sm font-medium text-ink">How it did <span className="font-normal text-ink-muted">· type the numbers from each network</span></p>
-      <div className="space-y-2">{post.targets.map((t) => <TargetRow key={t.id} target={t} canEdit={canEdit} onSaved={onSaved} />)}</div>
-    </div>
-  )
-}
-
-function TargetRow({ target, canEdit, onSaved }: { target: PostTarget; canEdit: boolean; onSaved: (p: PostDetail) => void }) {
-  const { addToast } = useToast()
-  const start = () => ({ publishedUrl: target.publishedUrl ?? '', ...Object.fromEntries(METRICS.map((k) => [k, target[k] == null ? '' : String(target[k])])) }) as Record<string, string>
-  const [v, setV] = useState(start)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => { setV(start()) }, [target]) // eslint-disable-line react-hooks/exhaustive-deps
-  const dirty = JSON.stringify(v) !== JSON.stringify(start())
-  async function save() {
-    setBusy(true)
-    try {
-      const body = { publishedUrl: v.publishedUrl.trim() || null, ...Object.fromEntries(METRICS.map((k) => [k, v[k].trim() === '' ? null : Math.max(0, Math.round(Number(v[k])))])) }
-      if (METRICS.some((k) => v[k].trim() !== '' && !Number.isFinite(Number(v[k])))) { addToast({ type: 'error', message: 'The numbers have to be whole numbers' }); return }
-      onSaved((await socialApi.saveTarget(target.id, body)).post)
-      addToast({ type: 'success', message: 'Numbers saved' })
-    } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusy(false) }
-  }
-  return (
-    <div className="rounded-btn border border-line p-2.5">
-      <div className="mb-2 flex items-center gap-2">
-        <NetworkMark platform={target.platform} size={22} live={!!target.publishedUrl} />
-        <span className="truncate text-body-md font-medium text-ink">{accountName(target)}</span>
-        {target.publishedUrl && <a href={target.publishedUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-body-sm text-primary-ink hover:underline"><ExternalLink size={12} /> Open</a>}
-        {target.metricsAt && <span className="ml-auto text-[11px] text-ink-faint">numbers from {fmtAgo(target.metricsAt)}</span>}
-      </div>
-      {canEdit ? (
-        <>
-          <input value={v.publishedUrl} onChange={(e) => setV({ ...v, publishedUrl: e.target.value })} placeholder="Link to the post — https://" aria-label="Link to the post" className={cn(fieldBare, 'mb-2 w-full h-8 text-[13px] px-3')} />
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
-            {METRICS.map((k) => (
-              <label key={k} className="block">
-                <span className="mb-0.5 block text-[11px] capitalize text-ink-muted">{k}</span>
-                <input inputMode="numeric" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d]/g, '') })} className={cn(fieldBare, 'h-8 w-full px-2 text-[13px] tabular-nums')} />
-              </label>
-            ))}
-          </div>
-          {dirty && <div className="mt-2 flex justify-end"><Button size="sm" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save numbers'}</Button></div>}
-        </>
-      ) : (
-        <div className="grid grid-cols-4 gap-1.5 text-body-sm sm:grid-cols-7">{METRICS.map((k) => <div key={k}><span className="block text-[11px] capitalize text-ink-muted">{k}</span><span className="tabular-nums text-ink">{num(target[k])}</span></div>)}</div>
       )}
     </div>
   )

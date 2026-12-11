@@ -183,14 +183,14 @@ export default function SocialProject() {
       ) : view === 'calendar' ? (
         <PostCalendar project={slug} refresh={tick} onOpen={(id) => go({ post: id })} onNew={works ? (day) => setCreating({ day }) : undefined} />
       ) : view === 'growth' ? (
-        <GrowthView slug={slug} refresh={tick} />
+        <GrowthView key={slug} slug={slug} refresh={tick} />
       ) : view === 'work' ? (
         <WorkView slug={slug} refresh={tick} onOpenPost={(id) => go({ post: id })} />
       ) : (
         <ProjectSettings project={project} onChanged={setProject} />
       )}
 
-      {postId && project && <PostWindow postId={postId} project={project} onClose={() => go({ post: null })} onChanged={changed} onOpen={(id) => go({ post: id })} />}
+      {postId && project && <PostWindow key={postId} postId={postId} project={project} onClose={() => go({ post: null })} onChanged={changed} onOpen={(id) => go({ post: id })} />}
       {creating && project && <NewPostDialog project={project} day={creating.day} onClose={() => setCreating(null)} onCreated={(p) => { setCreating(null); changed(); go({ post: p.id }) }} />}
       {stepFor && project && <StepDialog post={stepFor.post} step={stepFor.step} project={project} onClose={() => setStepFor(null)} onDone={() => { setStepFor(null); changed() }} />}
     </div>

@@ -10,6 +10,8 @@ import { startTaskReminders } from './lib/taskReminders'
 import { startNoteReminders } from './lib/noteReminders'
 import { startDialerReminders } from './lib/dialer/tasks'
 import { startLeadSla } from './lib/leads/sla'
+import { startSocialSync } from './lib/social/sync'
+import { startSocialPublisher } from './lib/social/publish'
 import { startLeadTasks } from './lib/leads/tasks'
 import { startTalkLoopSync } from './lib/talkloop/sync'
 import { startLeadInbox } from './lib/leads/inbox'
@@ -66,6 +68,8 @@ app.listen(PORT, () => {
   startNoteReminders()
   startDialerReminders()
   startLeadSla()
+  startSocialSync()
+  startSocialPublisher()
   startLeadTasks()
   startTalkLoopSync()
   startLeadInbox()

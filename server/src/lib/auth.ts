@@ -1,4 +1,4 @@
-import { createHash } from 'crypto'
+import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import bcrypt from 'bcryptjs'
 import jwt, { type SignOptions } from 'jsonwebtoken'
 import type { Role } from '@prisma/client'
@@ -15,6 +15,19 @@ const JWT_SECRET = (() => {
   return 'dev-secret-change-me'
 })()
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d'
+
+// --- Signed text ---
+// A short signature of a piece of text, for addresses and sign-in states the server hands out and reads back
+// itself (a file a social network fetches, the state of a sign-in at a network). `purpose` keeps one kind of
+// signature from being used as another.
+export function signText(purpose: string, text: string): string {
+  return createHmac('sha256', JWT_SECRET).update(`mq:${purpose}:${text}`).digest('base64url')
+}
+export function signedBy(purpose: string, text: string, signature: string): boolean {
+  const want = Buffer.from(signText(purpose, text))
+  const got = Buffer.from(String(signature))
+  return want.length === got.length && timingSafeEqual(want, got)
+}
 const RESET_EXPIRES_IN = '30m'
 
 // --- Passwords ---

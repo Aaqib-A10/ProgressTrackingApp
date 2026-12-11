@@ -190,7 +190,7 @@ export const SOCIAL: Entry[] = [
         })),
         dated: true,
         head: [
-          `Followers are compared from ${o.period.from} to ${o.period.to} (${o.period.days} days); posts per stage and "waiting" are as of now. The counts are typed by the team, they are not read from the networks.`,
+          `Followers are compared from ${o.period.from} to ${o.period.to} (${o.period.days} days); posts per stage and "waiting" are as of now. The counts are read by Metriq for an account that is connected to its network, and typed by the team for the others.`,
           o.projects.length ? `All projects together: ${totalLine(o.total)}.` : `${ctx.me.name} is in no social project.`,
           o.queue.length ? `Waiting for ${ctx.me.name} (${o.queue.length}): ${o.queue.slice(0, 20).map((p) => `"${cut(p.title, 60)}" (${p.project.name}, ${why(p)})`).join('; ')}${o.queue.length > 20 ? '; and more' : ''}.` : (o.projects.length ? `Nothing waits for ${ctx.me.name}.` : ''),
         ].filter(Boolean),
@@ -373,7 +373,7 @@ export const SOCIAL: Entry[] = [
         rows: narrowed ? some : all,
         dated: true,
         head: [
-          `From ${o.period.from} to ${o.period.to} (${o.period.days} days)${p.project ? `, project ${p.project.name}` : ''}. Followers gained = the count at the end of the period minus the last count before it started. The counts are typed by the team, they are not read from the networks; an account with fewer than two counts cannot be compared.`,
+          `From ${o.period.from} to ${o.period.to} (${o.period.days} days)${p.project ? `, project ${p.project.name}` : ''}. Followers gained = the count at the end of the period minus the last count before it started. The counts are read by Metriq for an account that is connected to its network, and typed by the team for the others; an account with fewer than two counts cannot be compared.`,
           narrowed ? `The ${some.length === 1 ? 'account that fits' : `${some.length} accounts that fit`} "${p.words.join(' ')}": ${known.length ? `followers gained ${signed(sum(known, 'gained'))}` : 'followers gained not known (fewer than two counts)'}; followers now ${sum(some, 'followers').toLocaleString('en-US')}.` : '',
           o.accounts.length ? `${narrowed ? 'Every account' : 'In total'}: ${totalLine(o.total)}.` : `${ctx.me.name} sees no social account${p.project ? ' in this project' : ''}.`,
           o.accounts.length ? `The ${o.period.days} days before (${o.before.from} to ${o.before.to}): followers gained ${signed(o.beforeNet)}.` : '',
@@ -461,11 +461,181 @@ export const SOCIAL: Entry[] = [
 
 /** Every count of one account, newest first. */
 async function one(ctx: Ctx, id: string, name: string): Promise<Loaded | { error: string }> {
-  type Stat = { date: string; followers: number; gained: number | null; reach: number | null; views: number | null; engagements: number | null; clicks: number | null; note: string | null; enteredBy: Person | null }
+  type Stat = { date: string; followers: number; gained: number | null; reach: number | null; views: number | null; engagements: number | null; clicks: number | null; source?: string; note: string | null; enteredBy: Person | null }
   const r = await get<{ rows: Stat[] }>(ctx, `/api/social/accounts/${encodeURIComponent(id)}/stats`)
   if (r.error !== undefined) return { error: r.error }
   return {
-    rows: r.body.rows.map((x) => ({ day: x.date, followers: x.followers, gained: x.gained, reach: x.reach, views: x.views, engagements: x.engagements, clicks: x.clicks, note: x.note ?? '', typedBy: who(x.enteredBy) })),
-    head: [`The counts typed for ${name}, newest first${r.body.rows.length ? '' : ': none yet'}. "Gained" is against the count before it, however many days earlier that was.`],
+    rows: r.body.rows.map((x) => ({ day: x.date, followers: x.followers, gained: x.gained, reach: x.reach, views: x.views, engagements: x.engagements, clicks: x.clicks, note: x.note ?? '', typedBy: x.source === 'AUTO' ? 'Metriq (read from the network)' : who(x.enteredBy) })),
+    head: [`The counts of ${name} (typed by a person, or read by Metriq when the account is connected), newest first${r.body.rows.length ? '' : ': none yet'}. "Gained" is against the count before it, however many days earlier that was.`],
   }
 }
+
+// ---------- Numbers by network, post by post, and what is connected (/api/social/analytics) ----------
+
+interface Sum { posts: number; reach: number | null; views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null; clicks: number | null; interactions: number | null; rate: number | null; rateOf: string | null }
+interface Analytics {
+  period: { from: string; to: string; days: number }; before: { from: string; to: string }
+  followers: Total; followersBefore: number | null; posts: Sum; postsBefore: Sum
+  networks: { platform: string; label: string; accounts: number; connected: number; followers: Total; beforeNet: number | null; posts: Sum; postsBefore: Sum }[]
+  projects: { name: string; followers: Total; beforeNet: number | null; posts: Sum }[]
+  accounts: { platform: string; handle: string | null; project: { name: string }; connected: boolean; connectable: boolean; syncedAt: string | null; syncError: string | null; growth: { latest: { date: string; followers: number } | null; net: number | null }; daysSince: number | null; posts: Sum }[]
+  list: { platform: string; handle: string | null; project: { name: string }; url: string | null; title: string | null; text: string | null; kind: string; postedAt: string; reach: number | null; views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null; clicks: number | null; interactions: number | null; rate: number | null; source: string }[]
+  bestTimes: { weekday: number; hour: number; posts: number; interactions: number }[]
+  readAt: string | null
+}
+const WEEKDAY = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const KIND: Record<string, string> = { POST: 'Post', PHOTO: 'Picture', IMAGE: 'Picture', CAROUSEL: 'Carousel', VIDEO: 'Video', REEL: 'Reel', SHORT: 'Short', STORY: 'Story', LINK: 'Link', DOCUMENT: 'Document', TEXT: 'Text' }
+const count = (n: number | null | undefined) => (n == null ? 'not known' : n.toLocaleString('en-US'))
+const sumLine = (x: Sum) => x.posts === 0
+  ? 'no post went out'
+  : `${x.posts} post${x.posts === 1 ? '' : 's'}, reach ${count(x.reach)}, views ${count(x.views)}, interactions (likes + comments + shares + saves) ${count(x.interactions)}${x.rate != null ? `, engagement rate ${share(x.rate)} (interactions ÷ ${x.rateOf === 'views' ? 'views' : 'reach'}, totals divided)` : ''}, clicks ${count(x.clicks)}`
+
+/** The analytics of a period, for one project or for everything the person sees. */
+async function analyticsOf(ctx: Ctx, a: Args): Promise<{ o: Analytics; p: { project: Project | null; words: string[]; names: string } } | { error: string }> {
+  const p = await scopeOf(ctx, a)
+  if ('error' in p) return { error: p.error }
+  const r = await get<Analytics>(ctx, '/api/social/analytics', { ...days(a, ctx), ...(p.project ? { project: p.project.slug } : {}) })
+  if (r.error !== undefined) return { error: r.error }
+  return { o: r.body, p }
+}
+const scopeLine = (o: Analytics, p: { project: Project | null }) => `From ${o.period.from} to ${o.period.to} (${o.period.days} days)${p.project ? `, project ${p.project.name}` : ', every social project the person can open'}.`
+
+export const SOCIAL_NUMBERS: Entry[] = [
+  {
+    key: 'social.networks', label: 'Social numbers by network', area: 'Marketing', app: '/app/social/growth',
+    about: 'How the social accounts did in a period, NETWORK BY NETWORK and all together (the last 30 days unless dates are given; item = one project): per network its accounts and how many are connected, followers now, followers gained and growth in percent, the posts that went out, their reach, views, likes, comments, shares, saves, clicks, interactions and engagement rate; the totals over every network, the same for the days before, per project, and the hours of the week the posts did best.',
+    says: ['by network', 'by platform', 'platform wise', 'each platform', 'each network', 'all socials', 'overall social', 'social overview', 'social analytics', 'social numbers', 'social performance', 'engagement rate', 'total reach', 'reach this month', 'how is instagram doing', 'how is linkedin doing', 'how is facebook doing', 'how is youtube doing', 'best time to post', 'platform wise data', 'har platform', 'sab socials', 'kis platform'],
+    who: inSocial, pin: inSocial, takes: ['from_to', 'item'],
+    blocks: ['social-growth'], apis: ['/api/social/analytics', '/api/social/projects'], models: ['SocialNetPost'],
+    suggest: 'How did each of our social networks do this month?',
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const got = await analyticsOf(ctx, a)
+      if ('error' in got) return { error: got.error }
+      const { o, p } = got
+      const all: Row[] = o.networks.map((n) => ({
+        network: n.label, accounts: n.accounts, connected: n.connected, followers: n.followers.followers, gained: n.followers.net, growth: share(n.followers.rate), gainedBefore: n.beforeNet,
+        posts: n.posts.posts, reach: n.posts.reach, views: n.posts.views, likes: n.posts.likes, replies: n.posts.comments, shares: n.posts.shares, saves: n.posts.saves, clicks: n.posts.clicks,
+        interactions: n.posts.interactions, engagementRate: share(n.posts.rate), postsBefore: n.postsBefore.posts, reachBefore: n.postsBefore.reach,
+      }))
+      const some = fitting(all, p.words, ['network'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'network', p.names)
+      return {
+        rows: p.words.length && some.length ? some : all,
+        dated: true,
+        head: [
+          `${scopeLine(o, p)} Followers come from the counts; a post's numbers are read by Metriq from the network for a connected account, and are the ones a person typed on the post for the others. A number nobody has is "not known", it is not zero.`,
+          o.accounts.length ? `All networks together: ${totalLine(o.followers)}; ${sumLine(o.posts)}.` : `${ctx.me.name} sees no social account${p.project ? ' in this project' : ''}.`,
+          p.words.length && some.length ? `The table below holds only what fits "${p.words.join(' ')}" (${some.map((r) => r.network).join(', ')}); the line above is every network.` : '',
+          o.accounts.length ? `The ${o.period.days} days before (${o.before.from} to ${o.before.to}): followers gained ${signed(o.followersBefore)}; ${sumLine(o.postsBefore)}.` : '',
+          o.projects.length > 1 ? `Per project: ${o.projects.map((x) => `${x.name}: ${totalLine(x.followers)}; ${sumLine(x.posts)}`).join(' | ')}.` : '',
+          o.bestTimes.length ? `The hours the posts of the last 90 days did best (average interactions of the posts that went out in that hour, hours with two posts or more): ${o.bestTimes.map((b) => `${WEEKDAY[b.weekday]} ${String(b.hour).padStart(2, '0')}:00 (${b.interactions} over ${b.posts} posts)`).join(', ')}.` : '',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['network', 'networks'],
+      columns: [
+        { key: 'network', label: 'network' }, { key: 'accounts', label: 'accounts', kind: 'number' }, { key: 'connected', label: 'connected accounts', kind: 'number' }, { key: 'followers', label: 'followers now', kind: 'number' },
+        { key: 'gained', label: 'followers gained', kind: 'number' }, { key: 'growth', label: 'growth' }, { key: 'gainedBefore', label: 'gained in the days before', kind: 'number' }, { key: 'posts', label: 'posts', kind: 'number' },
+        { key: 'reach', label: 'reach', kind: 'number' }, { key: 'views', label: 'views', kind: 'number' }, { key: 'likes', label: 'likes', kind: 'number' }, { key: 'replies', label: 'comments', kind: 'number' },
+        { key: 'shares', label: 'shares', kind: 'number' }, { key: 'saves', label: 'saves', kind: 'number' }, { key: 'clicks', label: 'clicks', kind: 'number' }, { key: 'interactions', label: 'interactions', kind: 'number' },
+        { key: 'engagementRate', label: 'engagement rate' }, { key: 'postsBefore', label: 'posts in the days before', kind: 'number' }, { key: 'reachBefore', label: 'reach in the days before', kind: 'number' },
+      ],
+      sums: ['accounts', 'connected', 'followers', 'gained', 'posts', 'reach', 'views', 'likes', 'replies', 'shares', 'saves', 'clicks', 'interactions'], unknownNotZero: true,
+    },
+    tip: 'One row per network; "All networks together" in the lines above the table is the overall total. Account by account is social.growth; post by post is social.results. The engagement rate of several posts divides their totals: do not average the rates yourself.',
+  },
+  {
+    key: 'social.results', label: 'Social post results', area: 'Marketing', app: '/app/social/growth',
+    about: 'Every post that went out on the social accounts in a period (the last 30 days unless dates are given; item = a project, a network or an account), newest first, with its numbers: when it was posted, the network and account, the kind (post, reel, story, video, short...), its words, reach, views, likes, comments, shares, saves, clicks, interactions, engagement rate, where the numbers come from (read by Metriq or typed) and its link. For a connected account this is everything the network shows, also posts that were not made in Metriq.',
+    says: ['post results', 'results of the posts', 'how did the posts do', 'post performance', 'best post', 'top post', 'top posts', 'most liked', 'most reach', 'most views', 'most comments', 'which post did best', 'worst post', 'posts published', 'what did we post', 'reel views', 'video views', 'konsi post', 'sab se zyada reach', 'post ka result'],
+    who: inSocial, takes: ['from_to', 'item'],
+    blocks: ['social-growth'], apis: ['/api/social/analytics', '/api/social/projects'], models: ['SocialNetPost'],
+    suggest: 'Which of our posts did best this month?',
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const got = await analyticsOf(ctx, a)
+      if ('error' in got) return { error: got.error }
+      const { o, p } = got
+      const all: Row[] = o.list.map((x) => ({
+        posted: x.postedAt, project: x.project.name, network: net(x.platform), account: account(x), kind: KIND[x.kind] ?? x.kind, post: cut(x.title || x.text, 160) || '(no words)',
+        reach: x.reach, views: x.views, likes: x.likes, replies: x.comments, shares: x.shares, saves: x.saves, clicks: x.clicks, interactions: x.interactions, engagementRate: share(x.rate),
+        numbersFrom: x.source === 'NETWORK' ? 'read by Metriq' : 'typed', link: x.url ?? '',
+      }))
+      const some = fitting(all, p.words, ['network', 'account', 'kind', 'post'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'post, network or account', p.names)
+      const rows = p.words.length && some.length ? some : all
+      return {
+        rows,
+        dated: true,
+        head: [
+          `${scopeLine(o, p)} The posts that went out, newest first${o.list.length >= 500 ? ' (the newest 500)' : ''}. A number the network does not give, or nobody typed, is empty: it is not zero.`,
+          `All of them together: ${sumLine(o.posts)}.`,
+          `The ${o.period.days} days before: ${sumLine(o.postsBefore)}.`,
+        ],
+        notes: p.words.length && !some.length ? [`No post of ${p.project!.name} fits "${p.words.join(' ')}", so all of them are given.`] : [],
+      }
+    },
+    table: {
+      unit: ['post', 'posts'],
+      columns: [
+        { key: 'posted', label: 'posted', kind: 'time' }, { key: 'project', label: 'project' }, { key: 'network', label: 'network' }, { key: 'account', label: 'account' }, { key: 'kind', label: 'kind' }, { key: 'post', label: 'post', kind: 'long' },
+        { key: 'reach', label: 'reach', kind: 'number' }, { key: 'views', label: 'views', kind: 'number' }, { key: 'likes', label: 'likes', kind: 'number' }, { key: 'replies', label: 'comments', kind: 'number' },
+        { key: 'shares', label: 'shares', kind: 'number' }, { key: 'saves', label: 'saves', kind: 'number' }, { key: 'clicks', label: 'clicks', kind: 'number' }, { key: 'interactions', label: 'interactions', kind: 'number' },
+        { key: 'engagementRate', label: 'engagement rate' }, { key: 'numbersFrom', label: 'numbers from' }, { key: 'link', label: 'link' },
+      ],
+      groups: ['project', 'network', 'kind'], date: 'posted', sums: ['reach', 'views', 'likes', 'replies', 'shares', 'saves', 'clicks', 'interactions'], unknownNotZero: true,
+    },
+    tip: 'The posts still on their way (draft, in design, in review, scheduled) are social.posts. One post made in Metriq, with its history, is social.post.',
+  },
+  {
+    key: 'social.connections', label: 'Connected social accounts', area: 'Marketing', app: '/app/social',
+    about: 'Which social accounts are connected to their network, so that Metriq reads their followers and post numbers by itself and can post to them: per account its project, network, whether it is connected, when it was last read, what went wrong at the last read, and its followers; which networks Metriq can connect to on this server, and the sign-ins the person may use (never a key or a password).',
+    says: ['connected accounts', 'is it connected', 'instagram connected', 'facebook connected', 'linkedin connected', 'youtube connected', 'account connected', 'accounts connected', 'socials connected', 'connect instagram', 'connect facebook', 'connect linkedin', 'connect youtube', 'which accounts are connected', 'not connected', 'last synced', 'last read', 'sync error', 'why are the numbers not updating', 'reconnect', 'auto posting', 'can metriq post', 'connect nahi', 'account connect'],
+    who: inSocial, takes: ['item'],
+    blocks: ['social-projects'], apis: ['/api/social/analytics', '/api/social/connect/setup', '/api/social/projects'], models: ['SocialConnection'],
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const got = await analyticsOf(ctx, {})
+      if ('error' in got) return { error: got.error }
+      type Setup = { on: boolean; publish: boolean; networks: { key: string; label: string; platforms: string[]; ready: boolean }[]; connections: { network: string; label: string; name: string; status: string; error: string | null; by: Person | null; accounts: number; expiresAt: string | null }[] }
+      const s = await get<Setup>(ctx, '/api/social/connect/setup')
+      if (s.error !== undefined) return { error: s.error }
+      const p = await scopeOf(ctx, a)
+      if ('error' in p) return { error: p.error }
+      const at = (iso: string | null) => (iso ? DateTime.fromISO(iso, { zone: ctx.zone }).toFormat('d LLL yyyy, HH:mm') : '')
+      const all: Row[] = got.o.accounts.map((x) => ({
+        account: account(x), project: x.project.name, network: net(x.platform),
+        connected: x.connected ? 'Yes' : 'No', readBy: x.connected ? 'Metriq' : 'typed by the team', lastRead: x.syncedAt, problem: x.syncError ?? '',
+        canConnect: x.connected ? '' : x.connectable ? 'Yes' : s.body.networks.some((n) => n.platforms.includes(x.platform)) ? 'Not yet: the server has no keys for this network' : 'No: Metriq does not connect to this network, its numbers are typed',
+        followers: x.growth.latest?.followers ?? null,
+      }))
+      const inProject = p.project ? all.filter((r) => r.project === p.project!.name) : all
+      const some = fitting(inProject, p.words, ['account', 'network'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'social account', p.names)
+      const rows = p.words.length && some.length ? some : inProject
+      const ready = s.body.networks.filter((n) => n.ready).map((n) => n.label)
+      const waiting = s.body.networks.filter((n) => !n.ready).map((n) => n.label)
+      return {
+        rows,
+        head: [
+          !s.body.on ? 'Connecting accounts is switched off for this company: every count is typed.' : `Metriq can connect to: ${ready.join(', ') || 'no network yet'}${waiting.length ? `. Built in but not set up on this server yet: ${waiting.join(', ')}` : ''}. X, TikTok, Reddit and Google Business are not connected: their numbers are typed and their posts are put out by a person.`,
+          s.body.on ? `Posting from Metriq is ${s.body.publish ? 'on: a scheduled post goes out by itself to the connected accounts set to "Metriq posts it"' : 'switched off for this company: a person posts and marks the post published'}.` : '',
+          `${rows.filter((r) => r.connected === 'Yes').length} of ${rows.length} account${rows.length === 1 ? '' : 's'} ${p.project ? `of ${p.project.name} ` : ''}connected. A connected account is read about every 6 hours${got.o.readAt ? `; the last read of any of them was ${at(got.o.readAt)}` : ''}.`,
+          s.body.connections.length ? `Sign-ins ${ctx.me.name} may use: ${s.body.connections.map((c) => `${c.label} "${c.name}" (${c.status === 'OK' ? 'working' : `needs a new sign-in: ${c.error ?? ''}`}, ${c.accounts} account${c.accounts === 1 ? '' : 's'}${c.by ? `, signed in by ${who(c.by)}` : ''})`).join('; ')}.` : '',
+          'An account is connected in its project: Settings, Accounts, Connect (whoever runs the project).',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['account', 'accounts'],
+      columns: [
+        { key: 'account', label: 'account' }, { key: 'project', label: 'project' }, { key: 'network', label: 'network' }, { key: 'connected', label: 'connected' }, { key: 'readBy', label: 'numbers read by' },
+        { key: 'lastRead', label: 'last read', kind: 'time' }, { key: 'problem', label: 'problem at the last read', kind: 'long' }, { key: 'canConnect', label: 'can be connected' }, { key: 'followers', label: 'followers now', kind: 'number' },
+      ],
+      status: 'connected', groups: ['project', 'network'],
+      flags: {
+        broken: { label: 'with a problem', says: ['problem', 'error', 'broken', 'failed', 'not updating', 'reconnect', 'masla'], test: (r) => !!r.problem },
+        unconnected: { label: 'not connected', says: ['not connected', 'unconnected', 'typed', 'manual', 'connect nahi'], test: (r) => r.connected === 'No' },
+      },
+    },
+  },
+]

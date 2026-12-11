@@ -112,9 +112,9 @@ Reads the projects, the posts of a project, one post, the growth and the work nu
 
 ## 5. Later, not in this plan
 
-Reading follower counts from the networks by themselves (Meta, LinkedIn and YouTube each need their
-own app review), bringing numbers in from a CSV export, a link for a client to approve without an
-account, a PDF report per project.
+Bringing numbers in from a CSV export, a link for a client to approve without an account, a PDF
+report per project. (Reading the networks and posting to them were on this list; they are built, see
+"Part 2" at the end.)
 
 ## What was built
 
@@ -194,14 +194,6 @@ them) and so do the old planner's own rows. A new project that takes the name of
 that brand's project (one brand, not two of the same name). The projects page has a heading and more
 room between the numbers and the project cards.
 
-**Next: counts fetched by Metriq itself (asked 11 Dec).** Connect a network once, and followers are
-read every day instead of typed. What each network allows, checked against its own documentation on
-11 Dec 2026: Facebook Pages and Instagram professional accounts work with the company's own Meta
-developer app without Meta's review, for people who have a role on that app; LinkedIn pages need
-LinkedIn to approve the "Community Management API" for the company's app first (a vetted product:
-verified company, 500 calls a day in the first tier); Reddit and YouTube give public numbers to an
-app key; X and TikTok only through paid or reviewed access, so they stay typed. Not built yet.
-
 **Checked.** 21 unit tests (`social.test.ts`), 1 catalog test, 20 integration tests
 (`social.integration.test.ts`), 1 whole-app Metra test, 9 go-live questions; three older tests
 (`switches`, `companySwitches`, `departments`) follow the new switches; on screen, light and
@@ -210,5 +202,180 @@ a post through every step, the numbers of a live post, counts on two days, team 
 calendars, list view, the menu and "Edit menu". Not tried on screen: uploading a file as the
 creative (a link was used; uploads are covered by the integration tests).
 
-**Not built** (section 5 stands): posting to the networks, reading follower counts from them, CSV
-import of numbers, a client link for approval, a PDF report per project.
+**Not built** (section 5 stands): CSV import of numbers, a client link for approval, a PDF report
+per project.
+
+## Part 2: connected accounts, numbers read by Metriq, posting from Metriq
+
+Asked for by Aaqib on 11 and 12 Dec 2026: connect each platform so everything is fetched by itself,
+see the numbers platform by platform and all together, and a full place to post and schedule from,
+with every option the platforms give (kinds of post, shapes, thumbnail). Built 12 Dec 2026 on branch
+`erp`. Migrations `20261217090000_social_connect_publish` and
+`20261217100000_social_one_page_one_account`. Switches `social-connect` and `social-publish` (on for
+everyone, both under `social-studio`). 99 Technologies' daily work does not change: nothing is
+connected and nothing goes out until someone signs in to a network.
+
+**Which networks.** What each one allows, read from its own documentation in December 2026:
+
+| Network | Read by Metriq | Posted by Metriq | What it needs |
+|---|---|---|---|
+| Facebook Page | followers, each post's reach, views, reactions, comments, shares, clicks | post (words, link, pictures, one video), reel | the company's own Meta app; no review for people who have a role on the app |
+| Instagram (professional account tied to a Page) | followers, reach and views of the day, each post's reach, views, likes, comments, shares, saves | picture, carousel (up to 10), reel, story | same Meta app |
+| LinkedIn company page | followers, each post's impressions, reactions, comments, shares, clicks | post (words, link, pictures, one video), document | LinkedIn must approve "Community Management API" for the company's app |
+| YouTube channel | subscribers, each video's views, likes, comments | video, Short, with title, privacy, tags, category, thumbnail | a Google Cloud project with YouTube Data API v3 |
+| X, TikTok, Reddit, Google Business, other | typed | by hand, with a reminder at the time | paid or reviewed access only, so not connected |
+
+Facebook stories are posted by hand (Meta gives no way in). A kind Metriq cannot post is always
+"by hand", whatever was chosen before.
+
+**Connecting** (project Settings, Accounts). "Connect" opens the network's own sign-in; back in
+Metriq the accounts of the project that are plainly one of the pages the sign-in runs (same handle or
+link) are tied by themselves, and a window lists the rest to tie by hand or to add as new accounts.
+One page is one account in a company (the database refuses a second). An account does not change
+pages without being disconnected first. Disconnecting keeps every count and post already read. The
+sign-in keys are sealed in the database (the same sealing as the lead inbox), never sent to a screen
+and never logged. The sign-in is tied to the browser that started it and ends after ten minutes.
+Where a page is tied in a project the person cannot see, they are told "another project", not its
+name. "What the server needs" (the names of the `.env` lines and the address to enter at the
+network) is shown to a Super Admin of 99 Technologies only.
+
+**Reading.** Right after connecting, then about every 6 hours (a job at minute 17 of every hour takes
+the accounts that are due), and on "Read now": today's follower count, yesterday's reach and views
+where the network gives them, and the posts of the last 90 days with their numbers. A post made in
+Metriq is matched to the network's post by its id, else by its link however it was copied
+(`youtu.be`, `/shorts/`, `/reel/` and `/p/`, with or without what a share button adds), else, for a
+post made by hand with no link, by its opening words and its day when exactly one post fits; it is
+counted once. A number the network does not give this time (an old post, a refused call) keeps the
+number read or typed before. A sign-in the network no longer takes is marked, its maker is told once
+and the screen says "Sign in again"; a missing permission for one page does not end the sign-in for
+the others.
+
+**Growth** (`/app/social/growth`, and the Growth tab of a project). Overview: followers now, gained,
+growth, posts, reach, views, interactions, interaction rate, each against the period before; a chart;
+network by network; the posts that did best. By network: one row per network and "All together".
+Accounts: one row per account with whether it is connected, when it was read, what it gained.
+Posts: post by post, sortable, with a filter by kind. Filters by network and by account; CSV of each
+table (the posts CSV has every post, the screen the newest 500). "Type the counts" stays for the
+accounts that are not connected. Rates divide totals; they are never averaged.
+
+**Posting.** Each account of a post has its kind (post, reel, story, document, video, Short), who
+posts it (Metriq or a person), and the options its network gives (title, link, who can see it, tags,
+category, made for kids, tell subscribers, collaborators, the frame used as a reel's cover, share a reel to the feed). "How it goes out"
+checks the post against each network before it is scheduled: length of the words, number of
+hashtags, number, type, size, shape and length of the files; what would be refused stops the
+schedule for an account Metriq posts, and is only said for one a person posts. Where the fix is
+mechanical there is a button (cut to the shape, make it a JPEG). Schedule: a day and time, or "Post
+now" (the server's now). A job every minute sends what is due; each account goes out on its own, and
+its state shows on the post, the board and the calendar: waits, being posted, out (with its link),
+not posted (in the network's words, with "Send again"). The post becomes Published when every account
+is out. Accounts a person posts get "Time to post" at the time, once.
+
+Rules of the sender, each with a test:
+- An account is taken by one sender only; two rounds at once, or "Send again" pressed twice, post
+  once.
+- A send cut off in the middle (the server stopped) is not sent again by itself: after 45 minutes it
+  says "look at the account first, it may be out".
+- Once the network took the post it is never shown as failed, whatever goes wrong afterwards on
+  Metriq's side. A first comment or a cover the network refuses is said on the post, which is out.
+- A post changed after it was approved is held: it does not go out until the changes are approved.
+  Whoever owns, approved and scheduled it is told at its time.
+- A post whose time passed more than 3 hours ago and was never sent (server stopped, posting switched
+  off, held too long) is not sent late: it says so and a person decides.
+- A post is not changed while Metriq is in the middle of posting it: not its words, its files, its
+  time or its stage, and it is not archived. It says "Metriq is posting this right now".
+- When nobody knows whether the network took a post (the posting call got no answer, or the network's
+  own side broke), it is not sent again by itself, and moving its time does not queue it either: a
+  person looks at the account, then presses "Send again" or gives its link. A question that got no
+  answer (how far a file is, a new key) posted nothing, so it is simply asked again.
+- A reel Facebook has taken comes out on its own, so Metriq finishes writing it down as out whatever
+  happens to the post or its project meanwhile.
+- With `social-publish` off nothing is queued and nothing goes out, "Post now" included. The accounts
+  a person posts still get "Time to post".
+
+**The creative.** Files up to 25 MB in one piece and up to 250 MB in pieces (a video), in the order
+they go out; alt text per picture; a cover or thumbnail, uploaded or taken from a frame of the video;
+a cutting tool with the shapes each network takes (1:1, 4:5, 1.91:1, 16:9, 9:16, 2:3), which keeps the
+file as it was uploaded and gives the way back; "make it a JPEG". The networks fetch a file from an
+address signed for that one file for a day.
+
+**Metra** reads the numbers by network (`social.networks`), post by post (`social.results`) and what
+is connected (`social.connections`).
+
+**After a second read of the code (two reviewers, 12 Dec).** "Send again" pressed twice posted twice.
+A fault of the database right after the network took a post marked it failed, so it could be sent
+again. "Post now" went out with posting switched off, and took the browser's clock. A post whose time
+had passed long ago went out however late. A scheduled post edited after approval went out
+unapproved. One slow upload held every company's posts (now three rounds side by side). An account
+Metriq was to post, posted by a person after all, kept the post from becoming Published. Reading
+again wiped numbers the network no longer gave, could not match a YouTube or Facebook link, and
+counted a post twice when its two days fell in different periods. A missing permission for one page
+marked the whole sign-in as ended. The same page could be tied to two accounts. Instagram's daily
+reach was two days added up. Limits corrected: Instagram carousel 10 from Metriq, Facebook words
+63,206, YouTube description 5,000 bytes, YouTube thumbnail 2 MB refused. On the screens: the window
+did not follow a post from "waits" to "out"; messages of the screen itself came out as "Something
+went wrong"; a cut was offered for a video; "Done" dropped alt text not saved yet; typing counts
+missed the accounts a filter hid; another post or project opened with the last one's filters.
+
+**After a third read of the code (12 Dec).** With posting from Metriq switched off, nobody was told
+"Time to post" for the accounts they post by hand. "The post may be out" was said after calls that
+cannot have posted anything (a question about a file, a new key), and such a post was then never tried
+again. A file could be swapped, cut or taken away, and a post taken back to draft, moved or archived,
+while Metriq was half way through posting it. A post that failed with "may be out" was queued again by
+moving its time. A post that still waited for its day could take the numbers of a network post with
+the same opening words, and a post found by its words could take the one another post named by its
+link. A video put on a Facebook Page before Facebook had made its post was never matched to it. A
+percentage that went down came out of the CSV as text. A post asked for by a person and then left had
+no 3 hour limit. A fault on Metriq's own side while reading showed the server's own words on the
+screen. A cover could be replaced by a file that is not a picture. On the screen: an answer asked for
+before a save and arriving after it showed the old words; the post window asked the server every 5
+seconds for as long as it stayed open on a post that could not go out.
+
+**Checked.** 37 unit tests (`socialNet.test.ts`: the rules of each network, the size of a picture
+from its bytes, the signed address, the state of a sign-in, the address of a post, the CSV, and what
+Metriq says to LinkedIn and YouTube, answered by a pretend network; the YouTube upload goes through a
+real local server that counts the bytes). 30 integration tests (`socialConnect.integration.test.ts`:
+the whole way against a pretend Meta, from the sign-in to a post that is out, the failures, the
+switches). The whole test run on the final code (12 Dec): 432 of 432 unit tests, 827 of 829
+integration tests. The two that fail do so without this work too: `projects` "deadline watcher"
+(the local database is set to Los Angeles time and that code compares a time in the database's
+zone; it passes on a database in UTC) and `companySettings` "extra powers" (it finds a holiday row
+another test file left behind). **Not tried:** a real network. No developer app exists yet, so the first real sign-in,
+read and post are the first time Metriq talks to Meta, LinkedIn and YouTube; LinkedIn and YouTube
+were only tried against pretend answers written from their documentation.
+
+### Setting the networks up (once, by whoever runs the server)
+
+The address each network sends people back to is `<APP_URL>/api/social/connect/<network>/callback`
+with `meta`, `linkedin` or `youtube` (for live: `https://pulsetrack.online/api/social/connect/meta/callback`).
+The lines go in the server's `.env` (names only here; the values never leave that file), then the
+server is restarted. A network whose lines are missing shows "cannot be connected on this server
+yet" and stays typed.
+
+**Meta (Facebook and Instagram).** At developers.facebook.com make an app of type Business. Add the
+products "Facebook Login for Business" and "Instagram". In Facebook Login settings enter the
+callback address under "Valid OAuth Redirect URIs". Under App roles add each person who will sign in
+(they accept the invitation in their own Facebook). While the app is not reviewed by Meta, only
+people with a role on it can sign in, which is enough for the company's own pages. The Instagram
+account has to be a professional account tied to a Facebook Page. Permissions Metriq asks for:
+`pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`,
+`pages_read_user_content`, `read_insights`, `instagram_basic`, `instagram_content_publish`,
+`instagram_manage_comments`, `instagram_manage_insights`, `business_management`. `.env`:
+`META_APP_ID`, `META_APP_SECRET` (`META_GRAPH_VERSION` only to pin another version).
+Meta fetches pictures and videos from `https://pulsetrack.online/api/social/media/...`: Cloudflare
+must let that path through without a bot challenge, or Instagram posts fail with "the media could
+not be fetched".
+
+**LinkedIn.** At linkedin.com/developers make an app tied to the company page and have a page admin
+verify it. Ask for the product "Community Management API" (LinkedIn reviews it; days to weeks). In
+Auth enter the callback address. Scopes: `r_organization_social`, `w_organization_social`,
+`rw_organization_admin`. `.env`: `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`
+(`LINKEDIN_API_VERSION` only to pin another version). The person who signs in has to be an admin of
+the page.
+
+**YouTube.** At console.cloud.google.com make a project, switch on "YouTube Data API v3", set up the
+OAuth consent screen (External, and published, or the sign-in ends after 7 days), and make an OAuth
+client of type "Web application" with the callback address under "Authorized redirect URIs". Scopes:
+`youtube.upload`, `youtube.readonly`. `.env`: `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`. Until
+Google has audited the project, videos uploaded through it are locked as private by YouTube; the
+audit is asked for from the same console. A custom thumbnail needs a verified channel. Google's
+daily quota for the project limits how many videos can go up in a day.

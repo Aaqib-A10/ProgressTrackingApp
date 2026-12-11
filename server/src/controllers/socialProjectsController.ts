@@ -1,3 +1,6 @@
+import { linkOut, unlinkAccount } from '../lib/social/connect'
+import { AUTO_KINDS, kindsFor } from '../lib/social/rules'
+import { isOn } from '../lib/flags'
 import type { Response } from 'express'
 import { z } from 'zod'
 import { DateTime } from 'luxon'
@@ -92,7 +95,7 @@ async function projectOut(ctx: SocialCtx) {
   const b = ctx.brand
   const [members, profiles, pillars, stages, leads] = await Promise.all([
     prisma.socialMember.findMany({ where: { brandId: b.id }, select: { role: true, job: true, createdAt: true, user: { select: { id: true, name: true, isActive: true, department: { select: { name: true } } } } }, orderBy: { createdAt: 'asc' } }),
-    prisma.brandProfile.findMany({ where: { brandId: b.id }, select: { id: true, platform: true, handle: true, url: true, status: true }, orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }] }),
+    prisma.brandProfile.findMany({ where: { brandId: b.id }, select: { id: true, platform: true, handle: true, url: true, status: true, externalId: true, externalName: true, linkedAt: true, syncedAt: true, syncError: true, connectionId: true, connection: { select: { status: true, lastError: true, expiresAt: true, refreshBox: true } } }, orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }] }),
     prisma.socialPillar.findMany({ where: { brandId: b.id }, select: { id: true, name: true, color: true, position: true, _count: { select: { posts: true } } }, orderBy: [{ position: 'asc' }, { name: 'asc' }] }),
     prisma.socialPost.groupBy({ by: ['stage'], where: { brandId: b.id, archivedAt: null }, _count: { _all: true } }),
     // The people who run every project can be asked to approve without being added to it.
@@ -111,10 +114,14 @@ async function projectOut(ctx: SocialCtx) {
       ...active.map((m) => ({ id: m.user.id, name: m.user.name, job: m.job, role: m.role })),
       ...leads.filter((l) => !inTeam.has(l.id)).map((l) => ({ id: l.id, name: l.name, job: 'REVIEW', role: 'MANAGER' })),
     ],
-    accounts: profiles.filter((p) => isSocialAccount(p.platform)).map((p) => ({ id: p.id, platform: p.platform, handle: p.handle, url: p.url, status: p.status })),
+    accounts: profiles.filter((p) => isSocialAccount(p.platform)).map((p) => ({ id: p.id, platform: p.platform, handle: p.handle, url: p.url, status: p.status, link: linkOut(p, p.connection ?? undefined) })),
     pillars: pillars.map((p) => ({ id: p.id, name: p.name, color: p.color, posts: p._count.posts })),
     stages: counts,
-    networks: NETWORKS,
+    // Per network: its limits, the kinds of post an account of it can get, and the kinds Metriq can post itself.
+    networks: Object.fromEntries(Object.entries(NETWORKS).map(([k, v]) => [k, { ...v, kinds: kindsFor(k), auto: AUTO_KINDS[k] ?? [] }])),
+    // The two switches of the company: accounts can be connected, and Metriq may post.
+    connect: await isOn('social-connect', ctx.me.companyId),
+    publish: await isOn('social-publish', ctx.me.companyId),
   }
 }
 
@@ -246,6 +253,8 @@ export async function updateAccount(req: AuthedRequest, res: Response): Promise<
     where: { id: profile.id },
     data: { ...(d.handle !== undefined ? { handle: d.handle } : {}), ...(d.url !== undefined ? { url: d.url } : {}), ...(d.status ? { status: d.status } : {}) },
   })
+  // An archived account is no longer read or posted to: it lets go of its network.
+  if (d.status === 'ARCHIVED') await unlinkAccount(profile.id)
   res.json({ project: await projectOut(ctx) })
 }
 
@@ -320,7 +329,8 @@ export async function saveStats(req: AuthedRequest, res: Response): Promise<void
   if (new Set(d.rows.map((r) => r.accountId)).size !== d.rows.length) throw new HttpError(422, 'An account is there twice')
   const date = dbDateFromString(d.date)
   await prisma.$transaction(d.rows.map((r) => {
-    const data = { followers: r.followers, reach: r.reach ?? null, views: r.views ?? null, engagements: r.engagements ?? null, clicks: r.clicks ?? null, note: r.note, enteredById: ctx.me.id }
+    // Typed by a person: it says so, also when it takes the place of a count Metriq read.
+    const data = { followers: r.followers, reach: r.reach ?? null, views: r.views ?? null, engagements: r.engagements ?? null, clicks: r.clicks ?? null, note: r.note, enteredById: ctx.me.id, source: 'MANUAL' }
     return prisma.socialAccountStat.upsert({
       where: { profileId_date: { profileId: r.accountId, date } },
       create: { ...data, profileId: r.accountId, brandId: ctx.brand.id, date },
@@ -346,7 +356,7 @@ export async function accountStats(req: AuthedRequest, res: Response): Promise<v
       const date = dateStringFromDb(r.date)
       return {
         id: r.id, date, followers: r.followers, gained: gains.get(date) ?? null,
-        reach: r.reach, views: r.views, engagements: r.engagements, clicks: r.clicks, note: r.note,
+        reach: r.reach, views: r.views, engagements: r.engagements, clicks: r.clicks, note: r.note, source: r.source,
         enteredBy: r.enteredBy, canRemove: ctx.manages || r.enteredById === me.id,
       }
     }),

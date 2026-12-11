@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, History, PencilLine, TrendingUp, Users, Eye, Heart, Percent } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, BarChart3, Clock, Download, ExternalLink, Eye, FileText, Heart, History, LayoutDashboard, Network, PencilLine, Percent, Send, TrendingUp, Users } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { Card } from '../../../components/ui/Card'
@@ -7,45 +8,82 @@ import { EmptyState } from '../../../components/ui/EmptyState'
 import { StatCard } from '../../../components/StatCard'
 import { GroupedBarChart } from '../../../components/charts/GroupedBarChart'
 import { useToast } from '../../../components/ui/Toast'
-import { fieldCls } from '../../../components/projects/pmUi'
+import { fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
-import { socialApi, type AccountGrowth, type AccountStats, type GrowthReport, type StatInput } from '../../../lib/socialApi'
+import { analyticsCsvHref, socialApi, type AccountLine, type AccountStats, type Analytics, type AnalyticsQuery, type PostLine, type ProjectRef, type StatInput, type Sum } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { Delta, NetworkMark, ProjectMark, accountName, day, dayLong, localDay, networkLabel, num, pct, signed, signedPct, usePeriod, fieldBare } from './socialUi'
+import { Chip, Delta, NetworkMark, ProjectMark, Tabs, accountName, day, dayLong, fieldBare, linkBtn, localDay, networkLabel, num, pct, signed, signedPct, usePeriod, when } from './socialUi'
 
 /**
- * How much the social accounts grew in the period picked at the top of the page: followers gained
- * (and lost), account by account and project by project, against the period before. The numbers
- * come from the counts the team types in ("Type the counts"); every figure says which two counts it
- * was measured between, and an account nobody counted lately is marked, never guessed.
+ * How the social accounts did in the period picked at the top of the page: everything together,
+ * network by network, account by account and post by post, against the period before. A connected
+ * account is read by Metriq (followers, and every post with its numbers); the others get their
+ * counts typed ("Type the counts") and their posts' numbers typed on the post. Every figure says
+ * where it comes from, and a number nobody has is shown as unknown, never as zero.
  */
+
+type Tab = 'overview' | 'networks' | 'accounts' | 'posts'
+type Metric = 'gained' | 'posts' | 'reach' | 'views' | 'interactions'
+const METRIC_LABEL: Record<Metric, string> = { gained: 'Followers gained', posts: 'Posts', reach: 'Reach', views: 'Views', interactions: 'Interactions' }
+const KIND_LABEL: Record<string, string> = { POST: 'Post', PHOTO: 'Photo', IMAGE: 'Photo', CAROUSEL: 'Carousel', VIDEO: 'Video', REEL: 'Reel', STORY: 'Story', SHORT: 'Short', LINK: 'Link', TEXT: 'Post', DOCUMENT: 'Document' }
+const WEEKDAY = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const th = 'px-3 py-2 text-right font-medium'
+const td = 'px-3 py-2 text-right tabular-nums text-ink-muted'
+const gainCls = (v: number | null | undefined) => ((v ?? 0) > 0 ? 'text-success-ink' : (v ?? 0) < 0 ? 'text-danger-ink' : 'text-ink')
+const rateTitle = (s: Sum) => (s.rateOf === 'views' ? 'Interactions ÷ views (the network gives no reach)' : 'Interactions (likes, comments, shares, saves) ÷ reach')
 
 export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refresh?: number }) {
   const { addToast } = useToast()
   const { from, to, label } = usePeriod()
-  const [data, setData] = useState<GrowthReport | null>(null)
+  const [data, setData] = useState<Analytics | null>(null)
+  const [choices, setChoices] = useState<{ networks: { platform: string; label: string }[]; accounts: { id: string; platform: string; handle: string | null }[] }>({ networks: [], accounts: [] })
   const [loading, setLoading] = useState(true)
   const [tick, setTick] = useState(0)
+  const [tab, setTab] = useState<Tab>('overview')
+  const [network, setNetwork] = useState('')
+  const [account, setAccount] = useState('')
+  const [metric, setMetric] = useState<Metric>('gained')
   const [enter, setEnter] = useState<string | null>(null)
   const [history, setHistory] = useState<string | null>(null)
+  const query: AnalyticsQuery = useMemo(() => ({ from, to, project: slug ?? null, network: network || null, account: account || null }), [from, to, slug, network, account])
+  // Typing counts is for every account of the project, also the ones a filter on this screen hides.
+  const [whole, setWhole] = useState<Analytics | null>(null)
+  const entering = enter != null
+  const filtered = !!network || !!account
+  useEffect(() => {
+    if (!entering || !filtered) { setWhole(null); return }
+    let on = true
+    socialApi.analytics({ from, to, project: slug ?? null })
+      .then((r) => { if (on) setWhole(r) })
+      .catch((e) => { if (on) { addToast({ type: 'error', message: errMsg(e, 'Could not load the accounts') }); setEnter(null) } })
+    return () => { on = false }
+  }, [entering]) // eslint-disable-line react-hooks/exhaustive-deps
+  const forEntry = filtered ? whole : data
 
   useEffect(() => {
     let on = true
     setLoading(true)
-    socialApi.growth(from, to, slug ?? null)
-      .then((r) => { if (on) setData(r) })
-      .catch((e) => { if (on) addToast({ type: 'error', message: errMsg(e, 'Could not load the growth') }) })
+    socialApi.analytics(query)
+      .then((r) => {
+        if (!on) return
+        setData(r)
+        // What can be picked comes from the whole picture, not from what a filter left.
+        if (!query.network && !query.account) setChoices({ networks: r.networks.map((n) => ({ platform: n.platform, label: n.label })), accounts: r.accounts.map((a) => ({ id: a.id, platform: a.platform, handle: a.handle })) })
+      })
+      .catch((e) => { if (on) addToast({ type: 'error', message: errMsg(e, 'Could not load the numbers') }) })
       .finally(() => { if (on) setLoading(false) })
     return () => { on = false }
-  }, [from, to, slug, tick, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, tick, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const t = data?.total
+  const f = data?.followers
+  const p = data?.posts
   const many = !slug && (data?.projects.length ?? 0) > 1
-  const canEnterOne = data?.projects.find((p) => p.canEnter && data.accounts.some((a) => a.project.id === p.id))
-  const stale = (data?.accounts ?? []).filter((a) => a.stale && a.status === 'ACTIVE')
-  const chart = useMemo(() => (data?.series.points ?? []).map((p) => ({ label: p.label, gained: p.gained })), [data])
+  const typed = (data?.accounts ?? []).filter((a) => !a.connected)
+  const canEnterOne = data?.projects.find((pr) => pr.canEnter && typed.some((a) => a.project.id === pr.id && a.status !== 'ARCHIVED'))
+  const stale = typed.filter((a) => a.stale && a.status === 'ACTIVE')
+  const unread = (data?.accounts ?? []).filter((a) => a.connected && a.syncError)
+  const chart = useMemo(() => (data?.series.points ?? []).map((pt) => ({ label: pt.label, value: pt[metric] })), [data, metric])
   const rows = useMemo(() => [...(data?.accounts ?? [])].sort((a, b) => (b.growth.net ?? -Infinity) - (a.growth.net ?? -Infinity) || (b.growth.latest?.followers ?? 0) - (a.growth.latest?.followers ?? 0)), [data])
-  const best = rows.find((r) => r.growth.net != null && r.growth.net > 0)
   // The count growth starts from can be days older than the period ("today" against a count of last week):
   // the gain is then everything since that count, and the screen says so.
   const since = useMemo(() => {
@@ -53,141 +91,339 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
     const starts = data.accounts.filter((a) => a.growth.net != null && !a.growth.sinceFirst && a.growth.start).map((a) => a.growth.start!.date).sort()
     return starts.length && starts[0] < data.before.to ? starts[0] : null
   }, [data])
+  const accountChoices = choices.accounts.filter((a) => !network || a.platform === network)
 
-  if (data && !data.accounts.length) {
-    return <Card><EmptyState icon={<TrendingUp />} title="No accounts to follow yet" hint={slug ? 'Add this project\'s Instagram, Facebook, LinkedIn or other accounts in Settings. Then type how many followers each has, and their growth shows here.' : 'Open a project and add its accounts in Settings. Then type how many followers each has, and their growth shows here.'} /></Card>
+  if (data && !data.accounts.length && !network && !account) {
+    return <Card><EmptyState icon={<TrendingUp />} title="No accounts to follow yet" hint={slug ? 'Add this project\'s Instagram, Facebook, LinkedIn, YouTube or other accounts in Settings and connect them. Metriq then reads their followers and posts, and they show here.' : 'Open a project and add its accounts in Settings. Connect them and Metriq reads their followers and posts; they show here.'} /></Card>
   }
 
   return (
     <div className={cn('space-y-4', loading && data && 'opacity-70 transition-opacity')}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-body-md text-ink-muted">
-          <b className="font-medium text-ink">{label}</b>{data && <> · {day(data.period.from)} to {day(data.period.to)}, against {day(data.before.from)} to {day(data.before.to)}</>}
-        </p>
-        {canEnterOne && (
-          <Button size="sm" leadingIcon={<PencilLine size={14} />} onClick={() => setEnter(slug ?? (data!.projects.filter((p) => p.canEnter).length === 1 ? canEnterOne.slug : ''))}>Type the counts</Button>
-        )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs label="What to look at" value={tab} onChange={setTab} options={[
+          { value: 'overview', label: 'Overview', icon: <LayoutDashboard size={14} /> },
+          { value: 'networks', label: 'By network', icon: <Network size={14} /> },
+          { value: 'accounts', label: 'Accounts', icon: <Users size={14} /> },
+          { value: 'posts', label: 'Posts', icon: <Send size={14} />, count: data?.posts.posts },
+        ]} />
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          {choices.networks.length > 1 && (
+            <select value={network} onChange={(e) => { setNetwork(e.target.value); setAccount('') }} aria-label="Network" className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}>
+              <option value="">Every network</option>{choices.networks.map((n) => <option key={n.platform} value={n.platform}>{n.label}</option>)}
+            </select>
+          )}
+          {accountChoices.length > 1 && (
+            <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Account" className={cn(fieldBare, 'h-8 w-auto max-w-[220px] px-3 text-[12.5px]')}>
+              <option value="">Every account</option>{accountChoices.map((a) => <option key={a.id} value={a.id}>{accountName(a)}</option>)}
+            </select>
+          )}
+          {canEnterOne && <Button size="sm" variant="secondary" leadingIcon={<PencilLine size={14} />} onClick={() => setEnter(slug ?? (data!.projects.filter((pr) => pr.canEnter).length === 1 ? canEnterOne.slug : ''))}>Type the counts</Button>}
+        </span>
       </div>
 
-      {since && (
-        <p className="-mt-2 text-body-sm text-ink-muted">Counted from the last count before these dates, {day(since)}: the gain is everything since that day. Type the counts on the same day each week and the weeks compare exactly.</p>
-      )}
+      <p className="text-body-md text-ink-muted">
+        <b className="font-medium text-ink">{label}</b>{data && <> · {day(data.period.from)} to {day(data.period.to)}, against {day(data.before.from)} to {day(data.before.to)}</>}
+        {data?.readAt && <> · read by Metriq {fmtAgo(data.readAt)}</>}
+      </p>
 
-      {stale.length > 0 && data && (
+      {since && tab !== 'posts' && (
+        <p className="-mt-2 text-body-sm text-ink-muted">Counted from the last count before these dates, {day(since)}: the gain is everything since that day.</p>
+      )}
+      {unread.length > 0 && (
+        <div className="flex items-start gap-2 rounded-btn border border-red-ring bg-red-subtle px-3 py-2 text-body-md text-red-ink">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+          <span>{unread.length === 1 ? `${accountName(unread[0])} could not be read` : `${unread.length} connected accounts could not be read`}: {unread[0].syncError}. Its numbers are as old as the last read; open the project&apos;s Settings to sign in again.</span>
+        </div>
+      )}
+      {stale.length > 0 && (
         <div className="flex items-start gap-2 rounded-btn border border-yellow-ring bg-yellow-subtle px-3 py-2 text-body-md text-yellow-ink">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-          <span>{stale.length === 1 ? `${accountName(stale[0])} was` : `${stale.length} accounts were`} not counted in the last 10 days{stale.some((a) => a.daysSince == null) ? ' (some never)' : ''}. Their growth is only as fresh as the last count: type today&apos;s followers to bring it up to date.</span>
+          <span>{stale.length === 1 ? `${accountName(stale[0])} is` : `${stale.length} accounts are`} not connected and {stale.length === 1 ? 'was' : 'were'} not counted in the last 10 days{stale.some((a) => a.daysSince == null) ? ' (some never)' : ''}. Connect {stale.length === 1 ? 'it' : 'them'} in the project&apos;s Settings, or type today&apos;s followers.</span>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-5">
-        <StatCard tone="indigo" icon={<Users />} label="Followers now" value={num(t?.followers)} caption={t ? `${t.accounts} account${t.accounts === 1 ? '' : 's'}${t.uncounted ? ` · ${t.uncounted} never counted` : ''}` : ' '} />
-        <StatCard tone="emerald" icon={<TrendingUp />} label="Followers gained" value={signed(t?.net)}
-          {...(t?.net != null && data?.beforeNet != null ? { delta: t.net - data.beforeNet, deltaLabel: signed(t.net - data.beforeNet) } : {})}
-          caption={t ? (t.net == null ? 'Needs two counts to compare' : data?.beforeNet != null ? `${signed(data.beforeNet)} in the period before` : `Across ${t.compared} of ${t.accounts} accounts`) : ' '} />
-        <StatCard tone="sky" icon={<Percent />} label="Growth" value={t?.rate == null ? '–' : signedPct(t.rate)} caption={t?.net != null ? `From ${num(t.startFollowers)} followers` : ' '} />
-        <StatCard tone="violet" icon={<Eye />} label="Reach" value={num(t?.reach)} caption={t?.views != null ? `${num(t.views)} views` : 'As typed with the counts'} />
-        <StatCard tone="rose" icon={<Heart />} label="Engagement rate" value={pct(t?.engagementRate)} caption={t?.engagements != null ? `${num(t.engagements)} engagements` : 'Engagements ÷ reach'} />
-      </div>
+      {tab === 'overview' && (
+        <>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <StatCard tone="indigo" icon={<Users />} label="Followers now" value={num(f?.followers)} caption={f ? `${f.accounts} account${f.accounts === 1 ? '' : 's'}${f.uncounted ? ` · ${f.uncounted} never counted` : ''}` : ' '} />
+            <StatCard tone="emerald" icon={<TrendingUp />} label="Followers gained" value={signed(f?.net)}
+              {...(f?.net != null && data?.followersBefore != null ? { delta: f.net - data.followersBefore, deltaLabel: signed(f.net - data.followersBefore) } : {})}
+              caption={f ? (f.net == null ? 'Needs two counts to compare' : data?.followersBefore != null ? `${signed(data.followersBefore)} in the period before` : `Across ${f.compared} of ${f.accounts} accounts`) : ' '} />
+            <StatCard tone="sky" icon={<Percent />} label="Growth" value={f?.rate == null ? '–' : signedPct(f.rate)} caption={f?.net != null ? `From ${num(f.startFollowers)} followers` : ' '} />
+            <StatCard tone="amber" icon={<Send />} label="Posts that went out" value={num(p?.posts)}
+              {...(p && data ? { delta: p.posts - data.postsBefore.posts, deltaLabel: signed(p.posts - data.postsBefore.posts) } : {})}
+              caption={data ? `${num(data.postsBefore.posts)} in the period before` : ' '} />
+            <StatCard tone="violet" icon={<Eye />} label="Reach" value={num(p?.reach)}
+              {...(p?.reach != null && data?.postsBefore.reach != null ? { delta: p.reach - data.postsBefore.reach, deltaLabel: signed(p.reach - data.postsBefore.reach) } : {})}
+              caption={data?.postsBefore.reach != null ? `${num(data.postsBefore.reach)} in the period before` : 'Of the posts in this period'} />
+            <StatCard tone="sky" icon={<BarChart3 />} label="Views" value={num(p?.views)} caption={data?.postsBefore.views != null ? `${num(data.postsBefore.views)} in the period before` : 'Of the posts in this period'} />
+            <StatCard tone="rose" icon={<Heart />} label="Interactions" value={num(p?.interactions)}
+              {...(p?.interactions != null && data?.postsBefore.interactions != null ? { delta: p.interactions - data.postsBefore.interactions, deltaLabel: signed(p.interactions - data.postsBefore.interactions) } : {})}
+              caption="Likes, comments, shares and saves" />
+            <StatCard tone="emerald" icon={<Percent />} label="Engagement rate" value={pct(p?.rate)} caption={p ? (p.rate == null ? 'Needs posts with reach or views' : p.rateOf === 'views' ? 'Interactions ÷ views' : 'Interactions ÷ reach') : ' '} />
+          </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <Card title="Followers gained" subtitle={data ? `By ${data.series.bucket}, every account together` : undefined}>
-          {chart.some((p) => p.gained !== 0) ? <GroupedBarChart data={chart} xKey="label" series={[{ key: 'gained', label: 'Followers gained' }]} height={240} />
-            : <EmptyState compact icon={<TrendingUp />} title="Nothing to draw yet" hint="The chart needs at least two counts of an account, one of them inside this period." />}
-        </Card>
-        <Card title={many ? 'By project' : 'In short'}>
-          {many ? (
-            <div className="divide-y divide-line">
-              {[...data!.projects].sort((a, b) => (b.total.net ?? -Infinity) - (a.total.net ?? -Infinity)).map((p, i) => (
-                <div key={p.id} className="flex items-center gap-3 py-2">
-                  <ProjectMark project={p} size={28} index={i} className="rounded-md" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-body-md font-medium text-ink">{p.name}</p>
-                    <p className="text-body-sm tabular-nums text-ink-muted">{num(p.total.followers)} followers · {p.total.accounts} account{p.total.accounts === 1 ? '' : 's'}</p>
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+            <Card title={METRIC_LABEL[metric]} subtitle={data ? `By ${data.series.bucket}` : undefined}
+              action={<select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} aria-label="What the chart shows" className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}>{(Object.keys(METRIC_LABEL) as Metric[]).map((m) => <option key={m} value={m}>{METRIC_LABEL[m]}</option>)}</select>}>
+              {chart.some((pt) => pt.value !== 0) ? <GroupedBarChart data={chart} xKey="label" series={[{ key: 'value', label: METRIC_LABEL[metric] }]} height={250} />
+                : <EmptyState compact icon={<TrendingUp />} title="Nothing to draw yet" hint={metric === 'gained' ? 'The chart needs at least two counts of an account, one of them inside this period.' : 'No post went out in this period, or its numbers are not known yet.'} />}
+            </Card>
+            <Card title="By network" action={data && data.networks.length > 0 ? <button type="button" onClick={() => setTab('networks')} className="text-body-sm font-medium text-primary-ink hover:underline">All numbers</button> : undefined}>
+              <div className="divide-y divide-line">
+                {(data?.networks ?? []).map((n) => (
+                  <button key={n.platform} type="button" onClick={() => { setNetwork(network === n.platform ? '' : n.platform); setAccount('') }} title={network === n.platform ? 'Show every network again' : `Show only ${n.label}`}
+                    className="flex w-full items-center gap-3 py-2 text-left hover:bg-slate-50">
+                    <NetworkMark platform={n.platform} size={28} live={n.connected > 0} liveLabel="connected" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-body-md font-medium text-ink">{n.label}</span>
+                      <span className="block truncate text-body-sm tabular-nums text-ink-muted">{num(n.followers.followers)} followers · {n.posts.posts} post{n.posts.posts === 1 ? '' : 's'}{n.posts.reach != null ? ` · reach ${num(n.posts.reach)}` : n.posts.views != null ? ` · ${num(n.posts.views)} views` : ''}</span>
+                    </span>
+                    <span className="text-right">
+                      <span className={cn('block text-[15px] font-semibold tabular-nums', gainCls(n.followers.net))}>{signed(n.followers.net)}</span>
+                      <Delta now={n.followers.net} before={n.beforeNet} />
+                    </span>
+                  </button>
+                ))}
+                {data && !data.networks.length && <p className="py-3 text-body-sm text-ink-muted">No account fits what is picked.</p>}
+              </div>
+            </Card>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+            <Card title="Posts that did best" subtitle="By interactions" action={data && data.list.length > 0 ? <button type="button" onClick={() => setTab('posts')} className="text-body-sm font-medium text-primary-ink hover:underline">Every post</button> : undefined} flush>
+              {data && data.top.length > 0 ? <PostTable posts={data.top} many={many} compact /> : <EmptyState compact icon={<Send />} title="No post with numbers yet" hint="When a post goes out on a connected account, Metriq reads its reach, views, likes, comments and shares. For the other accounts, type them on the post." />}
+            </Card>
+            <div className="space-y-4">
+              {data && data.bestTimes.length > 0 && (
+                <Card title="When the posts do best" subtitle="The last 90 days, by interactions">
+                  <ul className="space-y-2">
+                    {data.bestTimes.map((b) => (
+                      <li key={`${b.weekday}-${b.hour}`} className="flex items-center gap-2.5 text-body-md text-ink">
+                        <Clock size={15} className="shrink-0 text-ink-faint" />
+                        <span className="flex-1"><b className="font-medium">{WEEKDAY[b.weekday - 1]}</b> around {String(b.hour).padStart(2, '0')}:00</span>
+                        <span className="tabular-nums text-ink-muted">{num(b.interactions)} on average · {b.posts} posts</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+              {many && (
+                <Card title="By project">
+                  <div className="divide-y divide-line">
+                    {[...data!.projects].sort((a, b) => (b.followers.net ?? -Infinity) - (a.followers.net ?? -Infinity)).map((pr, i) => (
+                      <Link key={pr.id} to={`/app/social/p/${pr.slug}?view=growth`} className="flex items-center gap-3 py-2 hover:bg-slate-50">
+                        <ProjectMark project={pr} size={28} index={i} className="rounded-md" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-body-md font-medium text-ink">{pr.name}</span>
+                          <span className="block text-body-sm tabular-nums text-ink-muted">{num(pr.followers.followers)} followers · {pr.posts.posts} post{pr.posts.posts === 1 ? '' : 's'}{pr.posts.reach != null ? ` · reach ${num(pr.posts.reach)}` : ''}</span>
+                        </span>
+                        <span className="text-right">
+                          <span className={cn('block text-[15px] font-semibold tabular-nums', gainCls(pr.followers.net))}>{signed(pr.followers.net)}</span>
+                          <Delta now={pr.followers.net} before={pr.beforeNet} />
+                        </span>
+                      </Link>
+                    ))}
                   </div>
-                  <div className="text-right">
-                    <p className={cn('text-[15px] font-semibold tabular-nums', (p.total.net ?? 0) > 0 ? 'text-success-ink' : (p.total.net ?? 0) < 0 ? 'text-danger-ink' : 'text-ink')}>{signed(p.total.net)}</p>
-                    <Delta now={p.total.net} before={p.beforeNet} />
-                  </div>
-                </div>
-              ))}
+                </Card>
+              )}
             </div>
-          ) : (
-            <ul className="space-y-2 text-body-md text-ink">
-              <li>{t?.net == null ? 'There are not two counts to compare for this period yet.' : t.net > 0 ? <>The accounts gained <b className="font-semibold text-success-ink">{num(t.net)}</b> followers{t.rate != null && <> ({signedPct(t.rate)})</>}.</> : t.net < 0 ? <>The accounts lost <b className="font-semibold text-danger-ink">{num(Math.abs(t.net))}</b> followers.</> : 'The follower count did not move.'}</li>
-              {best && <li>Fastest: <b className="font-medium">{accountName(best)}</b> with {signed(best.growth.net)}{best.growth.rate != null && ` (${signedPct(best.growth.rate)})`}.</li>}
-              {data?.beforeNet != null && t?.net != null && <li>The period before brought {signed(data.beforeNet)}: {t.net > data.beforeNet ? 'this one is better.' : t.net < data.beforeNet ? 'this one is slower.' : 'the same.'}</li>}
-              {t && t.compared < t.accounts && <li className="text-ink-muted">{t.accounts - t.compared} account{t.accounts - t.compared === 1 ? ' has' : 's have'} too few counts to compare.</li>}
-            </ul>
-          )}
+          </div>
+        </>
+      )}
+
+      {tab === 'networks' && (
+        <Card title="Network by network" action={<CsvLink href={analyticsCsvHref(query, 'networks')} />} flush>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px] text-left text-body-md">
+              <thead className="border-b border-line bg-slate-50/70 text-[11.5px] text-ink-muted">
+                <tr><th className="px-4 py-2 font-medium">Network</th><th className={th}>Followers</th><th className={th}>Gained</th><th className={th}>Growth</th><th className={th}>Before</th><th className={th}>Posts</th><th className={th}>Reach</th><th className={th}>Views</th><th className={th}>Likes</th><th className={th}>Comments</th><th className={th}>Shares</th><th className={th}>Saves</th><th className={th}>Clicks</th><th className={th}>Eng. rate</th></tr>
+              </thead>
+              <tbody>
+                {(data?.networks ?? []).map((n) => (
+                  <tr key={n.platform} className="border-b border-line last:border-b-0 hover:bg-slate-50">
+                    <td className="px-4 py-2">
+                      <div className="flex items-center gap-2.5"><NetworkMark platform={n.platform} size={26} live={n.connected > 0} liveLabel="connected" />
+                        <div className="min-w-0"><p className="truncate font-medium text-ink">{n.label}</p><p className="text-[11.5px] text-ink-muted">{n.accounts} account{n.accounts === 1 ? '' : 's'} · {n.connected ? `${n.connected} connected` : 'typed'}</p></div></div>
+                    </td>
+                    <td className={cn(td, 'text-ink')}>{num(n.followers.followers)}</td>
+                    <td className="px-3 py-2 text-right"><span className={cn('font-semibold tabular-nums', gainCls(n.followers.net))}>{signed(n.followers.net)}</span></td>
+                    <td className={td}>{n.followers.rate == null ? '–' : signedPct(n.followers.rate)}</td>
+                    <td className="px-3 py-2 text-right"><span className="tabular-nums text-ink-muted">{signed(n.beforeNet)}</span><Delta now={n.followers.net} before={n.beforeNet} className="ml-1.5" /></td>
+                    <td className={td} title={`${n.postsBefore.posts} in the period before`}>{num(n.posts.posts)}</td>
+                    <td className={td} title={n.postsBefore.reach != null ? `${num(n.postsBefore.reach)} in the period before` : undefined}>{num(n.posts.reach)}</td>
+                    <td className={td}>{num(n.posts.views)}</td><td className={td}>{num(n.posts.likes)}</td><td className={td}>{num(n.posts.comments)}</td><td className={td}>{num(n.posts.shares)}</td><td className={td}>{num(n.posts.saves)}</td><td className={td}>{num(n.posts.clicks)}</td>
+                    <td className={td} title={rateTitle(n.posts)}>{pct(n.posts.rate)}</td>
+                  </tr>
+                ))}
+                {data && data.networks.length > 1 && (
+                  <tr className="bg-slate-50/70 font-medium">
+                    <td className="px-4 py-2 text-ink">All together</td>
+                    <td className={cn(td, 'text-ink')}>{num(f?.followers)}</td>
+                    <td className="px-3 py-2 text-right"><span className={cn('font-semibold tabular-nums', gainCls(f?.net))}>{signed(f?.net)}</span></td>
+                    <td className={td}>{f?.rate == null ? '–' : signedPct(f.rate)}</td>
+                    <td className={td}>{signed(data.followersBefore)}</td>
+                    <td className={td}>{num(p?.posts)}</td><td className={td}>{num(p?.reach)}</td><td className={td}>{num(p?.views)}</td><td className={td}>{num(p?.likes)}</td><td className={td}>{num(p?.comments)}</td><td className={td}>{num(p?.shares)}</td><td className={td}>{num(p?.saves)}</td><td className={td}>{num(p?.clicks)}</td>
+                    <td className={td} title={p ? rateTitle(p) : undefined}>{pct(p?.rate)}</td>
+                  </tr>
+                )}
+                {!data && Array.from({ length: 3 }, (_, i) => <tr key={i}><td colSpan={14} className="px-4 py-2.5"><div className="skeleton h-5 w-full" /></td></tr>)}
+              </tbody>
+            </table>
+          </div>
+          <p className="border-t border-line px-4 py-2 text-body-sm text-ink-muted">A dash is a number the network does not give, or that nobody typed. It is not zero.</p>
         </Card>
-      </div>
+      )}
 
-      <Card title="Account by account" flush>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] text-left text-body-md">
-            <thead className="border-b border-line bg-slate-50/70 text-[11.5px] font-medium text-ink-muted">
-              <tr><th className="px-4 py-2 font-medium">Account</th><th className="px-3 py-2 text-right font-medium">Followers</th><th className="px-3 py-2 text-right font-medium">Gained</th><th className="px-3 py-2 text-right font-medium">Growth</th><th className="px-3 py-2 text-right font-medium">Before</th><th className="px-3 py-2 text-right font-medium">Reach</th><th className="px-3 py-2 text-right font-medium">Eng. rate</th><th className="px-3 py-2 font-medium">Last counted</th><th className="px-3 py-2" /></tr>
-            </thead>
-            <tbody>
-              {rows.map((a) => <AccountRow key={a.id} a={a} many={many} onHistory={() => setHistory(a.id)} />)}
-              {!data && Array.from({ length: 3 }, (_, i) => <tr key={i}><td colSpan={9} className="px-4 py-2.5"><div className="skeleton h-5 w-full" /></td></tr>)}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+      {tab === 'accounts' && (
+        <Card title="Account by account" action={<CsvLink href={analyticsCsvHref(query, 'accounts')} />} flush>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px] text-left text-body-md">
+              <thead className="border-b border-line bg-slate-50/70 text-[11.5px] text-ink-muted">
+                <tr><th className="px-4 py-2 font-medium">Account</th><th className={th}>Followers</th><th className={th}>Gained</th><th className={th}>Growth</th><th className={th}>Before</th><th className={th}>Posts</th><th className={th}>Reach</th><th className={th}>Views</th><th className={th}>Interactions</th><th className={th}>Eng. rate</th><th className="px-3 py-2 font-medium">Numbers from</th><th className="px-3 py-2" /></tr>
+              </thead>
+              <tbody>
+                {rows.map((a) => <AccountRow key={a.id} a={a} many={many} onHistory={() => setHistory(a.id)} />)}
+                {!data && Array.from({ length: 3 }, (_, i) => <tr key={i}><td colSpan={12} className="px-4 py-2.5"><div className="skeleton h-5 w-full" /></td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
-      {enter != null && data && <CheckIn report={data} slug={enter} onClose={() => setEnter(null)} onSaved={() => { setEnter(null); setTick((n) => n + 1) }} />}
+      {tab === 'posts' && (
+        <Card title="Post by post" subtitle={data ? `${data.posts.posts} post${data.posts.posts === 1 ? '' : 's'} went out${data.list.length < data.listTotal ? ` (the newest ${data.list.length} shown; the CSV has them all)` : ''}` : undefined} action={<CsvLink href={analyticsCsvHref(query, 'posts')} />} flush>
+          {data && !data.list.length ? <EmptyState compact icon={<Send />} title="No post went out in this period" hint="Posts show here once they are published: read from the network for a connected account, or marked published in Metriq for the others." />
+            : <PostTable posts={data?.list ?? []} many={many} sortable />}
+        </Card>
+      )}
+
+      {enter != null && forEntry && <CheckIn projects={forEntry.projects} accounts={forEntry.accounts} slug={enter} onClose={() => setEnter(null)} onSaved={() => { setEnter(null); setTick((n) => n + 1) }} />}
       {history && <AccountHistory id={history} onClose={() => setHistory(null)} onChanged={() => setTick((n) => n + 1)} />}
     </div>
   )
 }
 
-function AccountRow({ a, many, onHistory }: { a: AccountGrowth; many: boolean; onHistory: () => void }) {
+const CsvLink = ({ href }: { href: string }) => <a href={href} className={linkBtn}><Download size={13} /> CSV</a>
+
+function AccountRow({ a, many, onHistory }: { a: AccountLine; many: boolean; onHistory: () => void }) {
   const g = a.growth
   return (
     <tr className="border-b border-line last:border-b-0 hover:bg-slate-50">
       <td className="px-4 py-2">
         <div className="flex items-center gap-2.5">
-          <NetworkMark platform={a.platform} size={26} />
+          <NetworkMark platform={a.platform} size={26} live={a.connected && !a.syncError} liveLabel="connected" />
           <div className="min-w-0">
             <p className="truncate font-medium text-ink">{a.handle || networkLabel(a.platform)}{a.status !== 'ACTIVE' && <span className="ml-1.5 text-[11px] font-normal text-ink-faint">paused</span>}</p>
             <p className="truncate text-[11.5px] text-ink-muted">{networkLabel(a.platform)}{many ? ` · ${a.project.name}` : ''}</p>
           </div>
         </div>
       </td>
-      <td className="px-3 py-2 text-right tabular-nums text-ink">{num(g.latest?.followers)}</td>
+      <td className={cn(td, 'text-ink')}>{num(g.latest?.followers)}</td>
       <td className="px-3 py-2 text-right">
-        <span className={cn('font-semibold tabular-nums', (g.net ?? 0) > 0 ? 'text-success-ink' : (g.net ?? 0) < 0 ? 'text-danger-ink' : 'text-ink')}>{signed(g.net)}</span>
-        {g.start && g.end && <span className="block text-[11px] tabular-nums text-ink-faint" title={g.sinceFirst ? 'Measured from the first count inside the period: none was typed before it' : undefined}>{num(g.start.followers)} on {day(g.start.date)} → {num(g.end.followers)} on {day(g.end.date)}{g.sinceFirst ? ' *' : ''}</span>}
+        <span className={cn('font-semibold tabular-nums', gainCls(g.net))}>{signed(g.net)}</span>
+        {g.start && g.end && <span className="block text-[11px] tabular-nums text-ink-faint" title={g.sinceFirst ? 'Measured from the first count inside the period: there was none before it' : undefined}>{num(g.start.followers)} on {day(g.start.date)} → {num(g.end.followers)} on {day(g.end.date)}{g.sinceFirst ? ' *' : ''}</span>}
         {g.net == null && <span className="block text-[11px] text-ink-faint">{g.latest ? 'no count in this period' : 'never counted'}</span>}
       </td>
-      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">{g.rate == null ? '–' : signedPct(g.rate)}</td>
+      <td className={td}>{g.rate == null ? '–' : signedPct(g.rate)}</td>
       <td className="px-3 py-2 text-right"><span className="tabular-nums text-ink-muted">{signed(a.beforeNet)}</span><Delta now={g.net} before={a.beforeNet} className="ml-1.5" /></td>
-      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">{num(g.reach)}</td>
-      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">{pct(g.engagementRate)}</td>
-      <td className={cn('px-3 py-2 text-[12.5px]', a.stale ? 'text-warning-ink' : 'text-ink-muted')}>{a.daysSince == null ? 'Never' : a.daysSince === 0 ? 'Today' : a.daysSince === 1 ? 'Yesterday' : `${a.daysSince} days ago`}</td>
+      <td className={td}>{num(a.posts.posts)}</td>
+      <td className={td}>{num(a.posts.reach)}</td>
+      <td className={td}>{num(a.posts.views)}</td>
+      <td className={td}>{num(a.posts.interactions)}</td>
+      <td className={td} title={rateTitle(a.posts)}>{pct(a.posts.rate)}</td>
+      <td className="px-3 py-2 text-[12.5px]">
+        {a.connected
+          ? <span className={a.syncError ? 'text-danger-ink' : 'text-ink-muted'} title={a.syncError ?? undefined}>{a.syncError ? 'Could not be read' : a.syncedAt ? `Metriq, ${fmtAgo(a.syncedAt)}` : 'Metriq, not read yet'}</span>
+          : <span className={a.stale ? 'text-warning-ink' : 'text-ink-muted'}>Typed{a.daysSince == null ? ', never' : a.daysSince === 0 ? ' today' : a.daysSince === 1 ? ' yesterday' : `, ${a.daysSince} days ago`}</span>}
+      </td>
       <td className="px-3 py-2 text-right"><button type="button" onClick={onHistory} className="inline-flex items-center gap-1 rounded-btn px-1.5 py-1 text-[12px] font-medium text-ink-muted hover:bg-slate-100 hover:text-ink"><History size={13} /> Counts</button></td>
     </tr>
   )
 }
 
-// ---------- Typing the counts of a day ----------
+// ---------- The posts that went out ----------
+
+type SortKey = 'postedAt' | 'reach' | 'views' | 'likes' | 'comments' | 'shares' | 'saves' | 'clicks' | 'interactions' | 'rate'
+const SORTS: { key: SortKey; label: string }[] = [{ key: 'postedAt', label: 'Newest first' }, { key: 'interactions', label: 'Most interactions' }, { key: 'reach', label: 'Most reach' }, { key: 'views', label: 'Most views' }, { key: 'likes', label: 'Most likes' }, { key: 'comments', label: 'Most comments' }, { key: 'shares', label: 'Most shares' }, { key: 'saves', label: 'Most saves' }, { key: 'clicks', label: 'Most clicks' }, { key: 'rate', label: 'Best engagement rate' }]
+
+function PostTable({ posts, many, compact, sortable }: { posts: PostLine[]; many: boolean; compact?: boolean; sortable?: boolean }) {
+  const [sort, setSort] = useState<SortKey>('postedAt')
+  const [kind, setKind] = useState('')
+  const kinds = useMemo(() => [...new Set(posts.map((p) => p.kind))], [posts])
+  const shown = useMemo(() => {
+    const list = kind ? posts.filter((p) => p.kind === kind) : posts
+    if (!sortable || sort === 'postedAt') return list
+    return [...list].sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1))
+  }, [posts, sort, kind, sortable])
+  return (
+    <>
+      {sortable && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Order" className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}>{SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>
+          {kinds.length > 1 && <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind of post" className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}><option value="">Every kind</option>{kinds.map((k) => <option key={k} value={k}>{KIND_LABEL[k] ?? k}</option>)}</select>}
+          <span className="ml-auto text-body-sm text-ink-muted">A dash is a number the network does not give, or nobody typed.</span>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className={cn('w-full text-left text-body-md', compact ? 'min-w-[560px]' : 'min-w-[1080px]')}>
+          <thead className="border-b border-line bg-slate-50/70 text-[11.5px] text-ink-muted">
+            <tr><th className="px-4 py-2 font-medium">Post</th><th className={th}>Reach</th><th className={th}>Views</th>{!compact && <><th className={th}>Likes</th><th className={th}>Comments</th><th className={th}>Shares</th><th className={th}>Saves</th><th className={th}>Clicks</th></>}<th className={th}>Interactions</th><th className={th}>Eng. rate</th>{!compact && <th className="px-3 py-2 font-medium">Numbers</th>}</tr>
+          </thead>
+          <tbody>
+            {shown.map((p) => {
+              const words = (p.title || p.text || '').replace(/\s+/g, ' ').trim()
+              return (
+                <tr key={p.key} className="border-b border-line last:border-b-0 hover:bg-slate-50">
+                  <td className="px-4 py-2">
+                    <div className="flex items-center gap-2.5">
+                      {p.thumbUrl
+                        ? <img src={p.thumbUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="h-10 w-10 shrink-0 rounded-md border border-line bg-slate-100 object-cover" />
+                        : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-line bg-slate-50 text-ink-faint"><FileText size={16} /></span>}
+                      <div className="min-w-0">
+                        <p className="max-w-[420px] truncate font-medium text-ink" title={words}>{words || <span className="font-normal text-ink-faint">No words</span>}</p>
+                        <p className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-ink-muted">
+                          <NetworkMark platform={p.platform} size={14} />{p.handle || networkLabel(p.platform)}{many && <span>· {p.project.name}</span>}<span>· {KIND_LABEL[p.kind] ?? p.kind}</span><span>· {when(p.postedAt)}</span>
+                          {p.url && <a href={p.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 text-primary-ink hover:underline"><ExternalLink size={11} /> on the network</a>}
+                          {p.postId && <Link to={`/app/social/p/${p.project.slug}?post=${p.postId}`} className="text-primary-ink hover:underline">in Metriq</Link>}
+                        </p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className={td}>{num(p.reach)}</td><td className={td}>{num(p.views)}</td>
+                  {!compact && <><td className={td}>{num(p.likes)}</td><td className={td}>{num(p.comments)}</td><td className={td}>{num(p.shares)}</td><td className={td}>{num(p.saves)}</td><td className={td}>{num(p.clicks)}</td></>}
+                  <td className={cn(td, 'font-medium text-ink')}>{num(p.interactions)}</td>
+                  <td className={td}>{pct(p.rate)}</td>
+                  {!compact && <td className="px-3 py-2"><Chip tone={p.source === 'NETWORK' ? 'success' : 'neutral'} title={p.source === 'NETWORK' ? 'Read by Metriq from the network' : 'Typed on the post by a person'}>{p.source === 'NETWORK' ? 'Read' : 'Typed'}</Chip></td>}
+                </tr>
+              )
+            })}
+            {sortable && !posts.length && Array.from({ length: 3 }, (_, i) => <tr key={i}><td colSpan={11} className="px-4 py-2.5"><div className="skeleton h-8 w-full" /></td></tr>)}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+// ---------- Typing the counts of a day (the accounts Metriq does not read) ----------
 
 type Row = { followers: string; reach: string; views: string; engagements: string; clicks: string }
 const blank: Row = { followers: '', reach: '', views: '', engagements: '', clicks: '' }
 const digits = (s: string) => s.replace(/[^\d]/g, '')
 
-function CheckIn({ report, slug: given, onClose, onSaved }: { report: GrowthReport; slug: string; onClose: () => void; onSaved: () => void }) {
+function CheckIn({ projects: every, accounts: all, slug: given, onClose, onSaved }: { projects: (ProjectRef & { canEnter: boolean })[]; accounts: AccountLine[]; slug: string; onClose: () => void; onSaved: () => void }) {
   const { addToast } = useToast()
-  const projects = report.projects.filter((p) => p.canEnter && report.accounts.some((a) => a.project.id === p.id))
+  const typed = all.filter((a) => !a.connected && a.status !== 'ARCHIVED')
+  const projects = every.filter((p) => p.canEnter && typed.some((a) => a.project.id === p.id))
   const [slug, setSlug] = useState(given || projects[0]?.slug || '')
   const [date, setDate] = useState(localDay(new Date()))
   const [rows, setRows] = useState<Record<string, Row>>({})
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const accounts = report.accounts.filter((a) => a.project.slug === slug && a.status !== 'ARCHIVED')
+  const accounts = typed.filter((a) => a.project.slug === slug)
+  const read = all.filter((a) => a.connected && a.project.slug === slug).length
   const set = (id: string, k: keyof Row, v: string) => setRows((r) => ({ ...r, [id]: { ...(r[id] ?? blank), [k]: digits(v) } }))
   const filled = accounts.filter((a) => (rows[a.id]?.followers ?? '') !== '')
   const today = localDay(new Date())
@@ -208,7 +444,7 @@ function CheckIn({ report, slug: given, onClose, onSaved }: { report: GrowthRepo
     <Modal open onClose={onClose} title="Type the counts" size={more ? 'xl' : 'lg'}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={busy || !filled.length || !date || date > today} onClick={() => void save()}>{busy ? 'Saving…' : filled.length ? `Save ${filled.length} count${filled.length === 1 ? '' : 's'}` : 'Save'}</Button></>}>
       <div className="space-y-3.5">
-        <p className="text-body-md text-ink-muted">Open each account, read its follower count, and type it here. Do it on the same day each week and the growth is exact. Typing a day again corrects it.</p>
+        <p className="text-body-md text-ink-muted">For the accounts that are not connected: open each one, read its follower count, and type it here. Do it on the same day each week and the growth is exact. Typing a day again corrects it.{read > 0 && ` The ${read} connected account${read === 1 ? ' is' : 's are'} read by Metriq and not listed.`}</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {projects.length > 1 && (
             <label className="block">
@@ -238,17 +474,17 @@ function CheckIn({ report, slug: given, onClose, onSaved }: { report: GrowthRepo
                     </td>
                     <td className="px-2 py-1.5">
                       <div className="flex items-center gap-2">
-                        <input inputMode="numeric" value={r.followers} onChange={(e) => set(a.id, 'followers', e.target.value)} placeholder={last ? String(last.followers) : '0'} aria-label={`Followers of ${accountName(a)}`} className={cn(fieldBare, 'h-8 w-28 tabular-nums px-3 text-body-md')} />
+                        <input inputMode="numeric" value={r.followers} onChange={(e) => set(a.id, 'followers', e.target.value)} placeholder={last ? String(last.followers) : '0'} aria-label={`Followers of ${accountName(a)}`} className={cn(fieldBare, 'h-8 w-28 px-3 text-body-md tabular-nums')} />
                         {diff != null && <span className={cn('text-[12px] font-medium tabular-nums', diff > 0 ? 'text-success-ink' : diff < 0 ? 'text-danger-ink' : 'text-ink-faint')}>{signed(diff)}</span>}
                       </div>
                     </td>
                     {more && (['reach', 'views', 'engagements', 'clicks'] as const).map((k) => (
-                      <td key={k} className="px-2 py-1.5"><input inputMode="numeric" value={r[k]} onChange={(e) => set(a.id, k, e.target.value)} aria-label={`${k} of ${accountName(a)}`} className={cn(fieldBare, 'h-8 w-24 tabular-nums px-3 text-body-md')} /></td>
+                      <td key={k} className="px-2 py-1.5"><input inputMode="numeric" value={r[k]} onChange={(e) => set(a.id, k, e.target.value)} aria-label={`${k} of ${accountName(a)}`} className={cn(fieldBare, 'h-8 w-24 px-3 text-body-md tabular-nums')} /></td>
                     ))}
                   </tr>
                 )
               })}
-              {!accounts.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-body-sm text-ink-muted">This project has no account yet.</td></tr>}
+              {!accounts.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-body-sm text-ink-muted">Every account of this project is connected: Metriq reads them.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -269,10 +505,10 @@ function AccountHistory({ id, onClose, onChanged }: { id: string; onClose: () =>
   return (
     <Modal open onClose={onClose} title={data ? <span className="flex items-center gap-2"><NetworkMark platform={data.account.platform} size={22} />{accountName(data.account)} <span className="font-normal text-ink-muted">· {data.account.project.name}</span></span> : 'Counts'} size="lg">
       {!data ? <div className="space-y-2"><div className="skeleton h-6 w-full" /><div className="skeleton h-6 w-full" /><div className="skeleton h-6 w-2/3" /></div>
-        : !data.rows.length ? <EmptyState compact icon={<History />} title="No counts yet" hint="Use “Type the counts” to add the first one." />
+        : !data.rows.length ? <EmptyState compact icon={<History />} title="No counts yet" hint="Connect the account in the project's Settings and Metriq counts it every day, or use “Type the counts” to add the first one." />
         : (
           <table className="w-full text-left text-body-md">
-            <thead className="border-b border-line text-[11.5px] font-medium text-ink-muted"><tr><th className="py-1.5 font-medium">Day</th><th className="py-1.5 text-right font-medium">Followers</th><th className="py-1.5 text-right font-medium">Change</th><th className="py-1.5 text-right font-medium">Reach</th><th className="py-1.5 text-right font-medium">Engagements</th><th className="py-1.5 pl-3 font-medium">Typed by</th><th /></tr></thead>
+            <thead className="border-b border-line text-[11.5px] font-medium text-ink-muted"><tr><th className="py-1.5 font-medium">Day</th><th className="py-1.5 text-right font-medium">Followers</th><th className="py-1.5 text-right font-medium">Change</th><th className="py-1.5 text-right font-medium">Reach</th><th className="py-1.5 text-right font-medium">Engagements</th><th className="py-1.5 pl-3 font-medium">Counted by</th><th /></tr></thead>
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.id} className="border-b border-line last:border-b-0">
@@ -281,7 +517,7 @@ function AccountHistory({ id, onClose, onChanged }: { id: string; onClose: () =>
                   <td className={cn('py-1.5 text-right tabular-nums', (r.gained ?? 0) > 0 ? 'text-success-ink' : (r.gained ?? 0) < 0 ? 'text-danger-ink' : 'text-ink-faint')}>{r.gained == null ? 'first' : signed(r.gained)}</td>
                   <td className="py-1.5 text-right tabular-nums text-ink-muted">{num(r.reach)}</td>
                   <td className="py-1.5 text-right tabular-nums text-ink-muted">{num(r.engagements)}</td>
-                  <td className="truncate py-1.5 pl-3 text-body-sm text-ink-muted">{r.enteredBy.name}</td>
+                  <td className="truncate py-1.5 pl-3 text-body-sm text-ink-muted">{r.source === 'AUTO' ? 'Metriq' : r.enteredBy.name}</td>
                   <td className="py-1.5 text-right">{r.canRemove && <button type="button" onClick={async () => { if (!window.confirm(`Take out the count of ${dayLong(r.date)}?`)) return; try { await socialApi.removeStat(r.id); await load(); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }} className="text-[12px] text-ink-faint hover:text-danger-ink">Remove</button>}</td>
                 </tr>
               ))}

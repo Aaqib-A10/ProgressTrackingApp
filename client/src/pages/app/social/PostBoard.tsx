@@ -81,6 +81,8 @@ export function PostCardView({ post, onOpen, showProject, showStage, className }
           <PillarChip pillar={post.pillar} />
         </div>
         {post.changedAfterApproval && <p className="flex items-center gap-1 text-[11.5px] font-medium text-warning-ink"><AlertTriangle size={12} /> Changed after approval</p>}
+        {post.sendFailed && <p className="flex items-center gap-1 text-[11.5px] font-medium text-danger-ink"><AlertTriangle size={12} /> Not posted: open it to see why</p>}
+        {post.stage === 'SCHEDULED' && !post.sendFailed && post.accounts.some((a) => a.auto) && <p className="text-[11.5px] text-ink-muted">{post.accounts.every((a) => a.auto) ? 'Metriq posts it' : `Metriq posts ${post.accounts.filter((a) => a.auto).length} of ${post.accounts.length}; the rest by hand`}</p>}
         {post.stage === 'PUBLISHED' && post.results && <p className="overflow-hidden text-ellipsis whitespace-nowrap text-[11.5px] tabular-nums text-ink-muted">{resultLine(post.results)}</p>}
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className={cn('flex min-w-0 items-center gap-1 truncate text-[11.5px]', wait?.tone === 'danger' ? 'font-medium text-danger-ink' : wait?.tone === 'warning' ? 'text-warning-ink' : 'text-ink-muted')}>
@@ -189,7 +191,7 @@ export function PostList({ posts, onOpen, showProject }: { posts: PostCard[]; on
               {p.cover ? <img src={`${assetHref(p.cover)}?inline=1`} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-md border border-line object-cover" /> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line bg-slate-50 text-ink-faint"><ImageIcon size={15} /></span>}
               <div className="min-w-0">
                 <p className="truncate text-[13.5px] font-medium text-ink">{p.title}</p>
-                <p className="truncate text-[11.5px] text-ink-muted">{showProject ? `${p.project.name} · ` : ''}{FORMAT_LABEL[p.format] ?? p.format}{p.changedAfterApproval ? ' · changed after approval' : ''}</p>
+                <p className="truncate text-[11.5px] text-ink-muted">{showProject ? `${p.project.name} · ` : ''}{FORMAT_LABEL[p.format] ?? p.format}{p.changedAfterApproval ? ' · changed after approval' : ''}{p.sendFailed && <span className="font-medium text-danger-ink"> · not posted</span>}</p>
               </div>
             </div>
             <span><StageChip stage={p.stage} /></span>

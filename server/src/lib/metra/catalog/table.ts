@@ -173,12 +173,14 @@ export function renderTable(e: Entry, d: Loaded, a: Args, ctx: Ctx): string {
   }
   const sum = (rs: Row[], key: string) => rs.reduce((s, r) => s + (typeof r[key] === 'number' ? (r[key] as number) : Number(r[key]) || 0), 0)
   const num = (x: number) => (Number.isInteger(x) ? x.toLocaleString('en-US') : x.toLocaleString('en-US', { maximumFractionDigits: 2 }))
+  // Where an empty number means "nobody knows", a column without a single number is not a total of zero.
+  const total = (rs: Row[], key: string) => (t.unknownNotZero && !rs.some((r) => r[key] !== null && r[key] !== undefined && r[key] !== '') ? 'not known' : num(sum(rs, key)))
   const summary = (rs: Row[]) => [
     `${n(rs.length)}`,
     ...(t.status && rs.length ? [`by ${colOf(t.status).label}: ${tally(rs, t.status).map(([v, k]) => `${v} ${k}`).join(', ')}`] : []),
     ...(rs.length ? (t.groups ?? []).map((g) => `by ${colOf(g).label}: ${tally(rs, g).slice(0, 15).map(([v, k]) => `${v} ${k}`).join(', ')}`) : []),
     ...(flags.length ? [flags.map(([, f]) => `${f.label} ${rs.filter((r) => f.test(r, ctx)).length}`).join(', ')] : []),
-    ...(rs.length ? (t.sums ?? []).map((s) => `total ${colOf(s).label} ${num(sum(rs, s))}`) : []),
+    ...(rs.length ? (t.sums ?? []).map((s) => `total ${colOf(s).label} ${total(rs, s)}`) : []),
   ].join('; ')
 
   const out: string[] = [`${e.label} (${e.area})${e.app ? `, the screen at ${e.app}` : ''}, read just now as ${ctx.me.name}.`, ...(d.head ?? [])]
@@ -191,7 +193,7 @@ export function renderTable(e: Entry, d: Loaded, a: Args, ctx: Ctx): string {
     const alias = g === 'person' || g === 'people' || g === 'agent' || g === 'member' ? t.people?.[0] : g === 'status' ? t.status : undefined
     const by = t.columns.find((c) => c.key === alias) ?? t.columns.find((c) => norm(c.key) === g || norm(c.label) === g) ?? t.columns.find((c) => norm(c.label).includes(g) || g.includes(norm(c.label)))
     if (!by) notes.push(`This data cannot be grouped by "${str(a.group_by)}". It has: ${t.columns.filter((c) => !c.hidden).map((c) => c.label).join(', ')}.`)
-    else out.push(`Grouped by ${by.label}: ${tally(rows, by.key).slice(0, 40).map(([v, k]) => `${v} ${k}${(t.sums ?? []).filter((s) => s !== by.key).map((s) => `, ${colOf(s).label} ${num(sum(rows.filter((r) => word(by.key, r[by.key]) === v), s))}`).join('')}`).join('; ') || 'nothing'}.`)
+    else out.push(`Grouped by ${by.label}: ${tally(rows, by.key).slice(0, 40).map(([v, k]) => `${v} ${k}${(t.sums ?? []).filter((s) => s !== by.key).map((s) => `, ${colOf(s).label} ${total(rows.filter((r) => word(by.key, r[by.key]) === v), s)}`).join('')}`).join('; ') || 'nothing'}.`)
   }
 
   // ---- the rows: those the question names (a person, an item) come first, so a long list does not cut them off

@@ -19,8 +19,8 @@ export const CARD_INCLUDE = {
   designer: PERSON,
   reviewer: PERSON,
   approvedBy: PERSON,
-  targets: { select: { id: true, profileId: true, publishedUrl: true, reach: true, views: true, likes: true, comments: true, shares: true, saves: true, clicks: true, profile: { select: { platform: true, handle: true } } } },
-  assets: { select: { id: true, round: true, position: true, name: true, mimeType: true, storedName: true, url: true }, orderBy: [{ round: 'desc' }, { position: 'asc' }] },
+  targets: { select: { id: true, profileId: true, publishedUrl: true, auto: true, publishState: true, reach: true, views: true, likes: true, comments: true, shares: true, saves: true, clicks: true, profile: { select: { platform: true, handle: true } } } },
+  assets: { select: { id: true, round: true, position: true, name: true, mimeType: true, storedName: true, url: true, role: true }, orderBy: [{ round: 'desc' }, { position: 'asc' }] },
   _count: { select: { comments: true } },
 } satisfies Prisma.SocialPostInclude
 
@@ -58,9 +58,11 @@ export function powersOf(v: Viewer, p: { stage: string; designerId: string | nul
 }
 
 export function cardOut(p: CardRow, v: Viewer) {
-  const latest = p.assets.length ? p.assets[0].round : 0
-  const now = p.assets.filter((a) => a.round === latest)
-  const cover = now.find(isPicture) ?? null
+  // The files that go out are the newest round's; a cover picked for a video is kept beside them.
+  const files = p.assets.filter((a) => a.role !== 'COVER')
+  const latest = files.length ? files[0].round : 0
+  const now = files.filter((a) => a.round === latest)
+  const cover = p.assets.find((a) => a.role === 'COVER' && isPicture(a)) ?? now.find(isPicture) ?? null
   const text = (p.caption ?? '').replace(/\s+/g, ' ').trim()
   return {
     id: p.id,
@@ -70,7 +72,9 @@ export function cardOut(p: CardRow, v: Viewer) {
     stage: p.stage,
     preview: text.length > 220 ? `${text.slice(0, 219)}…` : text,
     pillar: p.pillar,
-    accounts: p.targets.map((t) => ({ id: t.profileId, platform: t.profile.platform, handle: t.profile.handle, live: !!t.publishedUrl })),
+    accounts: p.targets.map((t) => ({ id: t.profileId, platform: t.profile.platform, handle: t.profile.handle, live: !!t.publishedUrl || t.publishState === 'SENT', auto: t.auto, state: t.publishState })),
+    /** An account Metriq was to post did not go out: someone has to look. */
+    sendFailed: p.targets.some((t) => t.publishState === 'FAILED'),
     owner: p.owner,
     designer: p.designer,
     designDueAt: p.designDueAt,
@@ -143,7 +147,7 @@ export function todayStr(): string {
 /** The longest caption each network takes (characters), and how many hashtags it is worth using. */
 export const NETWORKS: Record<string, { label: string; caption: number | null; hashtags: number | null }> = {
   INSTAGRAM: { label: 'Instagram', caption: 2200, hashtags: 5 },
-  FACEBOOK: { label: 'Facebook', caption: 16192, hashtags: 3 },
+  FACEBOOK: { label: 'Facebook', caption: 63206, hashtags: 3 },
   LINKEDIN: { label: 'LinkedIn', caption: 3000, hashtags: 5 },
   X: { label: 'X', caption: 280, hashtags: 2 },
   TIKTOK: { label: 'TikTok', caption: 2200, hashtags: 5 },

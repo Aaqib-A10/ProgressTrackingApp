@@ -13,7 +13,7 @@ export default function SocialWork() {
         <p className="text-body-md text-ink-muted">Posts started, designs delivered, approvals and what went live, person by person, for the period picked at the top of the page.</p>
       </div>
       <WorkView refresh={tick} onOpenPost={(id) => setPostId(id)} />
-      {postId && <PostWindow postId={postId} onClose={() => setPostId(null)} onChanged={() => setTick((n) => n + 1)} onOpen={setPostId} />}
+      {postId && <PostWindow key={postId} postId={postId} onClose={() => setPostId(null)} onChanged={() => setTick((n) => n + 1)} onOpen={setPostId} />}
     </div>
   )
 }

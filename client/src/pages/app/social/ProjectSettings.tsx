@@ -7,13 +7,14 @@ import { TextField } from '../../../components/ui/Input'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
-import { PILLAR_COLORS, PLATFORMS, PROJECT_TONES, socialApi, type Project, type SocialJob, type SocialRole } from '../../../lib/socialApi'
+import { PILLAR_COLORS, PROJECT_TONES, socialApi, type Project, type SocialJob, type SocialRole } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { HUE_CHIP, NetworkMark, networkLabel, toneOf, fieldBare } from './socialUi'
+import { HUE_CHIP, toneOf, fieldBare } from './socialUi'
+import { Accounts } from './Connect'
 
 /**
  * A social project's settings: its name and colour, its team (who writes, who designs, who
- * approves, and who runs the project), its accounts on each network, and its content pillars.
+ * approves, and who runs the project), its accounts on each network (Connect.tsx), and its content pillars.
  * Only whoever runs the project changes them; everyone in it can read them.
  */
 
@@ -35,7 +36,7 @@ export function ProjectSettings({ project, onChanged }: { project: Project; onCh
         if (p && p.slug !== project.slug) navigate(`/app/social/p/${p.slug}?view=settings`, { replace: true })
       }} />
       <Team project={project} can={can} run={run} />
-      <Accounts project={project} can={can} run={run} />
+      <Accounts project={project} can={can} onReload={async () => { try { onChanged((await socialApi.project(project.slug)).project) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }} />
       <Pillars project={project} can={can} canAdd={project.me.works} run={run} />
       {can && (
         <Card title={project.archived ? 'Archived' : 'Archive this project'} className="xl:col-span-2">
@@ -153,46 +154,6 @@ function Team({ project, can, run }: { project: Project; can: boolean; run: Run 
         {!project.members.length && <p className="py-3 text-body-sm text-ink-muted">Nobody is in the team yet.</p>}
       </div>
       <p className="mt-2 text-body-sm text-ink-muted">Marketing team leads and Super Admins run every social project without being added. A designer from another department sees only the projects they are added to.</p>
-    </Card>
-  )
-}
-
-function Accounts({ project, can, run }: { project: Project; can: boolean; run: Run }) {
-  const [platform, setPlatform] = useState<string>('INSTAGRAM')
-  const [handle, setHandle] = useState('')
-  const [url, setUrl] = useState('')
-  const ok = (handle.trim() || url.trim()) && (!url.trim() || /^https?:\/\/\S+$/i.test(url.trim()))
-  return (
-    <Card title="Accounts" subtitle="Where this project posts, and what its growth is counted for">
-      <div className="divide-y divide-line">
-        {project.accounts.map((a) => (
-          <div key={a.id} className={cn('flex items-center gap-2.5 py-2', a.status === 'ARCHIVED' && 'opacity-60')}>
-            <NetworkMark platform={a.platform} size={28} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-body-md font-medium text-ink">{a.handle || networkLabel(a.platform)}</p>
-              <p className="truncate text-[11.5px] text-ink-muted">{networkLabel(a.platform)}{a.url && <> · <a href={a.url} target="_blank" rel="noreferrer noopener" className="text-primary-ink hover:underline">open</a></>}</p>
-            </div>
-            {can && !project.archived ? (
-              <select value={a.status} onChange={(e) => void run(() => socialApi.updateAccount(a.id, { status: e.target.value as 'ACTIVE' | 'PAUSED' | 'ARCHIVED' }))} aria-label={`Status of ${a.handle || networkLabel(a.platform)}`} className={cn(fieldBare, 'h-8 w-auto text-[12.5px] px-3')}>
-                <option value="ACTIVE">In use</option><option value="PAUSED">Paused</option><option value="ARCHIVED">Not used any more</option>
-              </select>
-            ) : <span className="text-[12px] text-ink-muted">{a.status === 'ACTIVE' ? 'In use' : a.status === 'PAUSED' ? 'Paused' : 'Not used'}</span>}
-          </div>
-        ))}
-        {!project.accounts.length && <p className="py-3 text-body-sm text-ink-muted">No account yet. Add the project&apos;s Instagram, Facebook, LinkedIn and the others it posts on.</p>}
-      </div>
-      {can && !project.archived && (
-        <form className="mt-3 grid gap-2 sm:grid-cols-[150px_minmax(0,1fr)_minmax(0,1.2fr)_auto]" onSubmit={(e) => {
-          e.preventDefault()
-          if (!ok) return
-          void run(() => socialApi.addAccount(project.slug, { platform, handle: handle.trim() || null, url: url.trim() || null }), 'Account added').then((p) => { if (p) { setHandle(''); setUrl('') } })
-        }}>
-          <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Network" className={fieldCls}>{PLATFORMS.map((p) => <option key={p} value={p}>{networkLabel(p)}</option>)}</select>
-          <input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@name" aria-label="Account name" maxLength={120} className={fieldCls} />
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Link — https://" aria-label="Link to the account" maxLength={500} className={fieldCls} />
-          <Button type="submit" disabled={!ok} leadingIcon={<Plus size={14} />}>Add</Button>
-        </form>
-      )}
     </Card>
   )
 }

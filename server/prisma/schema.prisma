@@ -342,6 +342,7 @@ model User {
   socialComments         SocialPostComment[]    @relation("SocialCommentAuthor")
   socialEvents           SocialPostEvent[]      @relation("SocialEventActor")
   socialStatsEntered     SocialAccountStat[]    @relation("SocialStatEnteredBy")
+  socialConnections      SocialConnection[]     @relation("SocialConnectionBy")
   pmSprintsCreated       PmSprint[]             @relation("PmSprintCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
@@ -1386,6 +1387,7 @@ model Brand {
   socialPosts        SocialPost[]
   socialEvents       SocialPostEvent[]
   socialAccountStats SocialAccountStat[]
+  socialNetPosts     SocialNetPost[]
   socialStats        BrandSocialMonthly[]
   seoDaily           BrandSeoDaily[]
   blogs              BlogPost[]
@@ -1458,34 +1460,49 @@ enum CrmStatus {
 /// company profile, X handle, website, …). A brand may hold more than one per
 /// platform (e.g. regional pages), so no per-platform uniqueness is enforced.
 model BrandProfile {
-  id              String          @id @default(cuid())
+  id              String            @id @default(cuid())
   /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
-  companyId       String          @default("")
-  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  companyId       String            @default("")
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   brandId         String
-  brand           Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  brand           Brand             @relation(fields: [brandId], references: [id], onDelete: Cascade)
   platform        ProfilePlatform
   handle          String? // @handle or page name
   url             String? // profile URL
-  status          ProfileStatus   @default(ACTIVE)
+  status          ProfileStatus     @default(ACTIVE)
   // How this channel is published: centralised via the Mixpost workspace, or
   // posted manually one login at a time (e.g. Reddit, which Mixpost can't post to).
-  managedVia      ManagedVia      @default(MANUAL)
+  managedVia      ManagedVia        @default(MANUAL)
   // Meta Business Suite / Business Manager this page is connected under (FB/IG).
   businessSuiteId String?
-  businessSuite   BusinessSuite?  @relation(fields: [businessSuiteId], references: [id])
+  businessSuite   BusinessSuite?    @relation(fields: [businessSuiteId], references: [id])
   ownerId         String?
-  owner           User?           @relation("BrandProfileOwner", fields: [ownerId], references: [id])
+  owner           User?             @relation("BrandProfileOwner", fields: [ownerId], references: [id])
   note            String?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  /// Connected to the network (lib/social/net): the sign-in it goes through, the network's own id and name of
+  /// this page or account, and its own sealed key where the network gives one per page (Facebook, Instagram).
+  connectionId    String?
+  connection      SocialConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  externalId      String?
+  externalName    String?
+  tokenBox        String?
+  linkedAt        DateTime?
+  /// The last time Metriq read its numbers, and what the network said if that failed.
+  syncedAt        DateTime?
+  syncError       String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   socialTargets SocialPostTarget[]
   accountStats  SocialAccountStat[]
+  netPosts      SocialNetPost[]
 
   @@index([brandId])
   @@index([businessSuiteId])
   @@index([companyId])
+  // One page or channel of a network is one account in a company (an account that is not connected has no externalId, and those do not count).
+  @@unique([companyId, platform, externalId])
+  @@index([connectionId])
 }
 
 /// A Meta Business Suite / Business Manager account. Dept-scoped and shared across
@@ -4362,6 +4379,8 @@ model Company {
   socialPostCommentRows    SocialPostComment[]
   socialPostEventRows      SocialPostEvent[]
   socialAccountStatRows    SocialAccountStat[]
+  socialConnectionRows     SocialConnection[]
+  socialNetPostRows        SocialNetPost[]
   pmSprintRows             PmSprint[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
@@ -5928,10 +5947,29 @@ model SocialPostTarget {
   clicks       Int?
   metricsAt    DateTime?
   metricsById  String?
+  /// What this account gets that the others do not: kind (POST | REEL | STORY | VIDEO | SHORT | DOCUMENT), title,
+  /// link, privacy, tags, share to feed, collaborators... (lib/social/rules.ts reads it).
+  options      Json?
+  /// Metriq posts it itself at the time (the account is connected); otherwise a person posts it and marks it.
+  auto         Boolean      @default(false)
+  /// Nothing yet | WAITING (goes out at the post's time) | SENDING | SENT | FAILED
+  publishState String?
+  /// What the network answered when it failed, in its own words.
+  publishError String?
+  /// The network's id of the post that went out, and when.
+  externalId   String?
+  publishedAt  DateTime?
+  attempts     Int          @default(0)
+  claimedAt    DateTime?
+  /// Where a publish that takes several steps stands (Instagram and video: the network works on the file first).
+  step         Json?
+  /// The person who posts by hand was told it is time.
+  remindedAt   DateTime?
 
   @@unique([postId, profileId])
   @@index([profileId])
   @@index([companyId])
+  @@index([publishState, claimedAt])
 }
 
 /// A file of a post's creative. Every delivery is a round; the pictures of a round are in order (a carousel).
@@ -5950,6 +5988,16 @@ model SocialAsset {
   url          String?
   mimeType     String?
   size         Int        @default(0)
+  /// MEDIA (what is posted) | COVER (the thumbnail of the post's video)
+  role         String     @default("MEDIA")
+  width        Int?
+  height       Int?
+  durationMs   Int?
+  /// What a screen reader says for the picture.
+  altText      String?
+  /// After a crop: the file as it was uploaded (never lost), and the shape it was cut to ("4:5").
+  originalName String?
+  crop         String?
   uploadedById String
   uploadedBy   User       @relation("SocialAssetUploader", fields: [uploadedById], references: [id])
   createdAt    DateTime   @default(now())
@@ -6020,6 +6068,7 @@ model SocialAccountStat {
   engagements Int?
   clicks      Int?
   note        String?
+  /// MANUAL (typed by enteredBy) | AUTO (read from the network by Metriq; enteredBy is who connected the account)
   source      String       @default("MANUAL")
   enteredById String
   enteredBy   User         @relation("SocialStatEnteredBy", fields: [enteredById], references: [id])
@@ -6028,5 +6077,68 @@ model SocialAccountStat {
 
   @@unique([profileId, date])
   @@index([brandId, date])
+  @@index([companyId])
+}
+
+/// A sign-in to a network (Facebook with Instagram, LinkedIn, YouTube) by someone of the company. The accounts of
+/// the social projects are connected through it. The keys are sealed (AES-256-GCM, lib/leads/inbox.ts) and never
+/// leave the server.
+model SocialConnection {
+  id            String    @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId     String    @default("")
+  company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// META | LINKEDIN | YOUTUBE (lib/social/net)
+  network       String
+  /// Who signed in, as the network knows them.
+  externalId    String
+  name          String
+  tokenBox      String
+  refreshBox    String?
+  expiresAt     DateTime?
+  scopes        String?
+  /// OK | EXPIRED (sign in again)
+  status        String    @default("OK")
+  lastError     String?
+  connectedById String
+  connectedBy   User      @relation("SocialConnectionBy", fields: [connectedById], references: [id])
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  profiles BrandProfile[]
+
+  @@unique([companyId, network, externalId])
+  @@index([companyId])
+}
+
+/// A post as the network has it, read by Metriq from a connected account (also the ones nobody made in Metriq),
+/// with its numbers. One row per post of an account, refreshed on every read.
+model SocialNetPost {
+  id         String       @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId  String       @default("")
+  company    Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  profileId  String
+  profile    BrandProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  brandId    String
+  brand      Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  externalId String
+  url        String?
+  text       String?
+  /// POST | PHOTO | CAROUSEL | VIDEO | REEL | STORY | SHORT | LINK
+  kind       String       @default("POST")
+  thumbUrl   String?
+  postedAt   DateTime
+  reach      Int?
+  views      Int?
+  likes      Int?
+  comments   Int?
+  shares     Int?
+  saves      Int?
+  clicks     Int?
+  fetchedAt  DateTime     @default(now())
+
+  @@unique([profileId, externalId])
+  @@index([brandId, postedAt])
   @@index([companyId])
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
 import { errMsg } from '../../../lib/projectsApi'
@@ -115,9 +115,9 @@ export function PostCalendar({ project, refresh, onOpen, onNew, showProject }: {
                       const at = p.publishedAt ?? p.scheduledAt
                       // The hour sits beside the title only on a wide screen: in a narrow day it left room for one word.
                       return (
-                        <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${STAGE_META[p.stage].label}${at ? ` · ${clock(at)}` : ''}${showProject ? ` · ${p.project.name}` : ''}`}
+                        <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${p.sendFailed ? 'not posted, open it to see why' : STAGE_META[p.stage].label}${at ? ` · ${clock(at)}` : ''}${showProject ? ` · ${p.project.name}` : ''}`}
                           className={cn('flex w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[11.5px] font-medium hover:brightness-95', STAGE_META[p.stage].chip)}>
-                          {p.accounts[0] && <NetworkMark platform={p.accounts[0].platform} size={13} className="rounded-sm bg-transparent" />}
+                          {p.sendFailed ? <AlertTriangle size={12} className="shrink-0 text-danger-ink" /> : p.accounts[0] && <NetworkMark platform={p.accounts[0].platform} size={13} className="rounded-sm bg-transparent" />}
                           <span className="min-w-0 flex-1 truncate">{p.title}</span>
                           {at && <span className="hidden shrink-0 tabular-nums opacity-70 2xl:inline">{clock(at)}</span>}
                         </button>

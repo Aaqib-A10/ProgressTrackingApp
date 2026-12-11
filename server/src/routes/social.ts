@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth'
 import { pmHandler as h } from '../lib/pm/http'
 import * as SP from '../controllers/socialProjectsController'
 import * as P from '../controllers/socialPostsController'
+import * as C from '../controllers/socialConnectController'
 
 /**
  * /api/social — the Social workspace (docs/PLAN-2026-12-social.md). Signed in is enough to reach it:
@@ -11,7 +12,23 @@ import * as P from '../controllers/socialPostsController'
  */
 export const socialRouter = Router()
 
+// Two addresses a network calls, not a signed-in person: where it sends someone back after they signed in there
+// (who it is, is in the signed state, tied to the browser that started it), and a post's picture or video it is
+// about to post (a signed address for one file, good for a day). Everything else needs the sign-in of Metriq.
+socialRouter.get('/connect/:network/callback', (req, res, next) => { C.callback(req, res).catch(next) })
+socialRouter.get('/media/:id/:exp/:sig/:file', (req, res, next) => { C.media(req, res).catch(next) })
+
 socialRouter.use(requireAuth)
+
+// Accounts connected to their network, and what Metriq reads from them
+socialRouter.get('/connect/setup', h(C.setup))
+socialRouter.post('/projects/:slug/connect/:network', h(C.start))
+socialRouter.get('/connections/:id/accounts', h(C.connectionAccounts))
+socialRouter.delete('/connections/:id', h(C.removeConnection))
+socialRouter.post('/projects/:slug/link', h(C.link))
+socialRouter.post('/accounts/:id/unlink', h(C.unlink))
+socialRouter.post('/accounts/:id/sync', h(C.syncNow))
+socialRouter.get('/analytics', h(C.analytics))
 
 // The projects page, the reports, the people picker
 socialRouter.get('/projects', h(SP.listProjects))
@@ -52,3 +69,12 @@ socialRouter.delete('/assets/:id', h(P.removeAsset))
 socialRouter.post('/posts/:id/comments', h(P.addComment))
 socialRouter.delete('/comments/:id', h(P.removeComment))
 socialRouter.put('/targets/:id', h(P.saveTarget))
+socialRouter.post('/targets/:id/send', h(P.sendTargetNow))
+socialRouter.get('/posts/:id/check', h(P.check))
+socialRouter.patch('/assets/:id', h(C.updateAsset))
+socialRouter.post('/assets/:id/original', h(C.restoreOriginal))
+// A large file (a video), sent in pieces
+socialRouter.post('/posts/:id/uploads', h(C.startUpload))
+socialRouter.post('/uploads/:uploadId/piece', raw({ type: () => true, limit: '6mb' }), h(C.uploadPiece))
+socialRouter.post('/uploads/:uploadId/finish', h(C.finishUpload))
+socialRouter.delete('/uploads/:uploadId', h(C.cancelUpload))

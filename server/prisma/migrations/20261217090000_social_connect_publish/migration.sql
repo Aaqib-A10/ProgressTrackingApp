@@ -1,0 +1,206 @@
+-- Social workspace: accounts connected to their network, what Metriq reads from them, and posting from Metriq.
+--   * SocialConnection: a sign-in to a network (Facebook with Instagram, LinkedIn, YouTube); the keys are sealed.
+--   * BrandProfile: which page or account of the network it is, and when its numbers were last read.
+--   * SocialNetPost: the posts of a connected account as the network has them, with their numbers.
+--   * SocialPostTarget: what each account gets of a post (kind, title, privacy...), and how its sending stands.
+--   * SocialAsset: size and length of the file, the cover of a video, alt text, the file as uploaded before a crop.
+-- Only new tables and new columns: no row of today changes.
+
+-- AlterTable
+ALTER TABLE "BrandProfile" ADD COLUMN     "connectionId" TEXT,
+ADD COLUMN     "externalId" TEXT,
+ADD COLUMN     "externalName" TEXT,
+ADD COLUMN     "linkedAt" TIMESTAMP(3),
+ADD COLUMN     "syncError" TEXT,
+ADD COLUMN     "syncedAt" TIMESTAMP(3),
+ADD COLUMN     "tokenBox" TEXT;
+
+-- AlterTable
+ALTER TABLE "SocialAsset" ADD COLUMN     "altText" TEXT,
+ADD COLUMN     "crop" TEXT,
+ADD COLUMN     "durationMs" INTEGER,
+ADD COLUMN     "height" INTEGER,
+ADD COLUMN     "originalName" TEXT,
+ADD COLUMN     "role" TEXT NOT NULL DEFAULT 'MEDIA',
+ADD COLUMN     "width" INTEGER;
+
+-- AlterTable
+ALTER TABLE "SocialPostTarget" ADD COLUMN     "attempts" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN     "auto" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "claimedAt" TIMESTAMP(3),
+ADD COLUMN     "externalId" TEXT,
+ADD COLUMN     "options" JSONB,
+ADD COLUMN     "publishError" TEXT,
+ADD COLUMN     "publishState" TEXT,
+ADD COLUMN     "publishedAt" TIMESTAMP(3),
+ADD COLUMN     "remindedAt" TIMESTAMP(3),
+ADD COLUMN     "step" JSONB;
+
+-- CreateTable
+CREATE TABLE "SocialConnection" (
+    "id" TEXT NOT NULL,
+    "companyId" TEXT NOT NULL DEFAULT '',
+    "network" TEXT NOT NULL,
+    "externalId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "tokenBox" TEXT NOT NULL,
+    "refreshBox" TEXT,
+    "expiresAt" TIMESTAMP(3),
+    "scopes" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'OK',
+    "lastError" TEXT,
+    "connectedById" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "SocialConnection_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "SocialNetPost" (
+    "id" TEXT NOT NULL,
+    "companyId" TEXT NOT NULL DEFAULT '',
+    "profileId" TEXT NOT NULL,
+    "brandId" TEXT NOT NULL,
+    "externalId" TEXT NOT NULL,
+    "url" TEXT,
+    "text" TEXT,
+    "kind" TEXT NOT NULL DEFAULT 'POST',
+    "thumbUrl" TEXT,
+    "postedAt" TIMESTAMP(3) NOT NULL,
+    "reach" INTEGER,
+    "views" INTEGER,
+    "likes" INTEGER,
+    "comments" INTEGER,
+    "shares" INTEGER,
+    "saves" INTEGER,
+    "clicks" INTEGER,
+    "fetchedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "SocialNetPost_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE INDEX "SocialConnection_companyId_idx" ON "SocialConnection"("companyId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SocialConnection_companyId_network_externalId_key" ON "SocialConnection"("companyId", "network", "externalId");
+
+-- CreateIndex
+CREATE INDEX "SocialNetPost_brandId_postedAt_idx" ON "SocialNetPost"("brandId", "postedAt");
+
+-- CreateIndex
+CREATE INDEX "SocialNetPost_companyId_idx" ON "SocialNetPost"("companyId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SocialNetPost_profileId_externalId_key" ON "SocialNetPost"("profileId", "externalId");
+
+-- CreateIndex
+CREATE INDEX "BrandProfile_connectionId_idx" ON "BrandProfile"("connectionId");
+
+-- CreateIndex
+CREATE INDEX "SocialPostTarget_publishState_claimedAt_idx" ON "SocialPostTarget"("publishState", "claimedAt");
+
+-- AddForeignKey
+ALTER TABLE "BrandProfile" ADD CONSTRAINT "BrandProfile_connectionId_fkey" FOREIGN KEY ("connectionId") REFERENCES "SocialConnection"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SocialConnection" ADD CONSTRAINT "SocialConnection_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SocialConnection" ADD CONSTRAINT "SocialConnection_connectedById_fkey" FOREIGN KEY ("connectedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SocialNetPost" ADD CONSTRAINT "SocialNetPost_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SocialNetPost" ADD CONSTRAINT "SocialNetPost_profileId_fkey" FOREIGN KEY ("profileId") REFERENCES "BrandProfile"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SocialNetPost" ADD CONSTRAINT "SocialNetPost_brandId_fkey" FOREIGN KEY ("brandId") REFERENCES "Brand"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Company walls in the database (generated by src/scripts/companyWallsSql.ts): the two new tables, and
+-- BrandProfile again because it now points at a connection.
+
+CREATE OR REPLACE FUNCTION "mq_wall_SocialConnection"() RETURNS trigger AS $$
+DECLARE c TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW."companyId" IS DISTINCT FROM OLD."companyId" THEN
+    RAISE EXCEPTION 'metriq company wall: a SocialConnection row cannot move to another company' USING ERRCODE = 'P0420';
+  END IF;
+  IF NEW."companyId" IS NULL OR NEW."companyId" = '' THEN
+    IF c IS NULL AND NEW."connectedById" IS NOT NULL THEN SELECT "companyId" INTO c FROM "User" WHERE "id" = NEW."connectedById"; END IF;
+    NEW."companyId" := COALESCE(c, 'company-1');
+    c := NULL;
+  END IF;
+  IF NEW."connectedById" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."connectedById" IS DISTINCT FROM OLD."connectedById") THEN
+    SELECT "companyId" INTO c FROM "User" WHERE "id" = NEW."connectedById";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: SocialConnection.connectedById points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "SocialConnection_company_wall" ON "SocialConnection";
+CREATE TRIGGER "SocialConnection_company_wall" BEFORE INSERT OR UPDATE ON "SocialConnection" FOR EACH ROW EXECUTE FUNCTION "mq_wall_SocialConnection"();
+
+CREATE OR REPLACE FUNCTION "mq_wall_SocialNetPost"() RETURNS trigger AS $$
+DECLARE c TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW."companyId" IS DISTINCT FROM OLD."companyId" THEN
+    RAISE EXCEPTION 'metriq company wall: a SocialNetPost row cannot move to another company' USING ERRCODE = 'P0420';
+  END IF;
+  IF NEW."companyId" IS NULL OR NEW."companyId" = '' THEN
+    IF c IS NULL AND NEW."profileId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "BrandProfile" WHERE "id" = NEW."profileId"; END IF;
+    IF c IS NULL AND NEW."brandId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "Brand" WHERE "id" = NEW."brandId"; END IF;
+    NEW."companyId" := COALESCE(c, 'company-1');
+    c := NULL;
+  END IF;
+  IF NEW."profileId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."profileId" IS DISTINCT FROM OLD."profileId") THEN
+    SELECT "companyId" INTO c FROM "BrandProfile" WHERE "id" = NEW."profileId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: SocialNetPost.profileId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  IF NEW."brandId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."brandId" IS DISTINCT FROM OLD."brandId") THEN
+    SELECT "companyId" INTO c FROM "Brand" WHERE "id" = NEW."brandId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: SocialNetPost.brandId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "SocialNetPost_company_wall" ON "SocialNetPost";
+CREATE TRIGGER "SocialNetPost_company_wall" BEFORE INSERT OR UPDATE ON "SocialNetPost" FOR EACH ROW EXECUTE FUNCTION "mq_wall_SocialNetPost"();
+
+CREATE OR REPLACE FUNCTION "mq_wall_BrandProfile"() RETURNS trigger AS $$
+DECLARE c TEXT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW."companyId" IS DISTINCT FROM OLD."companyId" THEN
+    RAISE EXCEPTION 'metriq company wall: a BrandProfile row cannot move to another company' USING ERRCODE = 'P0420';
+  END IF;
+  IF NEW."companyId" IS NULL OR NEW."companyId" = '' THEN
+    IF c IS NULL AND NEW."brandId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "Brand" WHERE "id" = NEW."brandId"; END IF;
+    IF c IS NULL AND NEW."businessSuiteId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "BusinessSuite" WHERE "id" = NEW."businessSuiteId"; END IF;
+    IF c IS NULL AND NEW."ownerId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "User" WHERE "id" = NEW."ownerId"; END IF;
+    IF c IS NULL AND NEW."connectionId" IS NOT NULL THEN SELECT "companyId" INTO c FROM "SocialConnection" WHERE "id" = NEW."connectionId"; END IF;
+    NEW."companyId" := COALESCE(c, 'company-1');
+    c := NULL;
+  END IF;
+  IF NEW."brandId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."brandId" IS DISTINCT FROM OLD."brandId") THEN
+    SELECT "companyId" INTO c FROM "Brand" WHERE "id" = NEW."brandId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: BrandProfile.brandId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  IF NEW."businessSuiteId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."businessSuiteId" IS DISTINCT FROM OLD."businessSuiteId") THEN
+    SELECT "companyId" INTO c FROM "BusinessSuite" WHERE "id" = NEW."businessSuiteId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: BrandProfile.businessSuiteId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  IF NEW."ownerId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."ownerId" IS DISTINCT FROM OLD."ownerId") THEN
+    SELECT "companyId" INTO c FROM "User" WHERE "id" = NEW."ownerId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: BrandProfile.ownerId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  IF NEW."connectionId" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."connectionId" IS DISTINCT FROM OLD."connectionId") THEN
+    SELECT "companyId" INTO c FROM "SocialConnection" WHERE "id" = NEW."connectionId";
+    IF c IS NOT NULL AND c <> NEW."companyId" THEN RAISE EXCEPTION 'metriq company wall: BrandProfile.connectionId points at another company' USING ERRCODE = 'P0420'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS "BrandProfile_company_wall" ON "BrandProfile";
+CREATE TRIGGER "BrandProfile_company_wall" BEFORE INSERT OR UPDATE ON "BrandProfile" FOR EACH ROW EXECUTE FUNCTION "mq_wall_BrandProfile"();

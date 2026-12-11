@@ -341,7 +341,7 @@ describe('screens read as they come, and the rest of the app (the full audit of 
 
   it('the Social workspace is offered to the people who have a place in it (the social team, the leads, anyone in a social project), with its switch on', () => {
     const social = (a: Asker) => readable(a).filter((e) => e.key.startsWith('social.')).map((e) => e.key).sort()
-    const every = ['social.counts', 'social.growth', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.work']
+    const every = ['social.connections', 'social.counts', 'social.growth', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.work']
     // Being in Marketing is not enough, and neither is being the Super Admin while the switch is off: the label is what counts.
     expect(social(asker('MEMBER', ['MARKETING']))).toEqual([])
     expect(social(asker('SUPER_ADMIN', []))).toEqual([])
@@ -356,6 +356,11 @@ describe('screens read as they come, and the rest of the app (the full audit of 
     expect(pick(inIt, 'how much work did the social team do last week').map((e) => e.key)).toContain('social.work')
     expect(pick(inIt, 'which posts are waiting for approval').map((e) => e.key)).toContain('social.posts')
     expect(pick(inIt, 'kitne followers barhe is mahine').map((e) => e.key)).toContain('social.growth')
+    // Network by network, post by post, and which accounts are connected.
+    expect(guide, 'social.networks').toContain('social.networks')
+    expect(pick(inIt, 'show me the numbers platform wise for all socials').map((e) => e.key)).toContain('social.networks')
+    expect(pick(inIt, 'which post did best this month').map((e) => e.key)).toContain('social.results')
+    expect(pick(inIt, 'is our instagram connected').map((e) => e.key)).toContain('social.connections')
   })
 
   it('every entry points to a real screen address and no two entries share a name', () => {

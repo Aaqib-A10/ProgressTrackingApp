@@ -145,7 +145,7 @@ describe('Metra reads the rest of the app as the person', () => {
 
   it('the Social workspace: whoever runs a project reads everyone in it, its designer their own work, a person outside nothing', async () => {
     const S = M.social
-    const every = ['social.counts', 'social.growth', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.work']
+    const every = ['social.connections', 'social.counts', 'social.growth', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.work']
     // The Lead Gen lead runs the project, the Lead Gen member is its designer, the Super Admin runs every project.
     for (const u of [w.superAdmin, w.leadgenLead, w.leadgenMember]) expect((await offered(u)).filter((k) => k.startsWith('social.')).sort()).toEqual(every)
     for (const u of [w.itadMember, w.inventoryLead]) {
@@ -219,6 +219,40 @@ describe('Metra reads the rest of the app as the person', () => {
     const one = await read(w.leadgenLead, 'social.post', { item: S.posts[0].title })
     for (const part of ['Published', 'Think deleting a file is enough? Swipe.', `reach ${S.reach.toLocaleString('en-US')}`, `likes ${S.likes}`, 'myths-slide-1.png', 'Good to go.', 'sent for approval', 'design ready']) expect(one, part).toContain(part)
     expect(await read(w.leadgenLead, 'social.post')).toContain('Say which post')
+
+    // Network by network and all together: the same followers as Growth, the typed numbers of the post that is out, and what nobody knows is not zero.
+    const nets = await read(w.leadgenLead, 'social.networks')
+    expect(nets).toContain(`All networks together: followers gained +${S.gainedMonth}`)
+    expect(nets).toContain(`followers now 1,605; 1 post, reach ${S.reach.toLocaleString('en-US')}, views not known, interactions (likes + comments + shares + saves) ${S.likes}, engagement rate 7.4%`)
+    expect(nets).toContain(`Instagram | 1 | 0 | 1,125 | ${S.instagramMonth} | 19.7%`)
+    expect(nets).toContain(`LinkedIn | 1 | 0 | 480 | ${S.linkedinMonth} | -4%`)
+    expect(nets).toContain('total views not known')
+    expect(nets).toContain(`total reach ${S.reach.toLocaleString('en-US')}`)
+    expect(nets).not.toContain('total views 0')
+    expect(nets).toContain('no post went out')
+    const oneNet = await read(w.leadgenLead, 'social.networks', { item: 'LinkedIn' })
+    expect(oneNet).toContain('The table below holds only what fits "linkedin" (LinkedIn); the line above is every network.')
+    expect(oneNet).toContain('The networks (1 of 1)')
+    expect(oneNet).not.toContain('Instagram | 1 |')
+    expect(oneNet).toContain('total reach not known')
+    // Post by post: the post that is out, once, with where its numbers come from. The ones still on their way are not in it.
+    const results = await read(w.leadgenLead, 'social.results')
+    expect(results).toContain(`Instagram @metracheck | Carousel | ${S.posts[0].title} | ${S.reach.toLocaleString('en-US')} | - | ${S.likes}`)
+    expect(results).toContain('| typed | https://instagram.com/p/metra-check')
+    for (const p of S.posts.slice(1)) expect(results, p.title).not.toContain(p.title)
+    const none = await read(w.leadgenLead, 'social.results', { from: back(60), to: back(40) })
+    expect(none).toContain('All of them together: no post went out.')
+    expect(none).toContain('All: 0 posts.')
+    // Which accounts are connected: none here, and the server has no keys for any network (whatever this
+    // machine's .env or a test file before this one left in the process).
+    const netKeys = ['META_APP_ID', 'META_APP_SECRET', 'LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET', 'YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET']
+    const kept = netKeys.map((k) => process.env[k])
+    for (const k of netKeys) delete process.env[k]
+    const links = await read(w.leadgenLead, 'social.connections').finally(() => netKeys.forEach((k, i) => { if (kept[i] !== undefined) process.env[k] = kept[i] }))
+    expect(links).toContain('0 of 2 accounts connected')
+    expect(links).toContain('Built in but not set up on this server yet: Facebook and Instagram, LinkedIn, YouTube')
+    expect(links).toContain('Instagram @metracheck | METRA-CHECK Social | Instagram | No | typed by the team')
+    expect(links).not.toMatch(/tokenBox|access_token|secret/i)
 
     // One project: its team with their jobs, its accounts and its pillars.
     const project = await read(w.leadgenLead, 'social.project', { item: S.project })

@@ -167,6 +167,20 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'social-connect': {
+    label: 'Social workspace: accounts connected to their network',
+    description: 'Someone who runs a social project signs in at Facebook (which brings Instagram), LinkedIn or YouTube once, and Metriq reads the followers and the numbers of every post of the connected accounts by itself, several times a day; Growth shows them by network, by account and for all of them. It needs the keys of that network in the server settings. Off: the Connect buttons are gone and nothing is read; the counts read so far are kept, and people type the counts as before.',
+    default: true,
+    client: true,
+    scope: 'company',
+  },
+  'social-publish': {
+    label: 'Social workspace: Metriq posts by itself',
+    description: 'A scheduled post goes out from Metriq at its time to the connected accounts (Facebook, Instagram, LinkedIn, YouTube), with the kind of post, the cover and the options chosen per account; what fails is shown on the post with the network\'s own words and can be sent again. Off: nothing is sent by Metriq; a person posts and marks the post published, as before.',
+    default: true,
+    client: true,
+    scope: 'company',
+  },
   'marketing-ads': {
     label: 'Marketing: Ads Campaign in the menu',
     description: 'Shows "ADS Campaign" in the Marketing menu. Off: it is not in the menu; the campaigns and their numbers are kept and the page still opens by its address.',

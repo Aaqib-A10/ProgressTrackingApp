@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Search } from 'lucide-react'
+import { AlertTriangle, Check, Hand, Search, Wand2 } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fromLocalInput, toLocalInput } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
-import { socialApi, type PostCard, type PostDetail, type Project, type Step, type StepInput } from '../../../lib/socialApi'
+import { socialApi, type PostCard, type PostDetail, type Problem, type Project, type Step, type StepInput } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
 import { STEP_LABEL, accountName, NetworkMark } from './socialUi'
 
@@ -76,6 +76,19 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
   // SCHEDULE / PUBLISH
   const [at, setAt] = useState(() => (step === 'PUBLISH' ? toLocalInput(new Date().toISOString()) : toLocalInput(post.scheduledAt)))
   const [links, setLinks] = useState<Record<string, string>>({})
+  const [now, setNow] = useState(false)
+  const [problems, setProblems] = useState<Problem[] | null>(null)
+  // SCHEDULE: who posts each account, and what a network would refuse.
+  const byMetriq = post.accounts.filter((a) => a.auto && a.state !== 'SENT')
+  const byHand = post.accounts.filter((a) => !a.auto)
+  useEffect(() => {
+    if (step !== 'SCHEDULE') return
+    let on = true
+    socialApi.check(post.id).then((r) => { if (on) setProblems(r.problems) }).catch(() => { if (on) setProblems([]) })
+    return () => { on = false }
+  }, [step, post.id])
+  const refused = project.publish ? (problems ?? []).filter((p) => p.stops) : []
+  const notes = (problems ?? []).filter((p) => !refused.includes(p))
 
   // A card of the board does not carry the brief: read the post, so what was written is not lost.
   useEffect(() => {
@@ -120,13 +133,13 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
   const ready = step === 'BRIEF' ? !!designerId && (!!detail || 'brief' in post)
     : step === 'SUBMIT' ? !!reviewerId
     : step === 'CHANGES' ? note.trim().length > 0
-    : step === 'SCHEDULE' ? !!at
+    : step === 'SCHEDULE' ? (now || !!at) && problems != null && !refused.length
     : true
   const action = step === 'BRIEF' ? (pickedDesigner ? `Hand to ${pickedDesigner.name.split(' ')[0]}` : 'Hand over')
     : step === 'SUBMIT' ? (pickedReviewer ? `Send to ${pickedReviewer.name.split(' ')[0]}` : 'Send')
     : step === 'CHANGES' ? 'Send back'
     : step === 'REOPEN' ? 'Back to draft'
-    : step === 'SCHEDULE' ? 'Schedule'
+    : step === 'SCHEDULE' ? (now ? 'Post now' : 'Schedule')
     : STEP_LABEL[step]
 
   async function go() {
@@ -136,7 +149,8 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
     if (step === 'BRIEF') Object.assign(body, { designerId, designDueAt: fromLocalInput(dueAt), brief: brief.trim() || null, briefSize: briefSize.trim() || null, briefLink: briefLink.trim() || null })
     if (step === 'SUBMIT') body.reviewerId = reviewerId
     if (step === 'CHANGES') body.redo = redo
-    if (step === 'SCHEDULE') body.scheduledAt = fromLocalInput(at)
+    // "Now" is the server's now: the clock of this computer may be off.
+    if (step === 'SCHEDULE') { if (now) body.now = true; else body.scheduledAt = fromLocalInput(at) }
     if (step === 'PUBLISH') {
       body.publishedAt = fromLocalInput(at)
       body.links = Object.entries(links).filter(([, url]) => url.trim()).map(([accountId, url]) => ({ accountId, url: url.trim() }))
@@ -145,7 +159,7 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
       const r = await socialApi.step(post.id, body)
       addToast({ type: 'success', message: {
         BRIEF: `Handed to ${pickedDesigner?.name ?? 'the designer'}`, READY: 'Marked ready', SUBMIT: `Sent to ${pickedReviewer?.name ?? 'the approver'} for approval`,
-        APPROVE: 'Approved', CHANGES: 'Sent back with your note', SCHEDULE: 'Scheduled', PUBLISH: 'Marked as published', REOPEN: 'Back in draft',
+        APPROVE: 'Approved', CHANGES: 'Sent back with your note', SCHEDULE: now ? 'Being posted now' : 'Scheduled', PUBLISH: 'Marked as published', REOPEN: 'Back in draft',
       }[step] })
       onDone(r.post)
     } catch (e) {
@@ -156,7 +170,7 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
   }
 
   return (
-    <Modal open onClose={onClose} title={title} size={step === 'BRIEF' || step === 'PUBLISH' ? 'md' : 'sm'}
+    <Modal open onClose={onClose} title={title} size={step === 'BRIEF' || step === 'PUBLISH' || step === 'SCHEDULE' ? 'md' : 'sm'}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={step === 'CHANGES' ? 'danger' : 'primary'} disabled={busy || !ready} onClick={go}>{busy ? 'Saving…' : action}</Button></>}>
       <div className="space-y-3">
         <p className="truncate text-body-md font-medium text-ink">{post.title}</p>
@@ -214,11 +228,41 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
         )}
 
         {step === 'SCHEDULE' && (
-          <label className="block">
-            <Label>Goes out on</Label>
-            <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={fieldCls} />
-            <span className="mt-1 block text-body-sm text-ink-muted">It shows on the calendar on this day. Metriq does not post it for you: publish it on the network, then mark it published here.</span>
-          </label>
+          <>
+            {byMetriq.length > 0 && project.publish && (
+              <div className="inline-flex overflow-hidden rounded-btn border border-line text-body-sm font-medium" role="group" aria-label="When it goes out">
+                <button type="button" aria-pressed={!now} onClick={() => setNow(false)} className={cn('h-8 px-3', !now ? 'bg-primary/10 text-primary-ink' : 'bg-card text-ink-muted hover:text-ink')}>At a day and time</button>
+                <button type="button" aria-pressed={now} onClick={() => setNow(true)} className={cn('h-8 border-l border-line px-3', now ? 'bg-primary/10 text-primary-ink' : 'bg-card text-ink-muted hover:text-ink')}>Now</button>
+              </div>
+            )}
+            {!now && (
+              <label className="block">
+                <Label>Goes out on</Label>
+                <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={fieldCls} />
+                <span className="mt-1 block text-body-sm text-ink-muted">It shows on the calendar on this day, in your own time zone.</span>
+              </label>
+            )}
+            <div className="space-y-1.5 rounded-btn border border-line px-3 py-2 text-body-sm">
+              {byMetriq.length > 0 && project.publish && (
+                <p className="flex items-start gap-1.5 text-ink"><Wand2 size={14} className="mt-0.5 shrink-0 text-primary-ink" /><span><b className="font-medium">Metriq posts it {now ? 'now' : 'at that time'}</b> to {byMetriq.map((a) => accountName(a)).join(', ')}.</span></p>
+              )}
+              {(byHand.length > 0 || !project.publish) && (
+                <p className="flex items-start gap-1.5 text-ink-muted"><Hand size={14} className="mt-0.5 shrink-0" /><span><b className="font-medium text-ink">Posted by hand</b>{project.publish || byHand.length ? `: ${(project.publish ? byHand : post.accounts).map((a) => accountName(a)).join(', ') || 'every account'}` : ''}. Whoever wrote the post is reminded at the time; publish it on the network, then mark it published here with its link.</span></p>
+              )}
+              {byMetriq.length > 0 && project.publish && !now && <p className="text-ink-muted">Changed after this, it is held until the changes are approved; left unapproved for 3 hours past its time, it is not posted and whoever scheduled it is told.</p>}
+              {!post.accounts.length && <p className="text-ink-muted">This post goes to no account yet: pick its accounts on the post first.</p>}
+            </div>
+            {problems == null ? <div className="skeleton h-6 w-full" /> : (refused.length > 0 || notes.length > 0) && (
+              <div className="space-y-1">
+                {refused.length > 0 && <p className="text-body-sm font-medium text-danger-ink">It cannot be scheduled yet: put this right on the post first.</p>}
+                <ul className="max-h-40 space-y-1 overflow-y-auto">
+                  {[...refused, ...notes].map((p, i) => (
+                    <li key={i} className={cn('flex items-start gap-1.5 text-body-sm', refused.includes(p) ? 'text-danger-ink' : 'text-warning-ink')}><AlertTriangle size={13} className="mt-0.5 shrink-0" /><span><NetworkMark platform={p.platform} size={14} className="mr-1 inline-block align-[-2px]" />{p.message}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
         )}
 
         {step === 'PUBLISH' && (
