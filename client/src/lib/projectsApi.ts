@@ -198,8 +198,10 @@ export interface PmFileItem {
   approvedBy?: PersonRef | null
   approvedAt?: string | null
   category?: { id: string; name: string; color: string } | null
-  /** May approve it or put it live (project admins). */
+  /** May approve it or put it live (project admins, and the person it was sent to while it waits for them). */
   canApprove?: boolean
+  /** Who it was sent to for approval, while it waits for them (null = the project admins). */
+  reviewer?: PersonRef | null
   /** Who it was handed over to (the person who builds the page, for example). */
   assignee?: PersonRef | null
   assignedAt?: string | null
@@ -388,7 +390,7 @@ export const projectsApi = {
   updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string; status?: FileStatus | null; categoryId?: string | null }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
   /** Send for approval, approve, ask for changes, put live: with a word for the people who are told. */
-  setFileStatus: (id: string, status: FileStatus | null, note?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}) }),
+  setFileStatus: (id: string, status: FileStatus | null, note?: string, reviewerId?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}), ...(reviewerId ? { reviewerId } : {}) }),
   assignFile: (id: string, userId: string | null, note?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/assign`, { userId, ...(note ? { note } : {}) }),
   fileEvents: (id: string) => api.get<{ events: FileEvent[] }>(`/projects/files/${id}/events`),
   // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)

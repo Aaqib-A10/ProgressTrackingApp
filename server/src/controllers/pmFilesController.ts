@@ -34,9 +34,9 @@ type Person = { id: string; name: string }
 const PERSON = { select: { id: true, name: true } } as const
 /** What a file comes with: who added it, who set its status and approved it, its category. */
 const DOC_BRIEF = { select: { words: true, revision: true, submittedRevision: true, approvedRevision: true, liveRevision: true, metaTitle: true, metaDescription: true, pageUrl: true, updatedAt: true, updatedBy: PERSON } } as const
-export const FILE_INCLUDE = { uploadedBy: PERSON, statusBy: PERSON, approvedBy: PERSON, assignee: PERSON, category: { select: { id: true, name: true, color: true } }, doc: DOC_BRIEF } as const
+export const FILE_INCLUDE = { uploadedBy: PERSON, statusBy: PERSON, approvedBy: PERSON, assignee: PERSON, reviewer: PERSON, category: { select: { id: true, name: true, color: true } }, doc: DOC_BRIEF } as const
 type DocBrief = { words: number; revision: number; submittedRevision: number | null; approvedRevision: number | null; liveRevision: number | null; metaTitle: string | null; metaDescription: string | null; pageUrl: string | null; updatedAt: Date; updatedBy: Person | null }
-export type FileRow = PmFile & { uploadedBy: Person; statusBy?: Person | null; approvedBy?: Person | null; assignee?: Person | null; category?: { id: string; name: string; color: string } | null; doc?: DocBrief | null }
+export type FileRow = PmFile & { uploadedBy: Person; statusBy?: Person | null; approvedBy?: Person | null; assignee?: Person | null; reviewer?: Person | null; category?: { id: string; name: string; color: string } | null; doc?: DocBrief | null }
 
 /** Where a file stands. APPROVED and LIVE are set by project admins only, and record who approved it. */
 export const FILE_STATUSES = ['DRAFT', 'PENDING', 'IN_REVIEW', 'CHANGES', 'APPROVED', 'LIVE', 'ARCHIVED'] as const
@@ -155,9 +155,13 @@ const mayShare = (a: Access, loc: string | null) => memberSees(a, loc) && canAdd
 const mayLink = (a: Access, loc: string | null, item: { createdById?: string; uploadedById?: string }) => a.linksOn && memberSees(a, loc) && canChange(a.ctx!, item)
 /** Approve a file or put it live (and change the status of one that is): project admins. */
 export const mayApprove = (a: Access, f: { folderId: string | null }) => active(a) && memberSees(a, f.folderId) && !!a.ctx?.canManage
+/** The person a file was sent to for approval, while it waits for them: they approve it or ask for changes. */
+export const isReviewer = (a: Access, f: { status: string | null; reviewerId: string | null; folderId: string | null }) =>
+  active(a) && f.status === 'IN_REVIEW' && !!f.reviewerId && f.reviewerId === a.me.id && memberSees(a, f.folderId)
 
 /**
- * The statuses this person may give this file now. Project admins: any. Everyone else who may change
+ * The statuses this person may give this file now. Project admins: any. The person it was sent to for
+ * approval, while it waits for them: also "Approved" and "Changes needed". Everyone else who may change
  * it (or write in it, for a document): the ones before approval; and once it is approved or live,
  * only "In review" for a document whose text changed since (it goes back for approval), and "Live"
  * for the person an approved file was handed over to.
@@ -167,6 +171,10 @@ export function statusChoices(a: Access, f: FileRow): string[] {
   if (mayApprove(a, f)) return [...FILE_STATUSES]
   // Whoever an approved file was handed to puts it live, even someone who only views the project.
   const handed = f.status === 'APPROVED' && f.assigneeId === a.me.id && (!!a.ctx || !!shareOfFile(a, f)) ? ['LIVE'] : []
+  if (isReviewer(a, f)) {
+    const own = mayEditFile(a, f) || (f.kind === 'DOC' && mayWriteDoc(a, f)) ? FILE_STATUSES.filter((x) => !NEEDS_ADMIN.has(x)) : ['CHANGES']
+    return [...new Set([...own, 'CHANGES', 'APPROVED'])]
+  }
   if (!mayEditFile(a, f) && !(f.kind === 'DOC' && mayWriteDoc(a, f))) return handed
   if (NEEDS_ADMIN.has(f.status ?? '')) {
     const changed = f.kind === 'DOC' && !!f.doc && f.doc.approvedRevision != null && f.doc.revision > f.doc.approvedRevision
@@ -183,22 +191,45 @@ export function fileLink(projectKey: string, f: { id: string; kind: string; fold
 
 const nameOf = async (id: string): Promise<string> => (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? 'Someone'
 
-/** Change where a file stands (after the checks), tell the people it concerns, and write it down. */
-export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null): Promise<void> {
+/**
+ * The person picked to approve a file: an active member of the project who can open it, and not the
+ * person sending it (nobody approves their own work by sending it to themselves).
+ */
+async function reviewerFor(a: Access, file: FileRow, userId: string): Promise<{ id: string; name: string }> {
+  if (userId === a.me.id) throw new HttpError(422, 'Choose someone else to approve it')
+  const [to, member] = await Promise.all([
+    prisma.user.findFirst({ where: { id: userId, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } }),
+    prisma.pmProjectMember.findFirst({ where: { projectId: a.project.id, userId }, select: { role: true } }),
+  ])
+  if (!to || !member) throw new HttpError(422, 'Choose a member of this project')
+  if (file.folderId && hiddenFolders(a.tree, to.id, member.role === 'ADMIN').has(file.folderId)) throw new HttpError(422, `${to.name} cannot open the locked folder this is in`)
+  return to
+}
+
+/**
+ * Change where a file stands (after the checks), tell the people it concerns, and write it down.
+ * `reviewerId`: with "In review", the person it is sent to for approval (only they are told, and they
+ * may approve it or ask for changes); without one it goes to the project admins, as before.
+ */
+export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null, reviewerId?: string | null): Promise<void> {
   // "Approve changes": an approved document whose text changed is approved again as it stands now.
   const again = status === 'APPROVED' && file.status === 'APPROVED' && file.kind === 'DOC' && !!file.doc && file.doc.approvedRevision !== file.doc.revision
-  if ((status ?? null) === file.status && !again) return
+  // Sending it to someone else while it already waits for approval.
+  const resend = status === 'IN_REVIEW' && file.status === 'IN_REVIEW' && !!reviewerId && reviewerId !== file.reviewerId
+  if ((status ?? null) === file.status && !again && !resend) return
   const choices = statusChoices(a, file)
-  const allowed = status ? choices.includes(status) : choices.length > 0 && (!NEEDS_ADMIN.has(file.status ?? '') || mayApprove(a, file))
+  // "No status": for whoever may set the ordinary statuses (not someone who was only asked to approve, or only handed the file).
+  const allowed = status ? choices.includes(status) : choices.includes('DRAFT') && (!NEEDS_ADMIN.has(file.status ?? '') || mayApprove(a, file))
   if (!allowed) {
     throw new HttpError(403, NEEDS_ADMIN.has(status ?? '')
-      ? (status === 'LIVE' ? 'Only a project admin, or the person an approved file was handed to, can put it live' : 'Only a project admin can approve a file or put it live')
+      ? (status === 'LIVE' ? 'Only a project admin, or the person an approved file was handed to, can put it live' : 'Only a project admin, or the person it was sent to for approval, can approve it')
       : NEEDS_ADMIN.has(file.status ?? '') ? 'This file is approved: only a project admin can change its status' : 'You cannot change the status of this file')
   }
-  await applyStatus(file, status, a.me.id, note)
+  const reviewer = status === 'IN_REVIEW' && reviewerId ? await reviewerFor(a, file, reviewerId) : null
+  await applyStatus(file, status, a.me.id, note, reviewer)
   const word = status ? STATUS_WORD[status] : 'no status'
   const what = file.kind === 'DOC' ? 'document' : file.kind === 'LINK' ? 'link' : 'file'
-  const summary = status === 'APPROVED' ? `Approved "${file.name}" in ${a.project.key} Files` : `Set "${file.name}" in ${a.project.key} Files to ${word}`
+  const summary = status === 'APPROVED' ? `Approved "${file.name}" in ${a.project.key} Files` : reviewer ? `Sent "${file.name}" in ${a.project.key} Files to ${reviewer.name} for approval` : `Set "${file.name}" in ${a.project.key} Files to ${word}`
   await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { before: { summary: file.status ? STATUS_WORD[file.status] : 'no status' }, after: { summary } })
   if (!status || !['IN_REVIEW', 'APPROVED', 'CHANGES', 'LIVE'].includes(status)) return
   const who = await nameOf(a.me.id)
@@ -208,7 +239,10 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   // The people who wrote it and sent it; for a decision, also who builds it.
   const authors = [file.uploadedById, file.doc?.updatedBy?.id, file.status === 'IN_REVIEW' ? file.statusById : null]
   if (status === 'IN_REVIEW') {
-    await pmNotify({ userIds: await projectAdminIds(a.project.id), actorId: a.me.id, type: 'FILE_REVIEW_REQUESTED', title: `${who} sent the ${what} "${trunc(file.name, 60)}" for approval`, body, link })
+    await pmNotify({
+      userIds: reviewer ? [reviewer.id] : await projectAdminIds(a.project.id), actorId: a.me.id, type: 'FILE_REVIEW_REQUESTED',
+      title: reviewer ? `${who} sent the ${what} "${trunc(file.name, 60)}" to you for approval` : `${who} sent the ${what} "${trunc(file.name, 60)}" for approval`, body, link,
+    })
   } else if (status === 'APPROVED') {
     await pmNotify({ userIds: [...authors, file.assigneeId], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} approved "${trunc(file.name, 60)}"`, body, link })
   } else if (status === 'CHANGES') {
@@ -253,7 +287,9 @@ export function fileOut(f: FileRow, a: Access, n?: Counts) {
     shares: n?.shares.get(f.id) ?? 0, links: n?.links.get(f.id) ?? 0,
     status: f.status, statusBy: f.statusBy ?? null, statusAt: f.statusAt?.toISOString() ?? null,
     approvedBy: f.approvedBy ?? null, approvedAt: f.approvedAt?.toISOString() ?? null,
-    category: f.category ?? null, canApprove: edit && mayApprove(a, f),
+    category: f.category ?? null, canApprove: (edit && mayApprove(a, f)) || isReviewer(a, f),
+    // Who it waits on for approval (picked by whoever sent it); null = the project admins.
+    reviewer: f.status === 'IN_REVIEW' ? f.reviewer ?? null : null,
     assignee: f.assignee ?? null, assignedAt: f.assignedAt?.toISOString() ?? null,
     // A document written in Metriq: where its text stands (the text itself comes with the document's own page).
     doc: f.kind === 'DOC' && f.doc ? {
@@ -790,14 +826,14 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
   res.json({ file: fileOut(f, a) })
 }
 
-const statusSchema = z.object({ status: z.enum(FILE_STATUSES).nullable(), note: z.string().trim().max(2000).optional() })
+const statusSchema = z.object({ status: z.enum(FILE_STATUSES).nullable(), note: z.string().trim().max(2000).optional(), reviewerId: z.string().min(1).max(64).nullable().optional() })
 
-/** POST /api/projects/files/:id/status {status, note?} — send for approval, approve, ask for changes, put live: with a word for the people told. */
+/** POST /api/projects/files/:id/status {status, note?, reviewerId?} — send for approval (to the person picked), approve, ask for changes, put live: with a word for the people told. */
 export async function changeStatus(req: AuthedRequest, res: Response): Promise<void> {
   const { file, a } = await fileAccess(req)
   if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
   const body = parse(statusSchema, req.body)
-  await setFileStatus(a, file, body.status, body.note)
+  await setFileStatus(a, file, body.status, body.note, body.status === 'IN_REVIEW' ? body.reviewerId : null)
   const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
   res.json({ file: fileOut(f, a) })
 }

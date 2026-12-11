@@ -146,6 +146,18 @@ describe('progress report', () => {
     await request(app).get(R).expect(401)
   })
 
+  it('someone who runs another project but is only a member of this one sees their own work in it', async () => {
+    await post(w.superAdmin, '/api/projects', { name: 'Side project', key: 'SIDE', members: [{ userId: w.itadMember.id, role: 'ADMIN' }] }).expect(201)
+    const mine = (await get(w.itadMember, `${R}?project=${K}&from=${today()}&to=${today()}&person=${w.itadLead.id}`).expect(200)).body
+    expect(mine).toMatchObject({ own: true, person: w.itadMember.id })
+    expect(mine.projects.map((p: { key: string }) => p.key)).toEqual([K])
+    expect(mine.byPerson.map((p: { userId: string }) => p.userId)).toEqual([w.itadMember.id])
+    expect(mine.totals).toMatchObject({ tasksDone: 1, docsLive: 1 })
+    // In the project they run they see everyone, and a project they are not in stays closed.
+    expect((await get(w.itadMember, `${R}?project=SIDE&from=${today()}&to=${today()}`).expect(200)).body.own).toBe(false)
+    await prisma.pmProject.deleteMany({ where: { key: 'SIDE' } })
+  })
+
   it('downloads as CSV', async () => {
     const csv = async (type: string) => (await get(w.itadLead, `${R}.csv?type=${type}&project=${K}&from=${today()}&to=${today()}`).expect(200)).text.trim().split(/\r?\n/)
     const people = await csv('people')

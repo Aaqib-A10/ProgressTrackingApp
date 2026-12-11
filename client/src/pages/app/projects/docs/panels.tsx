@@ -333,7 +333,8 @@ export function DetailsPanel({ file, doc, categories, members, version, onFile, 
   return (
     <div className="h-full space-y-4 overflow-y-auto p-4">
       <div className="grid grid-cols-[92px_1fr] items-center gap-x-3 gap-y-2.5 text-body-md">
-        <span className="text-ink-muted">Status</span><span><StatusMenu file={file} onChanged={onFile} /></span>
+        <span className="text-ink-muted">Status</span><span><StatusMenu file={file} members={members} onChanged={onFile} /></span>
+        {file.status === 'IN_REVIEW' && file.reviewer && <><span className="text-ink-muted">Sent to</span><span className="flex items-center gap-1.5 text-ink"><PersonAvatar person={file.reviewer} size={20} /><span className="truncate">{file.reviewer.name}</span><span className="text-ink-faint">to approve</span></span></>}
         <span className="text-ink-muted">Handed to</span><span><HandOver file={file} members={members} onChanged={onFile} /></span>
         {file.approvedBy && <><span className="text-ink-muted">Approved</span><span className="flex items-center gap-1.5 text-ink"><CheckCircle2 size={14} className="text-green-ink" /><ApprovedBy file={file} /></span></>}
         <span className="text-ink-muted">Section</span>

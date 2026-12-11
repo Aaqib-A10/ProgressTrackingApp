@@ -136,7 +136,7 @@ const KEEPS_APPROVAL = new Set(['APPROVED', 'LIVE', 'ARCHIVED'])
  * document which version was sent, approved or put live, and a line in its history. The caller has
  * already checked that this person may do it.
  */
-export async function applyStatus(file: PmFile & { category?: { name: string } | null }, status: string | null, actorId: string, note?: string | null): Promise<void> {
+export async function applyStatus(file: PmFile & { category?: { name: string } | null }, status: string | null, actorId: string, note?: string | null, reviewer?: { id: string; name: string } | null): Promise<void> {
   const now = new Date()
   const doc = file.kind === 'DOC' ? await prisma.pmDoc.findUnique({ where: { fileId: file.id } }) : null
   const approving = status === 'APPROVED' || (status === 'LIVE' && !file.approvedById)
@@ -144,6 +144,8 @@ export async function applyStatus(file: PmFile & { category?: { name: string } |
     where: { id: file.id },
     data: {
       status, statusById: actorId, statusAt: now,
+      // Who it waits on for approval: kept only while it is in review.
+      reviewerId: status === 'IN_REVIEW' ? reviewer?.id ?? null : null,
       ...(status === 'APPROVED' ? { approvedById: actorId, approvedAt: now } : approving ? { approvedById: actorId, approvedAt: now } : NEEDS_ADMIN.has(status ?? '') || KEEPS_APPROVAL.has(status ?? '') ? {} : { approvedById: null, approvedAt: null }),
     },
   })
@@ -158,7 +160,7 @@ export async function applyStatus(file: PmFile & { category?: { name: string } |
       await sealRevision(file.id, status === 'LIVE' ? (doc.approvedRevision ?? doc.revision) : doc.revision, labels[status!])
     }
   }
-  await recordFileEvent(file, STATUS_EVENT[status ?? ''] ?? 'STATUS', actorId, { note, data: { status, from: file.status, ...(doc ? { revision: doc.revision } : {}) } })
+  await recordFileEvent(file, STATUS_EVENT[status ?? ''] ?? 'STATUS', actorId, { note, data: { status, from: file.status, ...(doc ? { revision: doc.revision } : {}), ...(reviewer ? { to: reviewer.name, toId: reviewer.id } : {}) } })
 }
 
 /** The folder new documents go into when none is named ("Documents" at the top of the project's files). */

@@ -5,11 +5,11 @@
  */
 
 .doc-sheet {
-  width: 816px; /* a Letter / A4 page at screen size */
+  width: 920px; /* a page with room for long lines and wide tables; the margins are kept small so the text has the space */
   max-width: 100%;
   min-height: 1000px;
   margin: 0 auto;
-  padding: 72px 84px 96px;
+  padding: 48px 64px 88px;
   background: rgb(var(--card));
   border: 1px solid rgb(var(--line));
   border-radius: 4px;

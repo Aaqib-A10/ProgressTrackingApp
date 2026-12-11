@@ -398,7 +398,7 @@ const PM_FILE: Source = {
     const out = result(ids)
     const rows = await prisma.pmFile.findMany({
       where: { id: { in: ids }, deletedAt: null },
-      include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } }, approvedBy: { select: { name: true } }, category: { select: { name: true } }, assignee: { select: { name: true } },
+      include: { project: { select: { id: true, key: true, name: true } }, uploadedBy: { select: { name: true } }, approvedBy: { select: { name: true } }, reviewer: { select: { name: true } }, category: { select: { name: true } }, assignee: { select: { name: true } },
         doc: { select: { words: true, revision: true, approvedRevision: true, liveRevision: true, metaTitle: true, metaDescription: true, pageUrl: true, updatedAt: true, updatedBy: { select: { name: true } } } },
       },
     })
@@ -422,6 +422,7 @@ const PM_FILE: Source = {
         `Added by ${f.uploadedBy.name} on ${day(f.createdAt)}${f.versionAt ? `, last new version ${day(f.versionAt)}` : ''}.`,
         f.category && `Category: ${f.category.name}.`,
         f.status && `Status: ${FILE_STATUS_WORD[f.status] ?? f.status}${f.statusAt ? ` (since ${day(f.statusAt)})` : ''}.`,
+        f.status === 'IN_REVIEW' && f.reviewer && `Sent to ${f.reviewer.name} for approval; it waits for them.`,
         f.approvedBy && `Approved by ${f.approvedBy.name}${f.approvedAt ? ` on ${day(f.approvedAt)}` : ''}.`,
         f.doc && f.doc.approvedRevision !== null && f.doc.revision > f.doc.approvedRevision && 'The text changed after it was approved.',
         f.assignee && `Handed over to ${f.assignee.name}${f.assignedAt ? ` on ${day(f.assignedAt)}` : ''}.`,

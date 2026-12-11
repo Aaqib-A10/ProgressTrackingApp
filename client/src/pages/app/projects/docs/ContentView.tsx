@@ -11,6 +11,7 @@ import { docsApi, type ContentMap, type ContentPage, type ContentSection } from 
 import { cn } from '../../../../lib/cn'
 import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, MenuButton, STATUSES } from '../FileStatus'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
+import { PeriodSummary } from './PeriodSummary'
 
 /**
  * The Content tab of a project: every page the team writes, by section (Home page, Services,
@@ -19,7 +20,8 @@ import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
  * This is the list the team used to keep in a spreadsheet of links.
  */
 
-type Who = '' | 'mine' | 'with-me' | 'unseen'
+/** Whose pages: a ready-made choice, or one person ("p:<their id>"). */
+type Who = '' | 'mine' | 'with-me' | 'to-approve' | 'unseen' | `p:${string}`
 
 // The import window reads documents with the editor's own code, so it loads only when it is opened.
 const ImportDialog = lazy(() => import('./ImportDialog'))
@@ -53,16 +55,21 @@ export function ContentView({ projectKey }: { projectKey: string }) {
   }, [load])
 
   const all = useMemo(() => (data?.sections ?? []).flatMap((s) => s.pages), [data])
+  // The numbers of the period are asked again when a page changes hands or words (not on every look at the list).
+  const stamp = useMemo(() => all.reduce((n, p) => n + (p.doc?.revision ?? 0) + (p.status ? p.status.length : 0), all.length), [all])
   const counts = useMemo(() => {
     const m = new Map<string, number>()
     for (const p of all) m.set(p.status ?? 'NONE', (m.get(p.status ?? 'NONE') ?? 0) + 1)
     return m
   }, [all])
   const term = q.trim().toLowerCase()
+  // One person picked: the pages they started or changed last, and their numbers for the period.
+  const one = who.startsWith('p:') ? who.slice(2) : ''
+  const person = one || (who === 'mine' ? user?.id ?? '' : '')
   const shows = (p: ContentPage) =>
     (!term || p.name.toLowerCase().includes(term) || (p.doc?.metaTitle ?? '').toLowerCase().includes(term) || p.uploadedBy.name.toLowerCase().includes(term) || (p.assignee?.name ?? '').toLowerCase().includes(term)) &&
     (!status || (status === 'NONE' ? !p.status : p.status === status)) &&
-    (!who || (who === 'mine' ? p.uploadedBy.id === user?.id : who === 'with-me' ? p.assignee?.id === user?.id : p.unseen))
+    (!who || (one ? p.uploadedBy.id === one || p.doc?.updatedBy?.id === one : who === 'mine' ? p.uploadedBy.id === user?.id : who === 'with-me' ? p.assignee?.id === user?.id : who === 'to-approve' ? p.status === 'IN_REVIEW' && p.reviewer?.id === user?.id : p.unseen))
   const filtering = !!term || !!status || !!who
 
   const patch = (f: PmFileItem) => setData((d) => d && { ...d, sections: d.sections.map((s) => ({ ...s, pages: s.pages.map((p) => (p.id === f.id ? { ...p, ...f } : p)) })) })
@@ -115,7 +122,9 @@ export function ContentView({ projectKey }: { projectKey: string }) {
             <option value="">Everyone's pages</option>
             <option value="mine">Written by me</option>
             <option value="with-me">Handed to me</option>
+            <option value="to-approve">Waiting for my approval</option>
             <option value="unseen">Changed since I looked</option>
+            {data.members.length > 0 && <optgroup label="One person's pages">{data.members.map((m) => <option key={m.id} value={`p:${m.id}`}>{m.name}</option>)}</optgroup>}
           </select></div>
           <div className="relative w-52">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
@@ -134,6 +143,8 @@ export function ContentView({ projectKey }: { projectKey: string }) {
           <span className="tabular-nums">{live} of {all.length} live · {counts.get('APPROVED') ?? 0} approved · {counts.get('IN_REVIEW') ?? 0} waiting for approval</span>
         </div>
       )}
+
+      {all.length > 0 && <PeriodSummary projectKey={projectKey} person={person} onPerson={(id) => setWho(id ? `p:${id}` : '')} refresh={stamp} />}
 
       {all.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-card px-6 py-14 text-center">
@@ -199,12 +210,12 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                               </button>
                               {p.doc?.metaTitle && <p className="ml-4 truncate text-body-sm text-ink-muted" title={`Meta title: ${p.doc.metaTitle}`}>{p.doc.metaTitle}</p>}
                             </td>
-                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} onChanged={patch} /><ChangedBadge file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
+                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
                             <td className="px-2 py-2"><Person person={p.doc?.updatedBy ?? p.uploadedBy} sub={fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} title={fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)} /></td>
-                            <td className="px-2 py-2">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : <span className="text-ink-faint">—</span>}</td>
+                            <td className="px-2 py-2">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : p.status === 'IN_REVIEW' && p.reviewer ? <Person person={p.reviewer} sub="asked to approve" title={`Sent to ${p.reviewer.name} for approval`} /> : <span className="text-ink-faint">—</span>}</td>
                             <td className="px-2 py-2"><HandOver compact file={p} members={data.members as PersonRef[]} onChanged={patch} /></td>
                             <td className="px-2 py-2 text-right tabular-nums text-ink-muted">{(p.doc?.words ?? 0).toLocaleString()}</td>
-                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><WorkflowButtons file={p} onChanged={(f) => { patch(f); void load() }} /></div></td>
+                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><WorkflowButtons file={p} members={data.members as PersonRef[]} onChanged={(f) => { patch(f); void load() }} /></div></td>
                             <td className="pr-2"><button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={(e) => setMenu({ anchor: e.currentTarget, page: p, section: s })} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={15} /></button></td>
                           </tr>
                         ))}

@@ -7,6 +7,7 @@ import { useToast } from '../../../components/ui/Toast'
 import { fieldCls, fmtDateTime } from '../../../components/projects/pmUi'
 import { errMsg, projectsApi, type FileCategory, type FileStatus, type PmFileItem } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
+import { SendForApproval, WaitingFor } from './SendForApproval'
 
 /**
  * Status, approval and categories of project files: the pills, the pickers, the filter bar and the
@@ -106,13 +107,16 @@ export function ApprovedBy({ file }: { file: Pick<PmFileItem, 'approvedBy' | 'ap
 }
 
 /** The status of a row: a pill that opens the choices (when this person may change it). */
-export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged: () => void }) {
+export function StatusPicker({ file, projectKey, onChanged }: { file: PmFileItem; projectKey?: string; onChanged: () => void }) {
   const { addToast } = useToast()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const [sending, setSending] = useState(false)
   // The server says which statuses this person may set (a writer sends for approval, an admin approves...).
   const choices = file.statusChoices ?? (file.canEdit ? statusChoices(file) : [])
   async function pick(s: FileStatus | null) {
     setAnchor(null)
+    // In a project, "In review" asks who should approve it.
+    if (s === 'IN_REVIEW' && projectKey) { setSending(true); return }
     if (s === (file.status ?? null)) return
     try {
       await projectsApi.setFileStatus(file.id, s)
@@ -121,7 +125,7 @@ export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged:
     } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
   }
   const title = file.statusBy && file.statusAt ? `Set by ${file.statusBy.name}, ${fmtDateTime(file.statusAt)}` : undefined
-  if (!choices.length) return <div title={title}><StatusPill status={file.status} /><ApprovedBy file={file} /></div>
+  if (!choices.length) return <div title={title}><StatusPill status={file.status} /><ApprovedBy file={file} /><WaitingFor file={file} className="mt-0.5 block" /></div>
   return (
     <div>
       <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} title={title ?? 'Set the status'} aria-haspopup="menu" aria-expanded={!!anchor} className="group/st inline-flex items-center gap-0.5 rounded-full hover:ring-2 hover:ring-line">
@@ -129,6 +133,8 @@ export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged:
         <ChevronDown size={12} className="text-ink-faint opacity-0 group-hover/st:opacity-100" />
       </button>
       <ApprovedBy file={file} />
+      <WaitingFor file={file} className="mt-0.5 block" />
+      {sending && projectKey && <SendForApproval file={file} projectKey={projectKey} onClose={() => setSending(false)} onSent={() => { setSending(false); onChanged() }} />}
       {anchor && (
         <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={190}>
           {choices.map((k) => (
@@ -136,7 +142,7 @@ export function StatusPicker({ file, onChanged }: { file: PmFileItem; onChanged:
               <span className={cn('h-2 w-2 rounded-full', statusOf(k)!.dot)} /><span className="flex-1">{statusOf(k)!.label}</span>{file.status === k && <Check size={13} className="text-ink-muted" />}
             </MenuButton>
           ))}
-          {file.status && (file.canApprove || !file.statusChoices) && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
+          {file.status && ((file.canApprove && choices.includes('DRAFT')) || !file.statusChoices) && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
           {!file.canApprove && <p className="border-t border-line px-3 pb-1 pt-1.5 text-[11px] leading-snug text-ink-faint">Approved is set by a project admin.</p>}
         </FloatingMenu>
       )}

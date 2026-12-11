@@ -55,6 +55,13 @@ Stage 6, testing and speed (11 Dec):
 - **Metra**: its coverage check passes (every screen, read route and table is read or named with the reason). Its question check is noted in the hand-over message of 11 Dec.
 - **Still open**: a click-through signed in against the real local server (the screens were checked with stand-in data), and an import straight from Google run from the app end to end (the reading of the real sheet and document was tested from saved copies).
 
+After the first days of use (11 Dec, asked for by Aaqib from the live screens):
+
+- **Who approves is picked by whoever sends it.** "Send for approval" asks for the person (any member of the project who can open the page, not yourself); only that person is told, and they, or a project admin, approve it or ask for changes. While it waits the page shows "Waiting for <name>", it can be sent to someone else, and the Content tab has "Waiting for my approval". Sent without a person (older screens) it still goes to the project admins. Column `PmFile.reviewerId`, migration `20261215090000_project_file_reviewer`.
+- **How much someone wrote in a period, on the Content tab itself**: a strip above the list with words written, pages started, sent, approved, sent back and published in this project, for the period picked at the top of the page (Today, Week, Month, 3 Months, Custom) and, for a project admin, person by person; a click on a person (or their name in "Whose pages") shows their pages and their numbers. Anyone else sees their own work, also someone who runs another project but is only a member of this one.
+- **The editor**: the grey gap between the top bar and the document's bar is gone (the bar was pinned inside the page area's padding); the sheet is wider with smaller margins; the outline is wider, shows whole headings on two lines and marks the one being read.
+- **Tests**: 7 integration tests for the chosen approver and 1 for the member's own numbers.
+
 ## 1. What is wrong today (from the sheet and the docs themselves)
 
 - The sheet has one tab per client (Shipnest, 99 Technologies, Recycle Technologies, Star Used Computers,
@@ -97,7 +104,7 @@ search, the Trash, and Metra reading it.
 - A **Content** tab in every project: the list of pages by section, in the order the team sets, each
   with its document, status, who has it now, who approved it, words, last change, and Meta Title and
   Meta Description (with a length counter). This replaces the sheet tab of that client.
-- **The flow**: the writer presses **Send for approval** (status In review; the team lead is told) →
+- **The flow**: the writer presses **Send for approval** and picks who approves (status In review; that person is told) →
   the team lead presses **Approve** (the approved version is recorded with who and when) or **Ask for
   changes** with a note (back to the writer) → the approved page is **handed over** to the person who
   builds it (they are told) → they mark it **Live** (the live version is recorded).

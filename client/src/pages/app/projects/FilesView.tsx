@@ -248,7 +248,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted" title={`Version ${f.version}`}>v{f.version}</span>}
                       <SharedBadges shares={f.shares} links={f.links} />
                     </button>
-                    {!f.task && f.status && <div className="ml-7 mt-1 sm:hidden"><StatusPicker file={f} onChanged={load} /></div>}
+                    {!f.task && f.status && <div className="ml-7 mt-1 sm:hidden"><StatusPicker file={f} projectKey={projectKey} onChanged={load} /></div>}
                     {f.match && <p className="ml-7 mt-0.5 line-clamp-2 text-body-sm text-ink-muted"><span className="font-medium text-ink">In the file:</span> {f.match}</p>}
                     {(f.description || f.tags.length > 0 || f.location !== undefined) && (
                       <div className="ml-7 mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink-muted">
@@ -258,7 +258,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                       </div>
                     )}
                   </td>
-                  {!inTasks && <td className="hidden px-3 py-2.5 sm:table-cell">{!f.task && <StatusPicker file={f} onChanged={load} />}</td>}
+                  {!inTasks && <td className="hidden px-3 py-2.5 sm:table-cell">{!f.task && <StatusPicker file={f} projectKey={projectKey} onChanged={load} />}</td>}
                   <td className="hidden px-3 py-2.5 md:table-cell">{f.task ? <span className="truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
                   <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : f.kind === 'DOC' ? `${(f.doc?.words ?? 0).toLocaleString()} words` : fmtBytes(f.size)}</td>

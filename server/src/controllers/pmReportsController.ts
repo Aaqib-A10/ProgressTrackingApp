@@ -116,6 +116,10 @@ async function progressScope(req: AuthedRequest) {
   if (only) {
     const p = await prisma.pmProject.findFirst({ where: { OR: [{ key: only.toUpperCase() }, { id: only }] }, select: { id: true } })
     ids = p && all.includes(p.id) ? [p.id] : []
+    // Someone who runs other projects but is only a member of this one sees their own work in it.
+    if (p && admin && !ids.length && (await prisma.pmProjectMember.count({ where: { userId: me.id, projectId: p.id, project: { status: 'ACTIVE' } } })) > 0) {
+      return { me, admin: false, all: [p.id], ids: [p.id], person: me.id }
+    }
   }
   const asked = typeof req.query.person === 'string' && /^[a-z0-9]{10,40}$/i.test(req.query.person) ? req.query.person : null
   return { me, admin, all, ids, person: admin ? asked : me.id }

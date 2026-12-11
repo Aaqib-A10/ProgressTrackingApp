@@ -7,10 +7,12 @@ import { PersonAvatar, fieldCls, fmtDateTime } from '../../../../components/proj
 import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { cn } from '../../../../lib/cn'
 import { FloatingMenu, MenuButton, StatusPill, statusOf } from '../FileStatus'
+import { SendForApproval } from '../SendForApproval'
 
 /**
  * The steps a document goes through, as buttons: send for approval → approve (or ask for changes)
- * → hand over to whoever builds the page → live. The server decides who may do which step
+ * → hand over to whoever builds the page → live. Whoever sends it picks the person who approves it.
+ * The server decides who may do which step
  * (file.statusChoices); these only show what it allows. Used on the document's page and in the
  * Content tab.
  */
@@ -21,7 +23,7 @@ const SEND = (changes: boolean): Step => ({
   status: 'IN_REVIEW', variant: 'primary', icon: <Send size={14} />,
   label: changes ? 'Send changes for approval' : 'Send for approval',
   title: changes ? 'Send the changes for approval' : 'Send for approval',
-  intro: changes ? 'The project admins are told that the text changed since it was approved, and can see exactly what changed.' : 'The project admins are told that this is ready for them to read and approve.',
+  intro: '',
   confirm: 'Send', noteLabel: 'A note for them (optional)',
 })
 const APPROVE = (changes: boolean): Step => ({
@@ -76,7 +78,7 @@ export function NoteDialog({ title, intro, confirm, noteLabel, noteRequired, dan
   )
 }
 
-export function WorkflowButtons({ file, onChanged, size = 'sm', before }: { file: PmFileItem; onChanged: (f: PmFileItem) => void; size?: 'sm' | 'md'; before?: () => Promise<void> }) {
+export function WorkflowButtons({ file, members, onChanged, size = 'sm', before }: { file: PmFileItem; members: PersonRef[]; onChanged: (f: PmFileItem) => void; size?: 'sm' | 'md'; before?: () => Promise<void> }) {
   const { addToast } = useToast()
   const [step, setStep] = useState<Step | null>(null)
   const steps = nextSteps(file)
@@ -84,7 +86,10 @@ export function WorkflowButtons({ file, onChanged, size = 'sm', before }: { file
   return (
     <>
       {steps.map((s) => <Button key={s.status} size={size} variant={s.variant} leadingIcon={s.icon} onClick={() => setStep(s)}>{s.label}</Button>)}
-      {step && (
+      {step?.status === 'IN_REVIEW' && (
+        <SendForApproval file={file} members={members} changes={step.label !== 'Send for approval'} before={before} onClose={() => setStep(null)} onSent={(f) => { setStep(null); onChanged(f) }} />
+      )}
+      {step && step.status !== 'IN_REVIEW' && (
         <NoteDialog
           title={step.title} intro={step.intro} confirm={step.confirm} noteLabel={step.noteLabel} noteRequired={step.noteRequired} onClose={() => setStep(null)}
           onConfirm={async (note) => {
@@ -92,7 +97,7 @@ export function WorkflowButtons({ file, onChanged, size = 'sm', before }: { file
               // What is on screen is saved first, so the step is taken on the text the person sees.
               if (before) await before()
               const r = await projectsApi.setFileStatus(file.id, step.status, note || undefined)
-              addToast({ type: 'success', message: step.status === 'IN_REVIEW' ? 'Sent for approval' : step.status === 'APPROVED' ? 'Approved' : step.status === 'LIVE' ? 'Marked as live' : 'Sent back with your note' })
+              addToast({ type: 'success', message: step.status === 'APPROVED' ? 'Approved' : step.status === 'LIVE' ? 'Marked as live' : 'Sent back with your note' })
               setStep(null)
               onChanged(r.file)
             } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
@@ -162,14 +167,17 @@ export function HandOver({ file, members, onChanged, compact }: { file: PmFileIt
 }
 
 /** The status as a pill that opens every status this person may set (for the less usual ones). */
-export function StatusMenu({ file, onChanged }: { file: PmFileItem; onChanged: (f: PmFileItem) => void }) {
+export function StatusMenu({ file, members, onChanged }: { file: PmFileItem; members: PersonRef[]; onChanged: (f: PmFileItem) => void }) {
   const { addToast } = useToast()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const [sending, setSending] = useState(false)
   const choices = file.statusChoices ?? []
   const title = file.statusBy && file.statusAt ? `Set by ${file.statusBy.name}, ${fmtDateTime(file.statusAt)}` : undefined
   if (!choices.length) return <span title={title}><StatusPill status={file.status} /></span>
   const pick = async (s: FileStatus | null) => {
     setAnchor(null)
+    // "In review" asks who should approve it (also to send it to someone else while it waits).
+    if (s === 'IN_REVIEW') { setSending(true); return }
     if (s === (file.status ?? null)) return
     try { onChanged((await projectsApi.setFileStatus(file.id, s)).file) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
   }
@@ -185,10 +193,11 @@ export function StatusMenu({ file, onChanged }: { file: PmFileItem; onChanged: (
               <span className={cn('h-2 w-2 rounded-full', statusOf(k)!.dot)} /><span className="flex-1">{statusOf(k)!.label}</span>{file.status === k && <Check size={13} className="text-ink-muted" />}
             </MenuButton>
           ))}
-          {file.status && file.canApprove && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
-          {!file.canApprove && <p className="border-t border-line px-3 pb-1 pt-1.5 text-[11px] leading-snug text-ink-faint">Approved is set by a project admin.</p>}
+          {file.status && file.canApprove && choices.includes('DRAFT') && <><div className="my-1 border-t border-line" /><MenuButton onClick={() => pick(null)}><X size={13} className="text-ink-muted" />No status</MenuButton></>}
+          {!file.canApprove && <p className="border-t border-line px-3 pb-1 pt-1.5 text-[11px] leading-snug text-ink-faint">Approved is set by the person you send it to, or a project admin.</p>}
         </FloatingMenu>
       )}
+      {sending && <SendForApproval file={file} members={members} onClose={() => setSending(false)} onSent={(f) => { setSending(false); onChanged(f) }} />}
     </>
   )
 }

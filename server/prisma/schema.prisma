@@ -324,6 +324,7 @@ model User {
   pmFileStatusSet        PmFile[]               @relation("PmFileStatusBy")
   pmFileCategoriesMade   PmFileCategory[]       @relation("PmFileCategoryCreator")
   pmFilesAssigned        PmFile[]               @relation("PmFileAssignee")
+  pmFilesToReview        PmFile[]               @relation("PmFileReviewer")
   pmDocsEditing          PmDoc[]                @relation("PmDocEditor")
   pmDocsUpdated          PmDoc[]                @relation("PmDocUpdater")
   pmDocRevisions         PmDocRevision[]        @relation("PmDocRevisionAuthor")
@@ -2705,6 +2706,9 @@ model PmFile {
   assignee     User?           @relation("PmFileAssignee", fields: [assigneeId], references: [id])
   assignedById String?
   assignedAt   DateTime?
+  /// Who it was sent to for approval, picked by whoever sent it (they may approve it or ask for changes); null = the project admins.
+  reviewerId   String?
+  reviewer     User?           @relation("PmFileReviewer", fields: [reviewerId], references: [id])
   /// Its place inside its section on the Content tab (smaller first).
   position     Float           @default(0)
   createdAt    DateTime        @default(now())

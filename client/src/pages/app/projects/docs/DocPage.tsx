@@ -19,6 +19,7 @@ import { countsOf, docExtensions, outlineOf, searchOf } from './editorKit'
 import { ChangesPanel, CommentsPanel, DetailsPanel, HistoryPanel, compareChoices, type CompareFrom } from './panels'
 import { Toolbar } from './Toolbar'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
+import { WaitingFor } from '../SendForApproval'
 import './docs.css'
 
 /**
@@ -375,12 +376,14 @@ function DocEditor({ first }: { first: DocOpen }) {
 
   // The bar stays at the top of the page; the side panel fills the height that is left under it.
   const head = useRef<HTMLDivElement>(null)
-  const [box, setBox] = useState({ head: 150, height: 600, top: 64 })
+  // `pad` is the page area's own padding: a pinned element is placed inside it, so the bar is pulled up by that much to sit
+  // right under the top bar, and what is pinned below the bar is placed from the same line.
+  const [box, setBox] = useState({ head: 150, height: 600, top: 64, pad: 28 })
   useEffect(() => {
     const el = head.current
     const main = el?.closest('main')
     if (!el || !main) return
-    const measure = () => setBox({ head: el.offsetHeight, height: main.clientHeight, top: main.getBoundingClientRect().top })
+    const measure = () => setBox({ head: el.offsetHeight, height: main.clientHeight, top: main.getBoundingClientRect().top, pad: parseFloat(getComputedStyle(main).paddingTop) || 0 })
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -398,7 +401,7 @@ function DocEditor({ first }: { first: DocOpen }) {
 
   return (
     <div className="-mx-4 -mt-4 sm:-mx-8 sm:-mt-7" style={{ ['--doc-head' as string]: `${box.head}px` }}>
-      <div ref={head} className="sticky top-0 z-20 border-b border-line bg-card shadow-xs">
+      <div ref={head} className="sticky z-20 border-b border-line bg-card shadow-xs" style={{ top: -box.pad }}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
           <Link to={back} title="Back to the project" aria-label="Back to the project" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></Link>
           <FileText size={18} className="shrink-0 text-primary-ink" />
@@ -413,10 +416,11 @@ function DocEditor({ first }: { first: DocOpen }) {
               <SaveState state={save} error={saveError} canWrite={canWrite} at={doc.updatedAt} onRetry={() => void saveNow()} />
             </p>
           </div>
-          <StatusMenu file={file} onChanged={setFile} />
+          <StatusMenu file={file} members={members} onChanged={setFile} />
+          <WaitingFor file={file} className="hidden max-w-[180px] lg:inline" />
           <ChangedBadge file={file} onClick={() => showChanges(compareChoices(doc, seen).find((c) => c.key === (file.doc?.changedSinceApproval ? 'approved' : 'live')) ?? null)} />
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <WorkflowButtons file={file} onChanged={(f) => { setFile(f); void refreshFile(); setVersion((v) => v + 1) }} before={async () => { if (!(await saveNow())) throw new Error('The text could not be saved, so nothing was sent. See the message at the top of the page.') }} />
+            <WorkflowButtons file={file} members={members} onChanged={(f) => { setFile(f); void refreshFile(); setVersion((v) => v + 1) }} before={async () => { if (!(await saveNow())) throw new Error('The text could not be saved, so nothing was sent. See the message at the top of the page.') }} />
             <HandOver file={file} members={members} onChanged={setFile} />
             <span className="mx-0.5 hidden h-5 w-px bg-line sm:block" />
             {tab('changes', 'What changed', <GitCompareArrows size={15} />)}
@@ -453,8 +457,8 @@ function DocEditor({ first }: { first: DocOpen }) {
       </div>
 
       <div className="flex items-start">
-        {editor && <Outline editor={editor} top={box.head} />}
-        <div className="min-w-0 flex-1 px-0 py-0 sm:px-6 sm:py-6" onMouseDown={(e) => { if (e.target === e.currentTarget && editable) { e.preventDefault(); editor?.commands.focus('end') } }}>
+        {editor && <Outline editor={editor} top={box.head - box.pad} height={box.height - box.head} />}
+        <div className="min-w-0 flex-1 px-0 py-0 sm:px-5 sm:py-5" onMouseDown={(e) => { if (e.target === e.currentTarget && editable) { e.preventDefault(); editor?.commands.focus('end') } }}>
           <div className="doc-sheet" style={zoom === 100 ? undefined : { zoom: zoom / 100 }}>
             <EditorContent editor={editor} />
           </div>
@@ -463,7 +467,7 @@ function DocEditor({ first }: { first: DocOpen }) {
           <aside
             aria-label={panel}
             className={cn('z-10 flex w-full max-w-[400px] shrink-0 flex-col border-l border-line bg-card', wide ? 'sticky' : 'fixed right-0 shadow-xl')}
-            style={wide ? { top: box.head, height: Math.max(240, box.height - box.head) } : { top: box.top + box.head, height: Math.max(240, box.height - box.head) }}
+            style={wide ? { top: box.head - box.pad, height: Math.max(240, box.height - box.head) } : { top: box.top + box.head, height: Math.max(240, box.height - box.head) }}
           >
             <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
               <h2 className="flex-1 text-body-md font-semibold text-ink">{panel === 'changes' ? 'What changed' : panel === 'history' ? 'Versions' : panel === 'comments' ? 'Comments' : 'Details'}</h2>
@@ -524,21 +528,56 @@ function StatusLine({ editor, zoom, onZoom, working }: { editor: Editor; zoom: n
   )
 }
 
-/** The headings of the document at its left: click one to go there. */
-function Outline({ editor, top }: { editor: Editor; top: number }) {
+/** The headings of the document at its left: click one to go there. The one being read is marked. */
+function Outline({ editor, top, height }: { editor: Editor; top: number; height: number }) {
   const items = useEditorState({ editor, selector: ({ editor: e }) => outlineOf(e) })
-  if (items.length < 2) return <div className="hidden w-4 shrink-0 2xl:block" />
+  const nav = useRef<HTMLElement>(null)
+  const [at, setAt] = useState<number | null>(null)
+  const many = items.length >= 2
+  // The heading being read: the last one that has passed under the bar at the top.
+  useEffect(() => {
+    const main = nav.current?.closest('main')
+    if (!main || !many) return
+    let frame = 0
+    const find = () => {
+      frame = 0
+      const line = main.getBoundingClientRect().top + main.clientHeight - height + 40
+      let now: number | null = null
+      for (const h of outlineOf(editor)) {
+        const el = editor.view.nodeDOM(h.pos)
+        if (!(el instanceof HTMLElement)) continue
+        if (now !== null && el.getBoundingClientRect().top > line) break
+        now = h.pos
+      }
+      setAt(now)
+    }
+    const later = () => { if (!frame) frame = requestAnimationFrame(find) }
+    find()
+    main.addEventListener('scroll', later, { passive: true })
+    editor.on('update', later)
+    return () => { main.removeEventListener('scroll', later); editor.off('update', later); if (frame) cancelAnimationFrame(frame) }
+  }, [editor, many, height])
+  if (!many) return <div className="hidden w-4 shrink-0 2xl:block" />
   const go = (pos: number) => {
     const el = editor.view.nodeDOM(pos)
     if (el instanceof HTMLElement) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
   return (
-    <nav aria-label="Outline" className="sticky hidden w-56 shrink-0 self-start overflow-y-auto py-6 pl-5 pr-1 2xl:block" style={{ top, maxHeight: `calc(100vh - ${top + 80}px)` }}>
-      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Outline</p>
-      <ul className="space-y-0.5 border-l border-line">
+    <nav ref={nav} aria-label="Outline" className="sticky hidden w-[304px] shrink-0 self-start overflow-y-auto overscroll-contain py-5 pl-6 pr-3 2xl:block" style={{ top, maxHeight: Math.max(200, height) }}>
+      <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Outline</p>
+      <ul className="border-l border-line">
         {items.map((h) => (
           <li key={h.pos}>
-            <button type="button" onClick={() => go(h.pos)} title={h.text} style={{ paddingLeft: 10 + Math.max(0, h.level - 1) * 10 }} className={cn('-ml-px block w-full truncate border-l border-transparent py-1 pr-2 text-left text-[12.5px] text-ink-muted hover:border-primary hover:text-ink', h.level <= 1 && 'font-medium text-ink')}>{h.text}</button>
+            <button
+              type="button" onClick={() => go(h.pos)} title={h.text} aria-current={at === h.pos ? 'location' : undefined} style={{ paddingLeft: 12 + Math.max(0, h.level - 1) * 12 }}
+              className={cn(
+                '-ml-px block w-full rounded-r-md border-l-2 border-transparent py-1.5 pr-2 text-left text-[13px] leading-snug text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink',
+                h.level <= 1 && 'font-medium text-ink',
+                at === h.pos && 'border-primary bg-primary/10 text-primary-ink hover:bg-primary/10 hover:text-primary-ink',
+              )}
+            >
+              <span className="line-clamp-2">{h.text}</span>
+            </button>
           </li>
         ))}
       </ul>

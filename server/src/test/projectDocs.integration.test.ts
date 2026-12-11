@@ -394,3 +394,87 @@ describe('project documents', () => {
     expect((await get(w.itadMember, `/api/projects/files/${keep}/doc`).expect(200)).body.doc.content).toEqual(V1)
   })
 })
+
+// Whoever sends a page for approval picks the person who approves it.
+// Roles here: itadMember writes · inventoryMember (a VIEWER of the project) is asked to approve · itadLead is the admin.
+describe('sent to a chosen person for approval', () => {
+  let id = ''
+  const status = (who: Who, body: object) => post(who, `/api/projects/files/${id}/status`, body)
+  const fileFor = async (who: Who) => (await get(who, `/api/projects/files/${id}/doc`).expect(200)).body.file
+
+  it('only the person picked is told, and they may approve it or ask for changes', async () => {
+    id = (await post(w.itadMember, `/api/projects/${K}/docs`, { name: 'Pricing page', content: V1 }).expect(201)).body.file.id
+    const adminsBefore = (await notes(w.itadLead, 'FILE_REVIEW_REQUESTED')).length
+    const sent = await status(w.itadMember, { status: 'IN_REVIEW', note: 'Please read the prices', reviewerId: w.inventoryMember.id }).expect(200)
+    expect(sent.body.file).toMatchObject({ status: 'IN_REVIEW', reviewer: { id: w.inventoryMember.id }, canApprove: false })
+    const asked = (await notes(w.inventoryMember, 'FILE_REVIEW_REQUESTED')).filter((n) => n.link?.endsWith(id))
+    expect(asked).toHaveLength(1)
+    expect(asked[0].title).toContain('to you for approval')
+    expect(asked[0].body).toContain('Please read the prices')
+    // The project admins are not told: it was sent to one person.
+    expect(await notes(w.itadLead, 'FILE_REVIEW_REQUESTED')).toHaveLength(adminsBefore)
+    const theirs = await fileFor(w.inventoryMember)
+    expect(theirs.canApprove).toBe(true)
+    expect(theirs.statusChoices).toEqual(expect.arrayContaining(['APPROVED', 'CHANGES']))
+    // Asked to approve is not more than that: a viewer cannot take the status away.
+    await status(w.inventoryMember, { status: null }).expect(403)
+    // An admin can still step in; another member cannot.
+    expect((await fileFor(w.itadLead)).canApprove).toBe(true)
+    await status(w.itadMember, { status: 'APPROVED' }).expect(403)
+    const events = (await get(w.itadMember, `/api/projects/files/${id}/events`).expect(200)).body.events as { type: string; data: { toId?: string } }[]
+    expect(events.find((e) => e.type === 'SUBMITTED')?.data.toId).toBe(w.inventoryMember.id)
+  })
+
+  it('refuses yourself, someone outside the project and someone who does not exist', async () => {
+    const fresh = (await post(w.itadMember, `/api/projects/${K}/docs`, { name: 'About page', content: V1 }).expect(201)).body.file.id
+    const send = (reviewerId: string) => post(w.itadMember, `/api/projects/files/${fresh}/status`, { status: 'IN_REVIEW', reviewerId })
+    expect((await send(w.itadMember.id).expect(422)).body.error).toContain('someone else')
+    await send(w.leadgenLead.id).expect(422)
+    await send('nobodywiththisid').expect(422)
+    expect((await get(w.itadMember, `/api/projects/files/${fresh}/doc`).expect(200)).body.file.status).toBeNull()
+  })
+
+  it('asked for changes, it goes back to the writer and waits for nobody', async () => {
+    const back = await status(w.inventoryMember, { status: 'CHANGES', note: 'The second price is wrong' }).expect(200)
+    expect(back.body.file).toMatchObject({ status: 'CHANGES', reviewer: null, canApprove: false })
+    const told = (await notes(w.itadMember, 'FILE_REVIEWED')).filter((n) => n.link?.endsWith(id))
+    expect(told.map((n) => n.title).join(' ')).toContain('asked for changes')
+    // It no longer waits for them, so they cannot approve it now.
+    await status(w.inventoryMember, { status: 'APPROVED' }).expect(403)
+  })
+
+  it('sent to someone else while it waits, the first person can no longer approve it', async () => {
+    await status(w.itadMember, { status: 'IN_REVIEW', reviewerId: w.inventoryMember.id }).expect(200)
+    const moved = await status(w.itadMember, { status: 'IN_REVIEW', reviewerId: w.itadLead.id }).expect(200)
+    expect(moved.body.file).toMatchObject({ status: 'IN_REVIEW', reviewer: { id: w.itadLead.id } })
+    await status(w.inventoryMember, { status: 'APPROVED' }).expect(403)
+    expect((await fileFor(w.inventoryMember)).canApprove).toBe(false)
+    await status(w.itadMember, { status: 'IN_REVIEW', reviewerId: w.inventoryMember.id }).expect(200)
+  })
+
+  it('approved by the person picked: their name is kept, the writer is told, and their say ends there', async () => {
+    const ok = await status(w.inventoryMember, { status: 'APPROVED', note: 'Good to go' }).expect(200)
+    expect(ok.body.file).toMatchObject({ status: 'APPROVED', approvedBy: { id: w.inventoryMember.id }, reviewer: null, doc: { approvedRevision: 1 } })
+    const told = (await notes(w.itadMember, 'FILE_REVIEWED')).filter((n) => n.link?.endsWith(id))
+    expect(told.map((n) => n.title).join(' ')).toContain('approved')
+    await status(w.inventoryMember, { status: 'DRAFT' }).expect(403)
+    expect((await fileFor(w.inventoryMember)).canApprove).toBe(false)
+  })
+
+  it('someone who cannot open the locked folder it is in cannot be picked', async () => {
+    const made = (await post(w.itadMember, `/api/projects/${K}/docs`, { name: 'Private plan', content: V1 }).expect(201)).body.file
+    await request(app).put(`/api/projects/files/folders/${made.folderId}/access`).set(...auth(w.itadLead)).send({ locked: true, userIds: [w.itadMember.id] }).expect(204)
+    const no = await post(w.itadMember, `/api/projects/files/${made.id}/status`, { status: 'IN_REVIEW', reviewerId: w.inventoryMember.id }).expect(422)
+    expect(no.body.error).toContain('cannot open')
+    await post(w.itadMember, `/api/projects/files/${made.id}/status`, { status: 'IN_REVIEW', reviewerId: w.itadLead.id }).expect(200)
+    await request(app).put(`/api/projects/files/folders/${made.folderId}/access`).set(...auth(w.itadLead)).send({ locked: false, userIds: [] }).expect(204)
+  })
+
+  it('sent without a person (older screens, Metra), the project admins are told as before', async () => {
+    const plain = (await post(w.itadMember, `/api/projects/${K}/docs`, { name: 'Contact page', content: V1 }).expect(201)).body.file.id
+    const before = (await notes(w.itadLead, 'FILE_REVIEW_REQUESTED')).length
+    const sent = await post(w.itadMember, `/api/projects/files/${plain}/status`, { status: 'IN_REVIEW' }).expect(200)
+    expect(sent.body.file).toMatchObject({ status: 'IN_REVIEW', reviewer: null })
+    expect(await notes(w.itadLead, 'FILE_REVIEW_REQUESTED')).toHaveLength(before + 1)
+  })
+})
