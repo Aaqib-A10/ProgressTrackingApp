@@ -100,7 +100,7 @@ export async function askerOf(userId: string): Promise<Asker> {
   // anyone in a social project. Which projects they then read is decided by /api/social itself.
   if (await isOn('social-studio', u.companyId)) {
     const s = await socialMeFor(u.id, u.companyId)
-    if (s.lead || s.canCreate || (await prisma.socialMember.count({ where: { userId: u.id, brand: { isActive: true } } })) > 0) p.add('social')
+    if (s.lead || s.canCreate || (await prisma.socialMember.count({ where: { userId: u.id, brand: { isActive: true, socialOn: true } } })) > 0) p.add('social')
   }
 
   // Lead Dialer managers (Super Admin, or a Team Lead acting as ITAD) see the leads of the dialer's people, as itadUserIds.

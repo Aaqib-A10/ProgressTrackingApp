@@ -21,6 +21,8 @@ describe('the steps of a social post', () => {
   it('in design: the creative is said ready only once there is a designer, and the post can be taken back', () => {
     expect(stepsFor(member, post({ stage: 'DESIGN' }))).toEqual(['BRIEF', 'SUBMIT', 'REOPEN'])
     expect(stepsFor(member, post({ stage: 'DESIGN', designerId: 'd' }))).toEqual(['BRIEF', 'READY', 'SUBMIT', 'REOPEN'])
+    // Said once for a round: after that the step is not offered again.
+    expect(stepsFor(member, post({ stage: 'DESIGN', designerId: 'd', designReady: true }))).toEqual(['BRIEF', 'SUBMIT', 'REOPEN'])
     expect(stepsFor(member, post({ stage: 'CHANGES', designerId: 'd' }))).toEqual(['BRIEF', 'READY', 'SUBMIT', 'REOPEN'])
   })
 

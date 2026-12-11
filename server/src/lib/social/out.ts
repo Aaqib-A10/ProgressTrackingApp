@@ -48,11 +48,11 @@ export function resultsOf(targets: Partial<PostResults>[]): PostResults | null {
 }
 
 /** The steps this person may take with a post, and whether they may change it. */
-export function powersOf(v: Viewer, p: { stage: string; designerId: string | null; reviewerId: string | null; approvedById: string | null; changedAfterApproval: boolean; archivedAt: Date | null }, active: boolean): { steps: Step[]; canEdit: boolean } {
+export function powersOf(v: Viewer, p: { stage: string; designerId: string | null; reviewerId: string | null; approvedById: string | null; changedAfterApproval: boolean; designReadyAt: Date | null; archivedAt: Date | null }, active: boolean): { steps: Step[]; canEdit: boolean } {
   const flow = {
     stage: (isStage(p.stage) ? p.stage : 'DRAFT') as Stage,
     designerId: p.designerId, reviewerId: p.reviewerId, approvedById: p.approvedById,
-    changedAfterApproval: p.changedAfterApproval, archived: !!p.archivedAt, active,
+    changedAfterApproval: p.changedAfterApproval, designReady: !!p.designReadyAt, archived: !!p.archivedAt, active,
   }
   return { steps: stepsFor(v, flow), canEdit: mayEdit(v, flow) }
 }

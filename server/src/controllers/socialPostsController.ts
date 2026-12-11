@@ -293,7 +293,7 @@ export async function step(req: AuthedRequest, res: Response): Promise<void> {
     }
     case 'APPROVE': {
       Object.assign(data, { approvedById: ctx.me.id, approvedAt: now, reviewerId: null, changedAfterApproval: false, changesNote: null })
-      events.push(eventRow(ctx, post, 'APPROVED', { subjectId: sender === ctx.me.id ? null : sender, note: d.note, data: { direct: stage !== 'REVIEW', ...(approved(stage) ? { again: true } : {}) } }))
+      events.push(eventRow(ctx, post, 'APPROVED', { subjectId: sender === ctx.me.id ? null : sender, note: d.note, data: { direct: stage !== 'REVIEW' || sender === ctx.me.id, ...(approved(stage) ? { again: true } : {}) } }))
       after = () => tell(ctx, post, [sender, post.ownerId, post.designerId], 'SOCIAL_REVIEWED', 'Post approved', `${name} approved "${title}"${d.note ? `: ${trunc(d.note, 120)}` : '.'}`)
       break
     }
@@ -362,7 +362,9 @@ export async function archive(req: AuthedRequest, res: Response): Promise<void> 
 export async function restore(req: AuthedRequest, res: Response): Promise<void> {
   const { ctx, post } = await postCtx(req)
   needWork(ctx)
-  if (!ctx.manages && post.ownerId !== ctx.me.id && post.createdById !== ctx.me.id) throw new HttpError(403, 'Only someone who runs the project brings a post back')
+  // The same rule as archiving: its owner while it is a draft, whoever runs the project after that.
+  const own = post.stage === 'DRAFT' && (post.ownerId === ctx.me.id || post.createdById === ctx.me.id)
+  if (!ctx.manages && !own) throw new HttpError(403, 'Only someone who runs the project brings back a post that is past draft')
   await prisma.socialPost.update({ where: { id: post.id }, data: { archivedAt: null } })
   res.json({ post: await postDetail(ctx.me, post.id) })
 }

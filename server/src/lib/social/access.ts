@@ -77,14 +77,37 @@ function ctxOf(me: SocialMe, brand: Brand, member: { role: string; job: string }
   return { me, brand, role, job: (member?.job as SocialJob | undefined) ?? null, manages: role === 'MANAGER', works: role !== 'VIEWER' }
 }
 
-/** A project by its slug or id, for this person. 404 when it does not exist or is not theirs to see. */
+/**
+ * Is this a social project (a brand is one only once someone starts it in the Social workspace), in
+ * this person's company and, for a Marketing lead, in their own department?
+ */
+const reaches = (me: SocialMe, brand: Brand): boolean =>
+  brand.socialOn && brand.companyId === me.companyId && (!me.lead || me.role === 'SUPER_ADMIN' || brand.departmentId === me.marketingDeptId)
+
+/** What this person is in this project; null when it is not theirs to see. */
+async function seen(me: SocialMe, brand: Brand | null): Promise<SocialCtx | null> {
+  if (!brand || !reaches(me, brand)) return null
+  const member = me.lead ? null : await prisma.socialMember.findUnique({ where: { brandId_userId: { brandId: brand.id, userId: me.id } }, select: { role: true, job: true } })
+  return ctxOf(me, brand, member)
+}
+
+/**
+ * A project by the name in its address (its slug; an id still opens it), for this person. 404 when it
+ * does not exist or is not theirs to see. Only for what a person typed or clicked: code that holds a
+ * project's id uses `loadSocialById`, so that a project named like another project's id is never taken for it.
+ */
 export async function loadSocial(me: SocialMe, slugOrId: string): Promise<SocialCtx> {
   const key = String(slugOrId || '').trim()
   if (!key) throw new HttpError(404, 'Project not found')
-  const brand = await prisma.brand.findFirst({ where: { OR: [{ slug: key.toLowerCase() }, { id: key }] } })
-  if (!brand) throw new HttpError(404, 'Project not found')
-  const member = me.lead ? null : await prisma.socialMember.findUnique({ where: { brandId_userId: { brandId: brand.id, userId: me.id } }, select: { role: true, job: true } })
-  const ctx = ctxOf(me, brand, member)
+  const ctx = (await seen(me, await prisma.brand.findFirst({ where: { slug: key.toLowerCase(), companyId: me.companyId } })))
+    ?? (await seen(me, await prisma.brand.findUnique({ where: { id: key } })))
+  if (!ctx) throw new HttpError(404, 'Project not found')
+  return ctx
+}
+
+/** A project by its id (from a post, an account, a pillar or a count of it), for this person. */
+export async function loadSocialById(me: SocialMe, brandId: string): Promise<SocialCtx> {
+  const ctx = await seen(me, await prisma.brand.findUnique({ where: { id: String(brandId || '') } }))
   if (!ctx) throw new HttpError(404, 'Project not found')
   return ctx
 }
@@ -93,14 +116,15 @@ export async function loadSocial(me: SocialMe, slugOrId: string): Promise<Social
 export async function loadSocialByPost(me: SocialMe, postId: string): Promise<SocialCtx> {
   const post = await prisma.socialPost.findUnique({ where: { id: String(postId || '') }, select: { brandId: true } })
   if (!post) throw new HttpError(404, 'Post not found')
-  try { return await loadSocial(me, post.brandId) } catch { throw new HttpError(404, 'Post not found') }
+  try { return await loadSocialById(me, post.brandId) } catch { throw new HttpError(404, 'Post not found') }
 }
 
 /** Every project this person sees, with what they are in each. */
 export async function visibleSocial(me: SocialMe, includeArchived = false): Promise<SocialCtx[]> {
-  const active = includeArchived ? {} : { isActive: true }
+  const active = { companyId: me.companyId, socialOn: true, ...(includeArchived ? {} : { isActive: true }) }
   if (me.lead) {
-    const brands = await prisma.brand.findMany({ where: active, orderBy: { name: 'asc' } })
+    // A Super Admin runs every project of the company; a Marketing lead those of their own department.
+    const brands = await prisma.brand.findMany({ where: { ...active, ...(me.role === 'SUPER_ADMIN' ? {} : { departmentId: me.marketingDeptId ?? '' }) }, orderBy: { name: 'asc' } })
     return brands.map((b) => ctxOf(me, b, null)!)
   }
   const rows = await prisma.socialMember.findMany({ where: { userId: me.id, brand: active }, include: { brand: true }, orderBy: { brand: { name: 'asc' } } })
@@ -118,7 +142,7 @@ export function needWork(ctx: SocialCtx): void {
 /** Is this person in any social project? (For the menu: /auth/me.) Quiet when the workspace is off. */
 export async function isSocialMember(userId: string, companyId: string): Promise<boolean> {
   if (!(await isOn('social-studio', companyId))) return false
-  return (await prisma.socialMember.count({ where: { userId, brand: { isActive: true } } })) > 0
+  return (await prisma.socialMember.count({ where: { userId, brand: { isActive: true, socialOn: true } } })) > 0
 }
 
 /** The members of a project by id, for pickers and checks. */

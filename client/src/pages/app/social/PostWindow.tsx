@@ -135,7 +135,7 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                   : <Button variant="ghost" size="sm" leadingIcon={<Trash2 size={14} />} onClick={() => setConfirmArchive(true)}>Archive</Button>}
               </>
             )}
-            {post.archived && post.steps.length === 0 && project?.me.works && (
+            {post.archived && post.steps.length === 0 && project?.me.works && (project.me.manages || post.stage === 'DRAFT') && (
               <Button variant="secondary" size="sm" onClick={async () => { try { const r = await socialApi.restorePost(post.id); changed(r.post); addToast({ type: 'success', message: 'Post brought back' }) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Bring back</Button>
             )}
             <span className="ml-auto flex items-center gap-2">

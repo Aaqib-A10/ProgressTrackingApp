@@ -188,7 +188,7 @@ export async function seedMore(prisma: PrismaClient, p: { admin: Who; manager: W
     const S = MORE_TRUTH.social
     const brand = await prisma.brand.create({
       data: {
-        departmentId: mkt.id, name: S.project, slug: 'metra-check-social', about: 'Test project for Metra', color: 'teal', ownerId: p.manager.id,
+        departmentId: mkt.id, name: S.project, slug: 'metra-check-social', about: 'Test project for Metra', color: 'teal', ownerId: p.manager.id, socialOn: true,
         socialMembers: { create: [{ userId: p.manager.id, role: 'MANAGER', job: 'SOCIAL', addedById: p.admin.id }, { userId: p.rep.id, role: 'MEMBER', job: 'DESIGN', addedById: p.manager.id }] },
         socialPillars: { create: [{ name: 'Education', color: 'green', position: 0 }] },
       },

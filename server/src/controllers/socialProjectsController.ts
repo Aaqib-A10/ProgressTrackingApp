@@ -1,12 +1,13 @@
 import type { Response } from 'express'
 import { z } from 'zod'
+import { DateTime } from 'luxon'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { HttpError } from '../lib/pm/access'
 import { parse } from '../lib/pm/http'
 import { recordActivity } from '../lib/audit'
 import { dateStringFromDb, dbDateFromString } from '../lib/time'
-import { loadSocial, needManage, needWork, socialMe, type SocialCtx } from '../lib/social/access'
+import { loadSocial, loadSocialById, needManage, needWork, socialMe, type SocialCtx } from '../lib/social/access'
 import { JOBS, PILLAR_COLORS, ROLES, STAGES, type Stage } from '../lib/social/flow'
 import { gainsOf } from '../lib/social/growth'
 import { NETWORKS, PERSON, isSocialAccount, periodOf, todayStr } from '../lib/social/out'
@@ -60,16 +61,29 @@ export async function createProject(req: AuthedRequest, res: Response): Promise<
   if (!me.canCreate) throw new HttpError(403, 'Only the social team and Marketing leads start a social project')
   if (!me.marketingDeptId) throw new HttpError(409, 'This company has no Marketing department yet')
   const d = parse(createSchema, req.body)
-  const taken = await prisma.brand.findFirst({ where: { departmentId: me.marketingDeptId, name: { equals: d.name, mode: 'insensitive' } }, select: { id: true, isActive: true } })
-  if (taken) throw new HttpError(409, taken.isActive ? 'A project with this name is already there' : 'An archived project has this name: bring it back instead')
-  const slug = await freeSlug(me.marketingDeptId, d.name)
-  const brand = await prisma.brand.create({
-    data: {
-      departmentId: me.marketingDeptId, name: d.name, slug, about: d.about, color: d.color ?? null, website: d.website, ownerId: me.id,
-      socialMembers: { create: { userId: me.id, role: 'MANAGER', job: 'SOCIAL', addedById: me.id } },
-      profiles: d.accounts?.length ? { create: d.accounts.map((a) => ({ platform: a.platform, handle: a.handle, url: a.url })) } : undefined,
-    },
-  })
+  const taken = await prisma.brand.findFirst({ where: { departmentId: me.marketingDeptId, name: { equals: d.name, mode: 'insensitive' } }, select: { id: true, isActive: true, socialOn: true, ownerId: true } })
+  if (taken?.socialOn) throw new HttpError(409, taken.isActive ? 'A project with this name is already there' : 'An archived project has this name: bring it back instead')
+  const profiles = d.accounts?.length ? { create: d.accounts.map((a) => ({ platform: a.platform, handle: a.handle, url: a.url })) } : undefined
+  // A brand Marketing already has by this name (its Ads, SEO and Content rows hang on it) becomes the
+  // project: one brand, not two of the same name. Whoever starts the project runs it.
+  const brand = taken
+    ? await prisma.brand.update({
+      where: { id: taken.id },
+      data: {
+        socialOn: true, isActive: true,
+        ...(d.about ? { about: d.about } : {}), ...(d.color ? { color: d.color } : {}), ...(d.website ? { website: d.website } : {}),
+        ...(taken.ownerId ? {} : { ownerId: me.id }),
+        socialMembers: { upsert: { where: { brandId_userId: { brandId: taken.id, userId: me.id } }, create: { userId: me.id, role: 'MANAGER', job: 'SOCIAL', addedById: me.id }, update: { role: 'MANAGER' } } },
+        profiles,
+      },
+    })
+    : await prisma.brand.create({
+      data: {
+        departmentId: me.marketingDeptId, name: d.name, slug: await freeSlug(me.marketingDeptId, d.name), about: d.about, color: d.color ?? null, website: d.website, ownerId: me.id, socialOn: true,
+        socialMembers: { create: { userId: me.id, role: 'MANAGER', job: 'SOCIAL', addedById: me.id } },
+        profiles,
+      },
+    })
   await recordActivity(me.id, 'social.project.create', 'Brand', brand.id, { after: { summary: `Started the social project ${brand.name}` } })
   res.status(201).json({ project: { id: brand.id, slug: brand.slug, name: brand.name } })
 }
@@ -225,7 +239,7 @@ export async function updateAccount(req: AuthedRequest, res: Response): Promise<
   const me = await socialMe(req)
   const profile = await prisma.brandProfile.findUnique({ where: { id: req.params.id }, select: { id: true, brandId: true } })
   if (!profile) throw new HttpError(404, 'Account not found')
-  const ctx = await loadSocial(me, profile.brandId).catch(() => { throw new HttpError(404, 'Account not found') })
+  const ctx = await loadSocialById(me, profile.brandId).catch(() => { throw new HttpError(404, 'Account not found') })
   needManage(ctx)
   const d = parse(z.object({ handle: optional(120).optional(), url: webAddress.optional(), status: z.enum(['ACTIVE', 'PAUSED', 'ARCHIVED']).optional() }), req.body)
   await prisma.brandProfile.update({
@@ -255,7 +269,7 @@ async function pillarCtx(req: AuthedRequest) {
   const me = await socialMe(req)
   const pillar = await prisma.socialPillar.findUnique({ where: { id: req.params.id } })
   if (!pillar) throw new HttpError(404, 'Pillar not found')
-  const ctx = await loadSocial(me, pillar.brandId).catch(() => { throw new HttpError(404, 'Pillar not found') })
+  const ctx = await loadSocialById(me, pillar.brandId).catch(() => { throw new HttpError(404, 'Pillar not found') })
   needManage(ctx)
   return { ctx, pillar }
 }
@@ -297,7 +311,8 @@ export async function saveStats(req: AuthedRequest, res: Response): Promise<void
   const ctx = await loadSocial(await socialMe(req), req.params.slug)
   needWork(ctx)
   const d = parse(statsSchema, req.body)
-  if (Number.isNaN(Date.parse(`${d.date}T00:00:00Z`))) throw new HttpError(422, 'That day does not exist')
+  // Asked of the calendar, not of Date.parse: that one takes 30 February for 2 March.
+  if (!DateTime.fromISO(d.date, { zone: 'utc' }).isValid) throw new HttpError(422, 'That day does not exist')
   if (d.date > todayStr()) throw new HttpError(422, 'A count cannot be for a day that has not come yet')
   const accounts = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, id: { in: d.rows.map((r) => r.accountId) } }, select: { id: true, platform: true } })
   const known = new Set(accounts.filter((a) => isSocialAccount(a.platform)).map((a) => a.id))
@@ -321,7 +336,7 @@ export async function accountStats(req: AuthedRequest, res: Response): Promise<v
   const me = await socialMe(req)
   const profile = await prisma.brandProfile.findUnique({ where: { id: req.params.id }, select: { id: true, brandId: true, platform: true, handle: true, url: true } })
   if (!profile) throw new HttpError(404, 'Account not found')
-  const ctx = await loadSocial(me, profile.brandId).catch(() => { throw new HttpError(404, 'Account not found') })
+  const ctx = await loadSocialById(me, profile.brandId).catch(() => { throw new HttpError(404, 'Account not found') })
   const rows = await prisma.socialAccountStat.findMany({ where: { profileId: profile.id }, include: { enteredBy: PERSON }, orderBy: { date: 'asc' } })
   const gains = new Map(gainsOf(rows.map((r) => ({ date: dateStringFromDb(r.date), followers: r.followers }))).map((g) => [g.date, g.gained]))
   res.json({
@@ -343,7 +358,8 @@ export async function removeStat(req: AuthedRequest, res: Response): Promise<voi
   const me = await socialMe(req)
   const stat = await prisma.socialAccountStat.findUnique({ where: { id: req.params.id }, select: { id: true, brandId: true, enteredById: true, date: true } })
   if (!stat) throw new HttpError(404, 'Count not found')
-  const ctx = await loadSocial(me, stat.brandId).catch(() => { throw new HttpError(404, 'Count not found') })
+  const ctx = await loadSocialById(me, stat.brandId).catch(() => { throw new HttpError(404, 'Count not found') })
+  needWork(ctx)
   if (!ctx.manages && stat.enteredById !== me.id) throw new HttpError(403, 'Only whoever typed this count, or someone who runs the project, takes it out')
   await prisma.socialAccountStat.delete({ where: { id: stat.id } })
   await recordActivity(me.id, 'social.stats.remove', 'Brand', stat.brandId, { after: { summary: `Took out a count of ${ctx.brand.name} for ${dateStringFromDb(stat.date)}` } })

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { dateStringFromDb } from '../time'
 import { HttpError } from '../pm/access'
-import { loadSocial, visibleSocial, type SocialCtx, type SocialMe } from './access'
+import { loadSocial, loadSocialById, visibleSocial, type SocialCtx, type SocialMe } from './access'
 import { STAGES, type Stage } from './flow'
 import { gainSeries, growthOf, totalOf, type Growth, type GrowthTotal, type StatRow } from './growth'
 import { CARD_INCLUDE, PERSON, cardOut, isSocialAccount, periodBeforeOf, todayStr, type Period } from './out'
@@ -53,6 +53,13 @@ export async function statsByAccount(brandIds: string[], to: string): Promise<Ma
   return out
 }
 
+/** The day of each account's newest count, whatever period is being looked at. */
+export async function lastCounted(brandIds: string[]): Promise<Map<string, string>> {
+  if (!brandIds.length) return new Map()
+  const rows = await prisma.socialAccountStat.groupBy({ by: ['profileId'], where: { brandId: { in: brandIds } }, _max: { date: true } })
+  return new Map(rows.filter((r) => r._max.date).map((r) => [r.profileId, dateStringFromDb(r._max.date!)]))
+}
+
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000)
 
 export interface AccountGrowth {
@@ -84,15 +91,17 @@ export interface GrowthReport {
 export async function growthReport(me: SocialMe, period: Period, slug?: string | null): Promise<GrowthReport> {
   const scope = await scopeOf(me, slug)
   const ids = scope.map((c) => c.brand.id)
-  const [accounts, stats] = await Promise.all([accountsOf(ids), statsByAccount(ids, period.to)])
+  const [accounts, stats, newest] = await Promise.all([accountsOf(ids), statsByAccount(ids, period.to), lastCounted(ids)])
   const before = periodBeforeOf(period)
   const today = todayStr()
   const byBrand = new Map(scope.map((c) => [c.brand.id, c]))
   const rows: AccountGrowth[] = accounts.map((a) => {
     const list = stats.get(a.id) ?? []
     const growth = growthOf(list, period.from, period.to)
-    const last = list[list.length - 1] ?? null
-    const daysSince = last ? Math.max(0, daysBetween(last.date, today)) : null
+    // "Not counted lately" is about today, not about the dates looked at: an account counted yesterday is not
+    // stale because last month is on the screen.
+    const last = newest.get(a.id) ?? null
+    const daysSince = last ? Math.max(0, daysBetween(last, today)) : null
     return {
       id: a.id, platform: a.platform, handle: a.handle, url: a.url, status: a.status,
       project: projectOut(byBrand.get(a.brandId)!),
@@ -264,7 +273,7 @@ export async function postDetail(me: SocialMe, id: string) {
   })
   if (!row) throw new HttpError(404, 'Post not found')
   let ctx: SocialCtx
-  try { ctx = await loadSocial(me, row.brandId) } catch { throw new HttpError(404, 'Post not found') }
+  try { ctx = await loadSocialById(me, row.brandId) } catch { throw new HttpError(404, 'Post not found') }
   const card = cardOut(row as never, { id: me.id, role: ctx.role })
   const subjectIds = [...new Set(row.events.map((e) => e.subjectId).filter((x): x is string => !!x))]
   const subjects = subjectIds.length ? await prisma.user.findMany({ where: { id: { in: subjectIds } }, select: { id: true, name: true } }) : []

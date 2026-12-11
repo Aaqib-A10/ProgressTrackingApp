@@ -45,6 +45,8 @@ export interface FlowPost {
   reviewerId: string | null
   approvedById: string | null
   changedAfterApproval: boolean
+  /** The designer already said this round's creative is ready. */
+  designReady?: boolean
   archived: boolean
   /** The project is not archived. */
   active: boolean
@@ -60,7 +62,8 @@ export function stepsFor(a: FlowActor, p: FlowPost): Step[] {
   const asked = p.stage === 'REVIEW' && !!p.reviewerId && p.reviewerId === a.id
   if (works(a)) {
     if (p.stage === 'DRAFT' || p.stage === 'DESIGN' || p.stage === 'CHANGES') out.push('BRIEF')
-    if ((p.stage === 'DESIGN' || p.stage === 'CHANGES') && !!p.designerId) out.push('READY')
+    // Once per round: pressed again it would count a second delivered design and tell the writer twice.
+    if ((p.stage === 'DESIGN' || p.stage === 'CHANGES') && !!p.designerId && !p.designReady) out.push('READY')
     if (beforeApproval(p.stage)) out.push('SUBMIT')
   }
   // Approving: the person it was sent to, or whoever runs the project (who may also approve without a review).

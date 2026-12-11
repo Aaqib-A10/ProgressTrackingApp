@@ -206,6 +206,16 @@ export async function deleteProfile(req: AuthedRequest, res: Response): Promise<
     res.status(404).json({ error: 'Profile not found' })
     return
   }
+  // The Social workspace hangs follower counts and posts on an account: taking the account out would take those
+  // with it, without a word. Such an account is archived instead.
+  const [counts, posts] = await Promise.all([
+    prisma.socialAccountStat.count({ where: { profileId: existing.id } }),
+    prisma.socialPostTarget.count({ where: { profileId: existing.id } }),
+  ])
+  if (counts || posts) {
+    res.status(409).json({ error: 'This account has follower counts or posts in Social Projects. Set it to Archived instead: its numbers are kept.' })
+    return
+  }
   await prisma.brandProfile.delete({ where: { id: existing.id } })
   res.status(204).end()
 }

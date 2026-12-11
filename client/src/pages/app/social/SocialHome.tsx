@@ -92,6 +92,9 @@ export default function SocialHome() {
         </section>
       )}
 
+      {/* The projects stand apart from the numbers above: more room, and a heading of their own. */}
+      <section aria-label={archived ? 'Archived projects' : 'Projects'} className="pt-5">
+      {!!data?.projects.length && <h2 className="mb-3 text-[15px] font-semibold text-ink">{archived ? 'Archived projects' : 'Projects'} <span className="font-normal text-ink-muted">· {data.projects.length}</span></h2>}
       {!data ? (failed ? <EmptyState icon={<FolderKanban />} title="Could not load the social projects" action={<Button size="sm" variant="secondary" onClick={() => setTick((n) => n + 1)}>Try again</Button>} /> : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-56" />)}</div>
       )) : !data.projects.length ? (
@@ -106,6 +109,7 @@ export default function SocialHome() {
           {!shown.length && <p className="col-span-full py-8 text-center text-body-md text-ink-muted">No project by that name.</p>}
         </div>
       )}
+      </section>
 
       {postId && <PostWindow postId={postId} onClose={() => openPost(null)} onChanged={() => setTick((n) => n + 1)} onOpen={openPost} />}
       {creating && <NewProject onClose={() => setCreating(false)} onCreated={(slug) => navigate(`/app/social/p/${slug}?view=settings`)} />}

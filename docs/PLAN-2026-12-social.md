@@ -172,6 +172,36 @@ labels were cut. Average times under six minutes read as "6 min". A post approve
 was not counted as approved. The calendar left one word of the title in a narrow day. The left menu
 lit two links at once ("Social Projects" and "Growth"; the same for Projects and Projects Dashboard).
 
+**After a second read of the code (11 Dec, after the first deploy).** A project named like another
+project's id could be taken for it: whatever is reached through a post, an account, a pillar or a
+count is now looked up by id only, and a Marketing lead runs the projects of their own department.
+"Design is ready" could be said twice for a round and counted twice. "Last counted" was measured
+against the dates on screen instead of today. Typing a count for a day that does not exist (30
+February) gave a server error. Someone who only reads a project could take out a count they had
+typed. A member could bring back a post past draft that whoever runs the project had archived. The
+old Profiles screen took an account out together with its counts and posts; it refuses now. A lead
+who sends a post to nobody and approves it was counted as having done a review. The data copy:
+planner posts marked Scheduled with no day are drafts; a brand's owner who is also in the social
+team runs the project (migration `20261216100000_social_copy_fixes`, rows only). 6 integration tests.
+
+**A clean start (11 Dec, Aaqib: "delete all these things, the social media guy will add them from
+his side").** The first deploy had turned every Marketing brand into a social project with its old
+accounts and planner posts. That is undone: a brand is a social project only once someone starts it
+in the Social workspace (`Brand.socialOn`). Migration `20261216110000_social_clean_start` takes the
+copied posts, the copied team, the pillars, the counts and the old accounts of every brand nobody
+started in Social out of the database; the brands themselves stay (Ads, SEO and Content rows hang on
+them) and so do the old planner's own rows. A new project that takes the name of such a brand becomes
+that brand's project (one brand, not two of the same name). The projects page has a heading and more
+room between the numbers and the project cards.
+
+**Next: counts fetched by Metriq itself (asked 11 Dec).** Connect a network once, and followers are
+read every day instead of typed. What each network allows, checked against its own documentation on
+11 Dec 2026: Facebook Pages and Instagram professional accounts work with the company's own Meta
+developer app without Meta's review, for people who have a role on that app; LinkedIn pages need
+LinkedIn to approve the "Community Management API" for the company's app first (a vetted product:
+verified company, 500 calls a day in the first tier); Reddit and YouTube give public numbers to an
+app key; X and TikTok only through paid or reviewed access, so they stay typed. Not built yet.
+
 **Checked.** 21 unit tests (`social.test.ts`), 1 catalog test, 20 integration tests
 (`social.integration.test.ts`), 1 whole-app Metra test, 9 go-live questions; three older tests
 (`switches`, `companySwitches`, `departments`) follow the new switches; on screen, light and

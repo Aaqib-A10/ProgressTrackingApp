@@ -528,3 +528,137 @@ describe('the calendar, archiving a project, and the switch', () => {
     await get(sam, '/api/social/projects').expect(200)
   })
 })
+
+describe('faults a second read of the code found', () => {
+  const B = 'beta'
+  let eve: Who
+  let betaId = ''
+  let acct = ''
+  const today = companyToday()
+
+  it('a project named like the id of another project is never taken for it', async () => {
+    const social = await prisma.subDepartment.findFirstOrThrow({ where: { slug: 'social' } })
+    const u = await prisma.user.create({ data: { name: 'Eve Social', email: 'eve.social@test.local', role: 'MEMBER', status: 'ACTIVE', isActive: true, passwordHash: await hashPassword('Password123!'), departmentId: social.departmentId, subDepartmentId: social.id } })
+    eve = { id: u.id, role: u.role }
+    betaId = (await post(sam, '/api/social/projects', { name: 'Beta', accounts: [{ platform: 'INSTAGRAM', handle: '@beta' }] }).expect(201)).body.project.id
+    acct = (await get(sam, `/api/social/projects/${B}`).expect(200)).body.project.accounts[0].id
+    await post(sam, `/api/social/projects/${B}/members`, { userId: dana.id, role: 'MEMBER', job: 'DESIGN' }).expect(201)
+    await post(sam, `/api/social/projects/${B}/stats`, { date: today, rows: [{ accountId: acct, followers: 300 }] }).expect(201)
+
+    // Eve is in the social team, not in Beta. She makes a project whose name is Beta's id.
+    await get(eve, `/api/social/projects/${B}`).expect(404)
+    const hers = (await post(eve, '/api/social/projects', { name: betaId }).expect(201)).body.project
+    expect(hers.slug).toBe(betaId)
+    // Whatever is reached through Beta's id stays Beta's: its account, its counts, its posts.
+    await get(eve, `/api/social/accounts/${acct}/stats`).expect(404)
+    await patch(eve, `/api/social/accounts/${acct}`, { handle: '@taken' }).expect(404)
+    await post(eve, `/api/social/projects/${betaId}/stats`, { date: today, rows: [{ accountId: acct, followers: 1 }] }).expect(422)
+    const p = (await post(sam, `/api/social/projects/${B}/posts`, { title: 'Beta only' }).expect(201)).body.post
+    await get(eve, `/api/social/posts/${p.id}`).expect(404)
+    await patch(eve, `/api/social/posts/${p.id}`, { title: 'Taken' }).expect(404)
+    expect((await prisma.socialAccountStat.findFirstOrThrow({ where: { profileId: acct } })).followers).toBe(300)
+    // And Beta still opens by its id for its own people.
+    expect((await get(sam, `/api/social/projects/${betaId}`).expect(200)).body.project.slug).toBe(B)
+    expect((await get(eve, `/api/social/projects/${betaId}`).expect(200)).body.project.name).toBe(betaId)
+  })
+
+  it('"Design is ready" is said once for a round, and counts once', async () => {
+    const p = (await post(sam, `/api/social/projects/${B}/posts`, { title: 'Ready once' }).expect(201)).body.post
+    await step(sam, p.id, { step: 'BRIEF', designerId: dana.id }).expect(200)
+    await upload(dana, p.id, 'one.png').expect(201)
+    const ready = (await step(dana, p.id, { step: 'READY' }).expect(200)).body.post
+    expect(ready.steps).not.toContain('READY')
+    await step(dana, p.id, { step: 'READY' }).expect(403)
+    expect(await prisma.socialPostEvent.count({ where: { postId: p.id, type: 'DELIVERED' } })).toBe(1)
+    // A new round (handed over again) can be said ready again.
+    await step(sam, p.id, { step: 'BRIEF', designerId: dana.id }).expect(200)
+    expect((await get(dana, `/api/social/posts/${p.id}`).expect(200)).body.post.steps).toContain('READY')
+  })
+
+  it('a post past draft is brought back by whoever runs the project only, like archiving it', async () => {
+    const p = (await post(dana, `/api/social/projects/${B}/posts`, { title: 'Dana writes' }).expect(201)).body.post
+    await del(dana, `/api/social/posts/${p.id}`).expect(200)
+    await post(dana, `/api/social/posts/${p.id}/restore`).expect(200) // her own draft
+    await step(dana, p.id, { step: 'BRIEF', designerId: dana.id }).expect(200)
+    await del(dana, `/api/social/posts/${p.id}`).expect(403)
+    await del(sam, `/api/social/posts/${p.id}`).expect(200)
+    await post(dana, `/api/social/posts/${p.id}/restore`).expect(403)
+    await post(sam, `/api/social/posts/${p.id}/restore`).expect(200)
+  })
+
+  it('counts: a day that does not exist is refused; someone who only reads takes none out; "last counted" is about today', async () => {
+    const year = Number(today.slice(0, 4)) - 1
+    await post(sam, `/api/social/projects/${B}/stats`, { date: `${year}-02-30`, rows: [{ accountId: acct, followers: 5 }] }).expect(422)
+    await post(sam, `/api/social/projects/${B}/stats`, { date: `${year}-13-01`, rows: [{ accountId: acct, followers: 5 }] }).expect(422)
+    // Dana typed a count while she worked here; made a reader, she no longer takes it out.
+    await post(dana, `/api/social/projects/${B}/stats`, { date: addDays(today, -40), rows: [{ accountId: acct, followers: 250 }] }).expect(201)
+    const hers = await prisma.socialAccountStat.findFirstOrThrow({ where: { profileId: acct, enteredById: dana.id } })
+    await patch(sam, `/api/social/projects/${B}/members/${dana.id}`, { role: 'VIEWER' }).expect(200)
+    await del(dana, `/api/social/stats/${hers.id}`).expect(403)
+    await patch(sam, `/api/social/projects/${B}/members/${dana.id}`, { role: 'MEMBER' }).expect(200)
+    // Looking at a month that ended a month ago: the account was counted today, so it is not "not counted lately".
+    const r = (await get(sam, `/api/social/growth?from=${addDays(today, -60)}&to=${addDays(today, -30)}&project=${B}`).expect(200)).body
+    expect(r.accounts.find((a: { id: string }) => a.id === acct)).toMatchObject({ daysSince: 0, stale: false })
+  })
+
+  it('the old Profiles screen does not take out an account that has counts or posts', async () => {
+    const r = await del(lead, `/api/marketing/profiles/${acct}`).expect(409)
+    expect(r.body.error).toMatch(/Archived instead/)
+    expect(await prisma.socialAccountStat.count({ where: { profileId: acct } })).toBe(2)
+    // One with nothing on it still goes.
+    const made = (await post(sam, `/api/social/projects/${B}/accounts`, { platform: 'FACEBOOK', handle: 'Beta page' }).expect(201)).body
+    const fresh = (await prisma.brandProfile.findFirstOrThrow({ where: { brand: { slug: B }, platform: 'FACEBOOK' } })).id
+    expect(made).toBeTruthy()
+    await del(lead, `/api/marketing/profiles/${fresh}`).expect(204)
+  })
+
+  it('a lead who sends a post to nobody and approves it has approved a post, not done a review', async () => {
+    const p = (await post(sam, `/api/social/projects/${B}/posts`, { title: 'Own approval' }).expect(201)).body.post
+    await step(sam, p.id, { step: 'SUBMIT' }).expect(200)
+    await step(sam, p.id, { step: 'APPROVE' }).expect(200)
+    const e = await prisma.socialPostEvent.findFirstOrThrow({ where: { postId: p.id, type: 'APPROVED' } })
+    expect(e.data).toMatchObject({ direct: true })
+    const work = (await get(sam, `/api/social/work?from=${today}&to=${today}&project=${B}`).expect(200)).body
+    const mine = work.people.find((x: { userId: string }) => x.userId === sam.id)
+    expect(mine).toMatchObject({ reviews: 0 })
+    expect(mine.approved).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('a clean start: a brand is a social project only once someone starts it in Social', () => {
+  let oldId = ''
+
+  it('a brand of the old Brands screen is not a social project, and nothing of it shows in Social', async () => {
+    oldId = (await post(lead, '/api/marketing/brands', { name: 'Old Brand' }).expect(201)).body.brand.id
+    await post(lead, '/api/marketing/profiles', { brandId: oldId, platform: 'FACEBOOK' }).expect(201)
+    const slug = (await prisma.brand.findUniqueOrThrow({ where: { id: oldId } })).slug
+    expect((await prisma.brand.findUniqueOrThrow({ where: { id: oldId } })).socialOn).toBe(false)
+    for (const who of [lead, sam]) {
+      await get(who, `/api/social/projects/${slug}`).expect(404)
+      await get(who, `/api/social/projects/${oldId}`).expect(404)
+      expect((await get(who, '/api/social/projects').expect(200)).body.projects.map((p: { id: string }) => p.id)).not.toContain(oldId)
+      expect((await get(who, '/api/social/projects?archived=1').expect(200)).body.projects.map((p: { id: string }) => p.id)).not.toContain(oldId)
+    }
+    const today = companyToday()
+    const growth = (await get(lead, `/api/social/growth?from=${today}&to=${today}`).expect(200)).body
+    expect(growth.projects.map((p: { id: string }) => p.id)).not.toContain(oldId)
+    expect(growth.accounts.map((a: { project: { id: string } }) => a.project.id)).not.toContain(oldId)
+    // Nothing is written to it through Social either.
+    await post(lead, `/api/social/projects/${slug}/posts`, { title: 'No' }).expect(404)
+    await post(lead, `/api/social/projects/${slug}/accounts`, { platform: 'INSTAGRAM' }).expect(404)
+  })
+
+  it('a project started under that name is that brand: one brand, and whoever starts it runs it', async () => {
+    const made = (await post(sam, '/api/social/projects', { name: 'old brand', about: 'Now in Social', accounts: [{ platform: 'INSTAGRAM', handle: '@old' }] }).expect(201)).body.project
+    expect(made.id).toBe(oldId)
+    const b = await prisma.brand.findUniqueOrThrow({ where: { id: oldId } })
+    expect(b).toMatchObject({ socialOn: true, isActive: true, name: 'Old Brand', about: 'Now in Social' })
+    expect(await prisma.brand.count({ where: { name: { equals: 'old brand', mode: 'insensitive' } } })).toBe(1)
+    const p = (await get(sam, `/api/social/projects/${made.slug}`).expect(200)).body.project
+    expect(p.me).toMatchObject({ role: 'MANAGER', manages: true })
+    expect(p.accounts.map((a: { platform: string }) => a.platform).sort()).toEqual(['FACEBOOK', 'INSTAGRAM'])
+    expect((await get(lead, '/api/social/projects').expect(200)).body.projects.map((x: { id: string }) => x.id)).toContain(oldId)
+    // Started once: the name is taken now.
+    await post(sam, '/api/social/projects', { name: 'Old Brand' }).expect(409)
+  })
+})
