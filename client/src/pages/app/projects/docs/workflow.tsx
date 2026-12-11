@@ -111,8 +111,8 @@ export function ChangedBadge({ file, onClick }: { file: PmFileItem; onClick?: ()
   const approved = (file.status === 'APPROVED' || file.status === 'LIVE') && d.changedSinceApproval
   if (!live && !approved) return null
   const label = approved ? 'Changed since approval' : 'Changed since it went live'
-  const cls = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-px text-[11.5px] font-medium text-amber-700 dark:text-amber-300'
-  return onClick ? <button type="button" onClick={onClick} title="See what changed" className={cn(cls, 'hover:bg-amber-500/25')}>{label}</button> : <span className={cls}>{label}</span>
+  const cls = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-yellow-subtle px-2 py-px text-[11.5px] font-medium text-yellow-ink'
+  return onClick ? <button type="button" onClick={onClick} title="See what changed" className={cn(cls, 'hover:bg-yellow-muted')}>{label}</button> : <span className={cls}>{label}</span>
 }
 
 /** Who the file is with, and a menu to hand it to a member of the project. */

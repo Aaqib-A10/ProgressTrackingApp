@@ -21,6 +21,7 @@ import { ArrowRight, CheckSquare, ChevronDown, ChevronUp, GripVertical, MessageS
 import type { BoardColumn, TaskCard } from '../../../lib/projectsApi'
 import { AvatarStack, DueChip, PriorityGlyph, StatusIcon, PRIORITY_META } from '../../../components/projects/pmUi'
 import { LabelChip } from '../../../components/projects/Pickers'
+import { ParentChip, PointsBadge, SubtaskProgress, TypeIcon, useAgile } from '../../../components/projects/agileUi'
 import { VERDICT_META, VerdictBadge } from '../../../components/projects/Reviews'
 import { cn } from '../../../lib/cn'
 import { usePhone } from '../../../mobile/usePhone'
@@ -50,7 +51,7 @@ const colKey = (id: string) => `col:${id}`
 const isColKey = (id: string) => id.startsWith('col:')
 const colIdOf = (id: string) => id.slice(4)
 
-export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false }: {
+export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false }: {
   columns: BoardColumn[]
   tasks: TaskCard[]
   canMove: boolean
@@ -64,11 +65,13 @@ export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTa
   onDragState: (dragging: boolean) => void
   /** Show every finished task (e.g. while searching or filtering). */
   showAllDone?: boolean
+  /** One lane of several stacked boards: only as tall as its cards. */
+  compact?: boolean
 }) {
   // Phones: one column at a time, and "Move to" under each card instead of dragging.
   const phone = usePhone()
   if (phone) return <PhoneBoard columns={columns} tasks={tasks} canMove={canMove} onOpen={onOpen} onMoveTask={onMoveTask} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} />
-  return <DeskBoard columns={columns} tasks={tasks} canMove={canMove} canManage={canManage} onOpen={onOpen} onMoveTask={onMoveTask} onReorderColumns={onReorderColumns} onQuickAdd={onQuickAdd} onAddTask={onAddTask} onDragState={onDragState} showAllDone={showAllDone} />
+  return <DeskBoard columns={columns} tasks={tasks} canMove={canMove} canManage={canManage} onOpen={onOpen} onMoveTask={onMoveTask} onReorderColumns={onReorderColumns} onQuickAdd={onQuickAdd} onAddTask={onAddTask} onDragState={onDragState} showAllDone={showAllDone} compact={compact} />
 }
 
 type BoardProps = Parameters<typeof BoardView>[0]
@@ -142,7 +145,7 @@ function PhoneBoard({ columns, tasks, canMove, onOpen, onMoveTask, onQuickAdd, o
   )
 }
 
-function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false }: BoardProps) {
+function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false }: BoardProps) {
   // Local mirror of "which column holds which card ids, in order" so cards can
   // hop columns while dragging; rebuilt from props whenever not dragging.
   const grouped = useMemo(() => {
@@ -268,7 +271,7 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={finish}>
       <div className="-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 xl:mx-0 xl:overflow-x-visible xl:px-0">
         <SortableContext items={orderedCols.map((c) => colKey(c.id))} strategy={horizontalListSortingStrategy}>
-          <div className="flex min-h-[60vh] snap-x snap-mandatory items-start gap-3 sm:snap-none xl:gap-2.5">
+          <div className={cn('flex snap-x snap-mandatory items-start gap-3 sm:snap-none xl:gap-2.5', !compact && 'min-h-[60vh]')}>
             {orderedCols.map((c) => (
               <Column key={c.id} column={c} ids={view[c.id] ?? []} byId={byId} canMove={canMove} canDragColumn={canManage} onOpen={onOpen} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} keep={justDone.current} activeId={activeId} />
             ))}
@@ -421,7 +424,10 @@ function SortableCard({ task, canMove, onOpen }: { task: TaskCard; canMove: bool
 
 export function CardBody({ task, lifted }: { task: TaskCard; lifted?: boolean }) {
   const c = task.counts
-  const hasFoot = c.comments > 0 || c.attachments > 0 || c.checklistTotal > 0 || !!task.lastReviewVerdict
+  // Type, points, parent and subtasks show only in a project that uses them.
+  const agile = useAgile()
+  const subs = agile ? task.subtasks?.total ?? 0 : 0
+  const hasFoot = c.comments > 0 || c.attachments > 0 || c.checklistTotal > 0 || !!task.lastReviewVerdict || subs > 0
   return (
     <div
       className={cn(
@@ -434,9 +440,12 @@ export function CardBody({ task, lifted }: { task: TaskCard; lifted?: boolean })
       {(task.priority === 'URGENT' || task.priority === 'HIGH') && (
         <span className={cn('absolute inset-y-2 left-0 w-[3px] rounded-r-full', task.priority === 'URGENT' ? 'bg-danger' : 'bg-warning')} aria-hidden />
       )}
+      {agile && task.parent && <ParentChip parent={task.parent} className="mb-1.5" />}
       <div className="flex items-center gap-2">
+        {agile && <TypeIcon type={task.type} size={15} />}
         <span className="font-mono text-[11px] text-ink-faint">{task.code}</span>
         <span className="flex-1" />
+        {agile && <PointsBadge points={task.points} />}
         {task.assignees.length > 0 ? <AvatarStack people={task.assignees} max={3} size={20} /> : <span className="h-5 w-5 rounded-full border border-dashed border-line-strong" title="Nobody yet" />}
       </div>
       <p className="mt-1 line-clamp-3 break-words text-[13px] font-medium leading-[18px] text-ink">{task.title}</p>
@@ -451,6 +460,7 @@ export function CardBody({ task, lifted }: { task: TaskCard; lifted?: boolean })
           {c.comments > 0 && <span className="inline-flex items-center gap-1"><MessageSquare size={12} />{c.comments}</span>}
           {c.attachments > 0 && <span className="inline-flex items-center gap-1"><Paperclip size={12} />{c.attachments}</span>}
           {c.checklistTotal > 0 && <span className={cn('inline-flex items-center gap-1', c.checklistDone === c.checklistTotal && 'text-success-ink')}><CheckSquare size={12} />{c.checklistDone}/{c.checklistTotal}</span>}
+          {subs > 0 && <SubtaskProgress done={task.subtasks.done} total={subs} />}
         </div>
       )}
       <p className="mt-1.5 truncate text-[11px] text-ink-faint" title={`Assigned by ${task.createdBy.name} to ${task.assignees.map((a) => a.name).join(', ') || 'nobody yet'}`}>

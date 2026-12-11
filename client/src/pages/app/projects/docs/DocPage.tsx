@@ -71,7 +71,7 @@ function useWide(): boolean {
 }
 
 const Banner = ({ tone, icon, children }: { tone: 'amber' | 'red' | 'blue'; icon: ReactNode; children: ReactNode }) => (
-  <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2 text-body-md', tone === 'amber' ? 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200' : tone === 'red' ? 'border-red-500/30 bg-red-500/10 text-red-900 dark:text-red-200' : 'border-primary/20 bg-primary/5 text-ink')}>
+  <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2 text-body-md', tone === 'amber' ? 'border-yellow-ring bg-yellow-subtle text-yellow-ink' : tone === 'red' ? 'border-red-ring bg-red-subtle text-red-ink' : 'border-primary/20 bg-primary/5 text-ink')}>
     <span className="shrink-0">{icon}</span>{children}
   </div>
 )
@@ -392,7 +392,7 @@ function DocEditor({ first }: { first: DocOpen }) {
   const back = first.member ? `/app/projects/${projectKey}?view=content` : '/app/projects/shared'
   const tab = (p: Panel, label: string, icon: ReactNode, count?: number) => (
     <button type="button" title={label} aria-pressed={panel === p} onClick={() => showPanel(panel === p ? null : p)} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors', panel === p ? 'bg-primary/10 text-primary-ink' : 'text-ink-muted hover:bg-slate-100 hover:text-ink')}>
-      {icon}<span className="hidden 2xl:inline">{label}</span>{!!count && <span className="rounded-full bg-amber-500/20 px-1.5 text-[11px] font-semibold tabular-nums text-amber-800 dark:text-amber-200">{count}</span>}
+      {icon}<span className="hidden 2xl:inline">{label}</span>{!!count && <span className="rounded-full bg-yellow-subtle px-1.5 text-[11px] font-semibold tabular-nums text-yellow-ink">{count}</span>}
     </button>
   )
 
@@ -401,7 +401,7 @@ function DocEditor({ first }: { first: DocOpen }) {
       <div ref={head} className="sticky top-0 z-20 border-b border-line bg-card shadow-xs">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
           <Link to={back} title="Back to the project" aria-label="Back to the project" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></Link>
-          <FileText size={18} className="shrink-0 text-primary" />
+          <FileText size={18} className="shrink-0 text-primary-ink" />
           <div className="min-w-[140px] flex-1 basis-[220px]">
             <input
               value={name} disabled={!file.canEdit} aria-label="Name of the document" maxLength={200}
@@ -442,7 +442,7 @@ function DocEditor({ first }: { first: DocOpen }) {
           </Banner>
         )}
         {seenNote && !writer && !conflict && (
-          <Banner tone="blue" icon={<GitCompareArrows size={15} className="text-primary" />}>
+          <Banner tone="blue" icon={<GitCompareArrows size={15} className="text-primary-ink" />}>
             <span className="flex-1">This document changed since you last opened it{doc.updatedBy ? `: ${doc.updatedBy.name}, ${fmtAgo(doc.updatedAt)}` : ''}.</span>
             <BannerBtn onClick={() => { setSeenNote(false); showChanges(compareChoices(doc, seen).find((c) => c.key === 'seen') ?? null) }}>See what changed</BannerBtn>
             <button type="button" aria-label="Close" onClick={() => setSeenNote(false)} className="rounded p-1 text-ink-muted hover:text-ink"><X size={14} /></button>
@@ -498,7 +498,7 @@ function DocEditor({ first }: { first: DocOpen }) {
 function SaveState({ state, error, canWrite, at, onRetry }: { state: 'saved' | 'dirty' | 'saving' | 'error'; error: string; canWrite: boolean; at: string; onRetry: () => void }) {
   if (!canWrite) return <span className="shrink-0">Changed {fmtAgo(at)}</span>
   if (state === 'error') return error ? <button type="button" onClick={onRetry} title="Try to save again" className="inline-flex shrink-0 items-center gap-1 font-medium text-danger-ink hover:underline"><CloudOff size={12} />{error}</button> : <span className="inline-flex shrink-0 items-center gap-1 font-medium text-danger-ink"><CloudOff size={12} />Not saved</span>
-  if (state === 'saved') return <span className="inline-flex shrink-0 items-center gap-1"><Check size={12} className="text-green-600" />Saved</span>
+  if (state === 'saved') return <span className="inline-flex shrink-0 items-center gap-1"><Check size={12} className="text-green-ink" />Saved</span>
   return <span className="inline-flex shrink-0 items-center gap-1"><Loader2 size={12} className="animate-spin" />Saving</span>
 }
 

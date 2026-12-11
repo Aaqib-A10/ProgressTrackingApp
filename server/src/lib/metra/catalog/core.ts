@@ -36,8 +36,8 @@ export const CORE_PERSONAL: Entry[] = [
 /** Everything else the old guide held, in its old order. */
 export const CORE_WORK: Entry[] = [
   core({
-    key: 'projects.tickets', label: 'Projects', app: '/app/projects', blocks: ['projects'], apis: ['/api/projects'], models: ['PmProject', 'PmTask', 'PmColumn', 'PmComment', 'PmProjectMember'],
-    guide: () => 'Project tickets in general, overdue tickets, who has which ticket → FIRST list_projects (real project keys with open and overdue counts; never guess a key), then list_project_tickets for the projects that matter (for overdue pass overdue: true and no status or assignee).',
+    key: 'projects.tickets', label: 'Projects', app: '/app/projects', blocks: ['projects'], apis: ['/api/projects'], models: ['PmProject', 'PmTask', 'PmColumn', 'PmComment', 'PmProjectMember', 'PmSprint'],
+    guide: () => 'Project tickets in general, overdue tickets, who has which ticket → FIRST list_projects (real project keys with open and overdue counts; never guess a key), then list_project_tickets for the projects that matter (for overdue pass overdue: true and no status or assignee). A project that plans in sprints also gives each ticket its type, story points, sprint and parent, and lists its sprints with their dates and points; for one sprint pass sprint: "current", "backlog" or the sprint name.',
   }),
   core({
     key: 'dashboard.company', label: 'Executive dashboard', app: '/app/dashboard', who: sa, blocks: ['dashboard'], apis: ['/api/dashboard/executive'], models: [],

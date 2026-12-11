@@ -7,6 +7,8 @@ import { HttpError, loadProjectCtx, PROJECT_CREATOR_ROLES, PROJECT_KEY_RE, visib
 import { parse, viewer } from '../lib/pm/http'
 import { CARD_INCLUDE, createProjectWithDefaults, serializeCard, syncProjectChannel } from '../lib/pm/tasks'
 import { DEFAULT_PREFS, pmNotify } from '../lib/pm/pmNotify'
+import { isOn } from '../lib/flags'
+import { agileOn, boardSprints } from '../lib/pm/agile'
 
 /**
  * Projects: list/create/settings, members, board columns, labels and the board
@@ -19,7 +21,7 @@ const DONE_HIDE_DAYS = 14
 
 const roleEnum = z.enum(['ADMIN', 'MEMBER', 'VIEWER'])
 
-function serializeProject(p: { id: string; name: string; key: string; description: string | null; color: string; status: string; ownerId: string; taskCounter: number; overdueNotifyAdmins: boolean; overdueRepeatHours: number; reminderOffsetsMinutes: number[]; workFolder?: string | null; createdAt: Date }) {
+function serializeProject(p: { id: string; name: string; key: string; description: string | null; color: string; status: string; ownerId: string; taskCounter: number; overdueNotifyAdmins: boolean; overdueRepeatHours: number; reminderOffsetsMinutes: number[]; workFolder?: string | null; agile?: boolean; createdAt: Date }) {
   return {
     id: p.id,
     name: p.name,
@@ -33,6 +35,8 @@ function serializeProject(p: { id: string; name: string; key: string; descriptio
     overdueRepeatHours: p.overdueRepeatHours,
     reminderOffsetsMinutes: p.reminderOffsetsMinutes,
     workFolder: p.workFolder ?? null,
+    // Asked for by the project; whether it is in use also needs the company switch (see getBoard's `agile`).
+    agile: !!p.agile,
     createdAt: p.createdAt.toISOString(),
   }
 }
@@ -140,6 +144,8 @@ const updateSchema = z.object({
   overdueRepeatHours: z.number().int().min(1).max(168).optional(),
   reminderOffsetsMinutes: z.array(z.number().int().min(5).max(10080)).max(4).optional(),
   workFolder: z.string().trim().max(500).nullable().optional().transform((v) => (v === '' ? null : v)),
+  /** Task types, story points, subtasks and sprints (lib/pm/agile.ts). */
+  agile: z.boolean().optional(),
 })
 
 /** PATCH /api/projects/:key — settings (project admins). Key is locked once tasks exist. */
@@ -154,6 +160,11 @@ export async function updateProject(req: AuthedRequest, res: Response): Promise<
   if (body.name && body.name !== ctx.project.name) {
     const clash = await prisma.pmProject.findFirst({ where: { name: { equals: body.name, mode: 'insensitive' }, id: { not: ctx.project.id } } })
     if (clash) throw new HttpError(409, 'A project with that name already exists')
+  }
+  if (body.agile !== undefined && body.agile !== ctx.project.agile) {
+    if (!(await isOn('project-agile', ctx.project.companyId))) throw new HttpError(422, 'Task types, story points, subtasks and sprints are switched off for this company')
+    // Turning it off hides the fields; nothing is deleted, so turning it on again brings everything back.
+    if (!body.agile && (await prisma.pmSprint.count({ where: { projectId: ctx.project.id, state: 'ACTIVE' } }))) throw new HttpError(422, 'A sprint is running. Complete it first, then turn this off.')
   }
   const data = { ...body, ...(body.reminderOffsetsMinutes ? { reminderOffsetsMinutes: [...new Set(body.reminderOffsetsMinutes)].sort((a, b) => b - a) } : {}) }
   const project = await prisma.pmProject.update({ where: { id: ctx.project.id }, data })
@@ -307,7 +318,11 @@ export async function updateColumn(req: AuthedRequest, res: Response): Promise<v
     if (body.category && body.category !== col.category) {
       // Category drives completion: keep completedAt consistent for tasks already in the column.
       if (body.category === 'DONE') await tx.pmTask.updateMany({ where: { columnId: col.id, completedAt: null }, data: { completedAt: new Date(), isOverdue: false, overdueSince: null } })
-      else await tx.pmTask.updateMany({ where: { columnId: col.id }, data: { completedAt: null } })
+      else {
+        await tx.pmTask.updateMany({ where: { columnId: col.id }, data: { completedAt: null } })
+        // Its tasks are open work again: those of a completed sprint go back to the backlog.
+        await tx.pmTask.updateMany({ where: { columnId: col.id, sprint: { state: 'DONE' } }, data: { sprintId: null } })
+      }
     }
     return c
   })
@@ -396,8 +411,12 @@ export async function getBoard(req: AuthedRequest, res: Response): Promise<void>
   const ctx = await loadProjectCtx(req.params.key, viewer(req))
   const showOld = req.query.showOldDone === '1'
   const cutoff = new Date(Date.now() - DONE_HIDE_DAYS * 86400000)
-  const hideOld = { NOT: { column: { category: 'DONE' as PmColumnCategory }, completedAt: { lt: cutoff } } }
-  const [columns, tasks, members, labels, hiddenDone] = await Promise.all([
+  const agile = await agileOn(ctx.project)
+  // Finished long ago: tucked away. In a project that plans in sprints, what belongs to a sprint that is still open stays
+  // (a sprint can run longer than the cut-off, and its board and its numbers must show the same tasks).
+  const old = { column: { category: 'DONE' as PmColumnCategory }, completedAt: { lt: cutoff }, ...(agile ? { OR: [{ sprintId: null }, { sprint: { state: 'DONE' } }] } : {}) }
+  const hideOld = { NOT: old }
+  const [columns, tasks, members, labels, hiddenDone, sprintData] = await Promise.all([
     prisma.pmColumn.findMany({ where: { projectId: ctx.project.id }, orderBy: { position: 'asc' } }),
     prisma.pmTask.findMany({
       where: { projectId: ctx.project.id, deletedAt: null, ...(showOld ? {} : hideOld) },
@@ -410,7 +429,8 @@ export async function getBoard(req: AuthedRequest, res: Response): Promise<void>
       orderBy: { createdAt: 'asc' },
     }),
     prisma.pmLabel.findMany({ where: { projectId: ctx.project.id }, orderBy: { name: 'asc' } }),
-    showOld ? Promise.resolve(0) : prisma.pmTask.count({ where: { projectId: ctx.project.id, deletedAt: null, column: { category: 'DONE' }, completedAt: { lt: cutoff } } }),
+    showOld ? Promise.resolve(0) : prisma.pmTask.count({ where: { projectId: ctx.project.id, deletedAt: null, ...old } }),
+    agile ? boardSprints(ctx.project.id) : Promise.resolve(null),
   ])
   res.json({
     project: serializeProject(ctx.project),
@@ -421,6 +441,10 @@ export async function getBoard(req: AuthedRequest, res: Response): Promise<void>
     members: members.map((m) => ({ id: m.user.id, name: m.user.name, email: m.user.email, isActive: m.user.isActive, role: m.role })),
     labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
     hiddenDoneCount: hiddenDone,
+    // Types, points, subtasks and sprints are in use here (the project asked and the company switch is on).
+    agile,
+    sprints: sprintData?.sprints ?? [],
+    backlog: sprintData?.backlog ?? null,
     serverTime: new Date().toISOString(),
   })
 }

@@ -23,12 +23,12 @@ import { docsApi } from '../../../lib/pmDocsApi'
 const TASKS = 'tasks'
 
 export function TypeIcon({ item, size = 18 }: { item: Pick<PmFileItem, 'kind' | 'ext'>; size?: number }) {
-  if (item.kind === 'LINK') return <Link2 size={size} className="text-teal-600" />
-  if (item.kind === 'DOC') return <ScrollText size={size} className="text-primary" />
-  if (item.ext === 'pdf') return <FileText size={size} className="text-danger" />
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(item.ext)) return <FileImage size={size} className="text-primary" />
-  if (['xls', 'xlsx', 'csv'].includes(item.ext)) return <FileSpreadsheet size={size} className="text-success" />
-  if (['doc', 'docx', 'txt', 'rtf', 'ppt', 'pptx', 'md'].includes(item.ext)) return <FileText size={size} className="text-primary" />
+  if (item.kind === 'LINK') return <Link2 size={size} className="text-teal-ink" />
+  if (item.kind === 'DOC') return <ScrollText size={size} className="text-primary-ink" />
+  if (item.ext === 'pdf') return <FileText size={size} className="text-danger-ink" />
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(item.ext)) return <FileImage size={size} className="text-primary-ink" />
+  if (['xls', 'xlsx', 'csv'].includes(item.ext)) return <FileSpreadsheet size={size} className="text-success-ink" />
+  if (['doc', 'docx', 'txt', 'rtf', 'ppt', 'pptx', 'md'].includes(item.ext)) return <FileText size={size} className="text-primary-ink" />
   return <FileIcon size={size} className="text-ink-muted" />
 }
 
@@ -211,7 +211,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                   <td className="px-4 py-2.5">
                     <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
                       <span className="relative shrink-0">
-                        <Folder size={18} className="fill-amber-200/70 text-amber-500" />
+                        <Folder size={18} className="fill-yellow-muted text-yellow-vivid" />
                         {f.locked && <Lock size={10} strokeWidth={2.75} className="absolute -bottom-0.5 -right-1 rounded-sm bg-card text-ink" aria-label="Locked" />}
                       </span>
                       <span className="truncate font-medium text-ink">{f.name}</span>
@@ -491,7 +491,7 @@ function MoveDialog({ projectKey, moving, onClose, onMove }: { projectKey: strin
           {[{ id: null as string | null, name: 'Files (the top)', depth: 0 }, ...rows.map((r) => ({ ...r, depth: r.depth + 1 }))].map((r) => (
             <li key={r.id ?? 'top'}>
               <button type="button" onClick={() => setTo(r.id)} style={{ paddingLeft: 8 + r.depth * 16 }} className={cn('flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-body-md', to === r.id ? 'bg-primary/[0.08] font-medium text-primary-ink' : 'text-ink hover:bg-slate-50')}>
-                <Folder size={15} className="shrink-0 text-amber-500" /><span className="truncate">{r.name}</span>{r.id === current && <span className="ml-auto text-body-sm text-ink-faint">now here</span>}
+                <Folder size={15} className="shrink-0 text-yellow-vivid" /><span className="truncate">{r.name}</span>{r.id === current && <span className="ml-auto text-body-sm text-ink-faint">now here</span>}
               </button>
             </li>
           ))}
@@ -532,7 +532,7 @@ function TrashDialog({ projectKey, onClose, onChanged }: { projectKey: string; o
           <ul className="divide-y divide-line rounded-lg border border-line">
             {data.items.map((t) => (
               <li key={t.id} className="flex items-center gap-3 px-3 py-2.5">
-                {t.kind === 'FOLDER' ? <Folder size={18} className="shrink-0 text-amber-500" /> : t.kind === 'LINK' ? <Link2 size={18} className="shrink-0 text-teal-600" /> : <FileIcon size={18} className="shrink-0 text-ink-muted" />}
+                {t.kind === 'FOLDER' ? <Folder size={18} className="shrink-0 text-yellow-vivid" /> : t.kind === 'LINK' ? <Link2 size={18} className="shrink-0 text-teal-ink" /> : <FileIcon size={18} className="shrink-0 text-ink-muted" />}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-md font-medium text-ink">{t.name}{t.inside > 0 && <span className="font-normal text-ink-muted"> · with {t.inside} item{t.inside === 1 ? '' : 's'} inside</span>}</p>
                   <p className="text-body-sm text-ink-muted">Deleted {fmtAgo(t.deletedAt)}{t.deletedBy ? ` by ${t.deletedBy.name}` : ''} · gone for good in {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'}</p>

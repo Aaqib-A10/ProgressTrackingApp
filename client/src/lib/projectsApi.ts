@@ -22,6 +22,8 @@ export interface Project {
   reminderOffsetsMinutes: number[]
   /** Where the work lives (folder, repo, link); given to Claude with each ticket. */
   workFolder: string | null
+  /** The project asked for task types, story points, subtasks and sprints. In use when BoardData.agile is true. */
+  agile?: boolean
   createdAt: string
 }
 
@@ -77,9 +79,37 @@ export interface TaskCard {
   labels: Label[]
   counts: { comments: number; attachments: number; checklistDone: number; checklistTotal: number; reviews: number }
   lastReviewVerdict: ReviewVerdict | null
+  /** Shown only in projects that use types, points, subtasks and sprints (BoardData.agile). */
+  type: TaskType
+  points: number | null
+  parent: { id: string; code: string; title: string; type: TaskType } | null
+  sprintId: string | null
+  subtasks: { total: number; done: number }
   updatedAt: string
   createdAt: string
 }
+
+export type TaskType = 'TASK' | 'STORY' | 'BUG' | 'EPIC'
+export type SprintState = 'PLANNED' | 'ACTIVE' | 'DONE'
+export interface SprintCounts { tasks: number; done: number; points: number; pointsDone: number }
+export interface Sprint {
+  id: string
+  name: string
+  goal: string | null
+  state: SprintState
+  startAt: string | null
+  endAt: string | null
+  /** The same two as days on the company's clock ("2026-12-14"): what a date field shows and sends back. */
+  startDay?: string | null
+  endDay?: string | null
+  startedAt: string | null
+  completedAt: string | null
+  /** Kept when the sprint was completed. */
+  summary: (SprintCounts & { carried: number; carriedTo: string | null }) | null
+  /** Counted from the tasks as they are now. */
+  counts: SprintCounts
+}
+export interface SubtaskRow { id: string; code: string; title: string; type: TaskType; points: number | null; priority: PmPriority; status: string; category: ColumnCategory; assignees: PersonRef[] }
 
 export interface ProjectMember { id: string; name: string; email: string; isActive: boolean; role: PmRole }
 
@@ -92,6 +122,11 @@ export interface BoardData {
   members: ProjectMember[]
   labels: Label[]
   hiddenDoneCount: number
+  /** This project uses task types, story points, subtasks and sprints. */
+  agile: boolean
+  sprints: Sprint[]
+  /** Open work that is in no sprint. */
+  backlog: SprintCounts | null
   serverTime: string
 }
 
@@ -240,6 +275,10 @@ export interface TaskDetail extends TaskCard {
   projectName: string
   description: string | null
   estimateHours: number | null
+  acceptance: string | null
+  sprint: { id: string; name: string; state: SprintState } | null
+  subtaskList: SubtaskRow[]
+  agile: boolean
   overdueSince: string | null
   watchers: PersonRef[]
   checklist: ChecklistItem[]
@@ -248,6 +287,9 @@ export interface TaskDetail extends TaskCard {
   attachments: TaskAttachment[]
   extensionRequests: ExtensionRequest[]
 }
+
+/** Accepted only in projects that use types, points, subtasks and sprints; the server refuses them elsewhere. */
+export interface AgileFields { type?: TaskType; points?: number | null; parentId?: string | null; sprintId?: string | null; acceptance?: string | null }
 
 export interface TaskPerms {
   canEdit: boolean
@@ -275,7 +317,7 @@ const k = (key: string) => encodeURIComponent(key)
 export const projectsApi = {
   list: (archived = false) => api.get<{ canCreate: boolean; projects: ProjectListItem[] }>(`/projects${archived ? '?archived=1' : ''}`),
   create: (body: { name: string; key: string; description?: string; color?: string; members?: { userId: string; role: PmRole }[] }) => api.post<{ project: Project }>('/projects', body),
-  update: (key: string, body: Partial<Pick<Project, 'name' | 'key' | 'description' | 'color' | 'overdueNotifyAdmins' | 'overdueRepeatHours' | 'reminderOffsetsMinutes' | 'workFolder'>>) => api.patch<{ project: Project }>(`/projects/${k(key)}`, body),
+  update: (key: string, body: Partial<Pick<Project, 'name' | 'key' | 'description' | 'color' | 'overdueNotifyAdmins' | 'overdueRepeatHours' | 'reminderOffsetsMinutes' | 'workFolder' | 'agile'>>) => api.patch<{ project: Project }>(`/projects/${k(key)}`, body),
   archive: (key: string, archived: boolean) => api.post<{ project: Project }>(`/projects/${k(key)}/archive`, { archived }),
   board: (key: string, showOldDone = false) => api.get<BoardData>(`/projects/${k(key)}/board${showOldDone ? '?showOldDone=1' : ''}`),
 
@@ -294,11 +336,20 @@ export const projectsApi = {
   updateLabel: (id: string, body: Partial<{ name: string; color: string }>) => api.patch<{ label: Label }>(`/projects/labels/${id}`, body),
   deleteLabel: (id: string) => api.del(`/projects/labels/${id}`),
 
-  createTask: (key: string, body: { title: string; description?: string | null; columnId?: string; assigneeIds?: string[]; priority?: PmPriority; dueAt?: string | null; startAt?: string | null; labelIds?: string[]; checklist?: string[]; estimateHours?: number | null }) =>
+  createTask: (key: string, body: { title: string; description?: string | null; columnId?: string; assigneeIds?: string[]; priority?: PmPriority; dueAt?: string | null; startAt?: string | null; labelIds?: string[]; checklist?: string[]; estimateHours?: number | null } & AgileFields) =>
     api.post<{ task: TaskCard }>(`/projects/${k(key)}/tasks`, body),
   task: (code: string) => api.get<{ task: TaskDetail; perms: TaskPerms }>(`/projects/tasks/${k(code)}`),
-  updateTask: (code: string, body: Partial<{ title: string; description: string | null; priority: PmPriority; startAt: string | null; dueAt: string | null; estimateHours: number | null; labelIds: string[]; assigneeIds: string[]; columnId: string }>) =>
+  updateTask: (code: string, body: Partial<{ title: string; description: string | null; priority: PmPriority; startAt: string | null; dueAt: string | null; estimateHours: number | null; labelIds: string[]; assigneeIds: string[]; columnId: string }> & AgileFields) =>
     api.patch<{ task: TaskCard }>(`/projects/tasks/${k(code)}`, body),
+  // Sprints (projects that use types, points, subtasks and sprints)
+  sprints: (key: string) => api.get<{ sprints: Sprint[]; backlog: SprintCounts; canManage: boolean; canPlan: boolean }>(`/projects/${k(key)}/sprints`),
+  createSprint: (key: string, body: { name?: string; goal?: string | null; startAt?: string | null; endAt?: string | null }) => api.post<{ sprint: Sprint }>(`/projects/${k(key)}/sprints`, body),
+  updateSprint: (id: string, body: { name?: string; goal?: string | null; startAt?: string | null; endAt?: string | null }) => api.patch<{ sprint: Sprint }>(`/projects/sprints/${id}`, body),
+  startSprint: (id: string, body: { startAt?: string | null; endAt?: string | null } = {}) => api.post<{ sprint: Sprint }>(`/projects/sprints/${id}/start`, body),
+  completeSprint: (id: string, moveTo: string | null) => api.post<{ sprint: Sprint; summary: NonNullable<Sprint['summary']> }>(`/projects/sprints/${id}/complete`, { moveTo }),
+  deleteSprint: (id: string) => api.del(`/projects/sprints/${id}`),
+  planTasks: (key: string, codes: string[], sprintId: string | null) => api.post<{ moved: number; sprints: Sprint[]; backlog: SprintCounts }>(`/projects/${k(key)}/sprints/plan`, { codes, sprintId }),
+
   moveTask: (code: string, columnId: string, beforeTaskId: string | null, afterTaskId: string | null) => api.patch<{ task: TaskCard }>(`/projects/tasks/${k(code)}/move`, { columnId, beforeTaskId, afterTaskId }),
   deleteTask: (code: string) => api.del(`/projects/tasks/${k(code)}`),
   /** The ticket as text for Claude ("Copy for Claude"). */

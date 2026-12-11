@@ -13,8 +13,8 @@ content inside Metriq in our own editor; bring the old sheet and docs in; and cl
 | 2 | Content tab (the sheet's replacement), approval and hand-over, notifications, comments | built (11 Dec), not live yet |
 | 3 | Import: a Google Sheet link with its docs, Google Doc links, Excel and Word files | built (11 Dec), not live yet |
 | 4 | Progress reports: one person or one project over any period | built (11 Dec), not live yet |
-| 5 | Tasks like Jira: type, story points, subtasks, sprints, user story layout, board look | not started |
-| 6 | Testing everything and speed | not started |
+| 5 | Tasks like Jira: type, story points, subtasks, sprints, user story layout, board look | built (11 Dec), not live yet |
+| 6 | Testing everything and speed | done (11 Dec); what is still open is listed below |
 
 What is built so far (switch `project-docs`, on for everyone; migration `20261213090000_project_docs`):
 
@@ -36,6 +36,24 @@ Stage 4, the progress report (no switch: it is part of Projects, which everyone 
 - **Metra** reads it as the data set `projects.progress` ("how many blogs did we publish this month", "what did Sana finish last week").
 - **Fixed on the way**: "Approve changes" on a document that was edited after approval did nothing (the status was already Approved); it now approves the text as it stands. Metra said the projects on time rate a hundred times too high ("8570%"); it says "85.7%" now.
 - **Tests**: 7 integration tests (`projectProgress`), 1 more in `projectDocs` (20 now); Metra's 101 unit tests pass.
+
+Stage 5, tasks like Jira (switch `project-agile`, on for everyone, and a setting per project that starts off; migration `20261214090000_project_task_types_sprints`):
+
+- **Turning it on**: Project settings, General, "Way of working": Task types, story points, subtasks and sprints. Only a project admin. A project that leaves it off looks and behaves exactly as before: no new tab, no new fields, and the server refuses the new fields there. It cannot be turned off while a sprint is running.
+- **A task** gets a type (Task, Story, Bug, Epic), story points (0 to 100), acceptance criteria, a parent (an epic's stories and tasks, their subtasks: three levels at most) and a sprint. The new task window shows them; a story's title reads "New story". The task window shows where the task sits (epic, parent), its subtasks with a progress bar and a box to add one, and Type, Story points, Sprint and "Part of" at the side. Every change is in the task's history.
+- **Backlog tab**: the running sprint, the planned ones and the backlog as lists; a task is dragged from one to another, or several are ticked and moved; points to do, in progress and done per sprint. A project admin makes, edits, starts (1 to 4 weeks or own dates), completes and deletes sprints. One sprint runs at a time. Completing keeps the score (tasks, points, how many carried over) and sends what is not finished to the backlog or another sprint. Completed sprints are kept below with the average points of the last three.
+- **Board**: a strip for the running sprint (dates, days left, goal, progress, Complete sprint), filters for sprint, type and epic, and "Group by" person or epic (lanes that fold). Cards show the type, points, parent and subtask progress. The list view shows type and points.
+- **Metra and the Claude connector** read a ticket's type, points, sprint and parent, and a project's sprints; a list can be asked for one sprint ("current", "backlog" or its name). A project that does not use them reads as before.
+- **Found by a second read of the code and fixed before it went anywhere**: a finished task reopened after its sprint was completed was left in no list (it goes back to the backlog now); deleting several tasks at once left their subtasks tied to a deleted parent; a sprint longer than two weeks lost its early finished tasks from the board while its numbers still counted them; a sprint made with no name could ask for a name already in use after another was deleted; two admins starting two sprints in the same second could both succeed (starting, completing, deleting and planning now go one at a time per project); a sprint's dates moved by a day when someone in another time zone only renamed it (dates travel as days on the company's clock); "No epic" hid subtasks of stories that have no epic; with a search on, a full sprint could not be started.
+- **Tests**: 23 integration tests (`projectAgile`).
+
+Stage 6, testing and speed (11 Dec):
+
+- **Tests**: 370 unit tests pass. The full integration run: 751 of 753, the two being the known flaky ones (deadline watcher, company settings "extra powers"); the files changed after that run were run again and pass. Client type check, build and the screen colour rules pass (the colour check had 179 findings in the screens of stages 1 to 4: numbered shades and dark-mode overrides; all moved to the theme's own colours).
+- **A gap closed**: a document shared through an outside link showed nothing (there is no file on disk). It now opens as a read-only page with its words and pictures inside it, no script, and "Download" saves that page.
+- **Speed, measured on this computer against the test database**: the board of a project with 800 live tasks and sprints on answers in about 0.3 s; the Files tab with 500 files in 0.13 s; a 6,000 word document opens in 45 ms and saves in 0.15 s; the Content tab in 35 ms. The editor's code (143 KB compressed) is loaded only when a document or the import window is opened; the board's own code is 28 KB.
+- **Metra**: its coverage check passes (every screen, read route and table is read or named with the reason). Its question check is noted in the hand-over message of 11 Dec.
+- **Still open**: a click-through signed in against the real local server (the screens were checked with stand-in data), and an import straight from Google run from the app end to end (the reading of the real sheet and document was tested from saved copies).
 
 ## 1. What is wrong today (from the sheet and the docs themselves)
 
@@ -122,7 +140,8 @@ whole test suite, Metra's check, and measured load times of the board, the Files
 ## 3. Rules kept
 
 - 99 Technologies' daily screens do not change: everything is a new tab, a new button or an option a
-  project admin turns on. New switch: `project-docs` (documents and the Content tab).
+  project admin turns on. New switches: `project-docs` (documents and the Content tab) and `project-agile`
+  (task types, points, subtasks and sprints, which each project also has to turn on for itself).
 - Database changes only through migrations that the deploy runs. Company walls on every new table.
 - No secrets in code. Claude does not push or deploy.
 

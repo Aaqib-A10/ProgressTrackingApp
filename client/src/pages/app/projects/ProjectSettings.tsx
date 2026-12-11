@@ -106,6 +106,19 @@ function General({ data, onSaved }: { data: BoardData; onSaved: () => void }) {
           <div className="flex justify-end"><Button onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button></div>
         </div>
       </Card>
+      {flagOn('project-agile') && (
+        <Card title="Way of working" subtitle="How this project's tasks are planned. Other projects are not changed.">
+          <div className="flex items-center justify-between gap-4 rounded-btn border border-line p-3">
+            <div>
+              <p className="text-body-md text-ink">Task types, story points, subtasks and sprints</p>
+              <p className="text-body-sm text-ink-muted">Each task gets a type (task, story, bug, epic), a size in story points and can be part of another task. The work is planned in sprints from a Backlog tab, and the board shows the running sprint. Turning it off hides all of this and deletes nothing.</p>
+            </div>
+            <Toggle checked={!!p.agile} label="Task types, story points, subtasks and sprints" onChange={async (on) => {
+              try { await projectsApi.update(p.key, { agile: on }); addToast({ type: 'success', message: on ? 'Turned on for this project' : 'Turned off for this project' }); onSaved() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+            }} />
+          </div>
+        </Card>
+      )}
       {data.perms.canArchive && (
         <Card title="Danger zone">
           <div className="flex flex-wrap items-center justify-between gap-3">

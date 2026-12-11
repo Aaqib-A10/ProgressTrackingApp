@@ -5,6 +5,7 @@ import { useToast } from '../../../components/ui/Toast'
 import { AvatarStack, DueChip, PRIORITIES, PRIORITY_META, PriorityIcon, StatusIcon, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg, projectsApi, type BoardColumn, type PmPriority, type ProjectMember, type TaskCard } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
+import { PointsBadge, TypeIcon, useAgile } from '../../../components/projects/agileUi'
 
 type SortKey = 'code' | 'title' | 'status' | 'assignee' | 'priority' | 'due' | 'updated'
 const PRI_RANK: Record<PmPriority, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
@@ -22,6 +23,8 @@ export function ListView({ projectKey, tasks, columns, members, canManage, onOpe
   const { addToast } = useToast()
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'due', dir: 1 })
   const [sel, setSel] = useState<Set<string>>(new Set())
+  // Type and points show only in a project that uses them.
+  const agile = useAgile()
   const colPos = useMemo(() => new Map(columns.map((c) => [c.id, c.position])), [columns])
 
   const rows = useMemo(() => {
@@ -115,8 +118,8 @@ export function ListView({ projectKey, tasks, columns, members, canManage, onOpe
                     <input type="checkbox" checked={sel.has(t.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n })} className="h-4 w-4 accent-primary" aria-label={`Select ${t.code}`} />
                   </td>
                 )}
-                <td className="px-3 font-mono text-[12px] text-ink-faint">{t.code}</td>
-                <td className="max-w-[340px] truncate px-3 font-medium text-ink">{t.title}</td>
+                <td className="px-3 font-mono text-[12px] text-ink-faint"><span className="inline-flex items-center gap-1.5">{agile && <TypeIcon type={t.type} size={14} />}{t.code}</span></td>
+                <td className="max-w-[340px] truncate px-3 font-medium text-ink">{t.title}{agile && t.points != null && <PointsBadge points={t.points} className="ml-2 align-middle" />}</td>
                 <td className="px-3"><span className="inline-flex items-center gap-1.5 text-body-sm text-ink"><StatusIcon name={t.status} category={t.category} color={columns.find((c) => c.id === t.columnId)?.color} size={13} />{t.status}</span></td>
                 <td className="px-3"><AvatarStack people={t.assignees} max={3} size={22} /></td>
                 <td className="px-3"><PriorityIcon priority={t.priority} withLabel /></td>

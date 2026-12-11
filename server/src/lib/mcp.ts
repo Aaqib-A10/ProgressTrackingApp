@@ -7,6 +7,7 @@ import type { Role } from '@prisma/client'
 import { prisma } from './prisma'
 import { invokeAs, invokedError } from './pm/invoke'
 import { ticketBrief, fmtWhen, type BriefTask } from './pm/brief'
+import { TYPE_WORD } from './pm/agileWords'
 import * as T from '../controllers/pmTasksController'
 import * as P from '../controllers/projectsController'
 import { companyTz } from './time'
@@ -82,7 +83,7 @@ async function loadTicket(u: User, c: string): Promise<{ task?: BriefTask & { id
 
 // ------------------------------------------------------------------ shared helpers (projects, people, dates)
 
-type Card = { code: string; title: string; status: string; category: string; priority: string; dueAt: string | null; isOverdue: boolean; createdBy: { name: string }; assignees: { id: string; name: string }[] }
+type Card = { code: string; title: string; status: string; category: string; priority: string; dueAt: string | null; isOverdue: boolean; createdBy: { name: string }; assignees: { id: string; name: string }[]; type?: string; points?: number | null; parent?: { code: string } | null; sprintId?: string | null }
 
 /** One ticket as a line: code | status | priority | due | title | given by / given to. */
 function ticketLine(t: Card, who: 'from' | 'to' | 'both'): string {
@@ -92,6 +93,21 @@ function ticketLine(t: Card, who: 'from' | 'to' | 'both'): string {
   const to = t.assignees.map((x) => x.name).join(', ') || 'nobody'
   const tail = who === 'from' ? `from ${t.createdBy.name}` : who === 'to' ? `to ${to}` : `to ${to}, from ${t.createdBy.name}`
   return `${t.code} | ${t.status} | ${t.priority.toLowerCase()} | ${due} | ${t.title} | ${tail}`
+}
+
+type SprintRow = { id: string; name: string; state: string; goal: string | null; startAt: string | null; endAt: string | null; counts: { tasks: number; done: number; points: number; pointsDone: number } }
+const SPRINT_STATE: Record<string, string> = { ACTIVE: 'running', PLANNED: 'planned', DONE: 'completed' }
+const day = (iso: string | null) => (iso ? DateTime.fromISO(iso).setZone(companyTz()).toFormat('d LLL yyyy') : null)
+
+/** The four extra fields of a ticket in a project that uses types and sprints. Every field is always there (see ticketLine). */
+function agileTail(t: Card, sprints: SprintRow[]): string {
+  const sprint = t.sprintId ? sprints.find((s) => s.id === t.sprintId)?.name ?? 'an older sprint' : 'backlog'
+  return ` | ${(TYPE_WORD[t.type ?? 'TASK'] ?? 'Task').toLowerCase()} | ${t.points != null ? `${t.points} points` : 'not sized'} | ${sprint} | ${t.parent ? `part of ${t.parent.code}` : 'no parent'}`
+}
+
+function sprintLine(s: SprintRow): string {
+  const dates = s.startAt || s.endAt ? `, ${day(s.startAt) ?? 'no start date'} to ${day(s.endAt) ?? 'no end date'}` : ''
+  return `${s.name} (${SPRINT_STATE[s.state] ?? s.state}${dates}): ${s.counts.done} of ${s.counts.tasks} tickets done, ${s.counts.pointsDone} of ${s.counts.points} points${s.goal ? `. Goal: ${s.goal}` : ''}`
 }
 
 /**
@@ -171,7 +187,7 @@ function parseDue(v: unknown): { iso?: string | null; error?: string } {
 const PRIORITY: Record<string, string> = { low: 'LOW', medium: 'MEDIUM', high: 'HIGH', urgent: 'URGENT' }
 
 type Column = { id: string; name: string; category: string; isDefault: boolean }
-type Board = { columns: Column[]; tasks: (Card & { createdAt: string })[]; perms: Record<string, boolean> }
+type Board = { columns: Column[]; tasks: (Card & { createdAt: string })[]; perms: Record<string, boolean>; agile?: boolean; sprints?: SprintRow[]; backlog?: { tasks: number; points: number } | null }
 
 async function loadBoard(u: User, key: string, showOldDone = false): Promise<{ board?: Board; error?: string }> {
   const r = await invokeAs(P.getBoard, u, { params: { key }, query: showOldDone ? { showOldDone: '1' } : {} })
@@ -366,6 +382,7 @@ const TOOLS: Tool[] = [
         assignee: { type: 'string', description: 'Only tickets given to this person (name, email, id, "me"), or "unassigned"' },
         include_done: { type: 'boolean', description: 'Also list finished tickets (default false)' },
         overdue: { type: 'boolean', description: 'Only open tickets past their due date (any column).' },
+        sprint: { type: 'string', description: 'Only for projects that plan in sprints: "current" (the running sprint), "backlog" (in no sprint), or a sprint name.' },
       },
       required: ['project'],
       additionalProperties: false,
@@ -397,8 +414,23 @@ const TOOLS: Tool[] = [
           rows = rows.filter((t) => t.assignees.some((x) => x.id === member.userId))
         }
       }
-      if (!rows.length) return text(`No ${overdue ? 'overdue ' : a.include_done === true || str(a.status) ? '' : 'open '}tickets in ${project.key} match.`)
-      return text(`${rows.length} ticket${rows.length === 1 ? '' : 's'} in ${project.key} (code | status | priority | due | title | given to, given by):\n${rows.map((t) => ticketLine(t, 'both')).join('\n')}\n\nUse get_ticket with a code for the full brief.`)
+      const sprints = board.agile ? board.sprints ?? [] : []
+      let sprintNote = ''
+      if (str(a.sprint)) {
+        if (!board.agile) return fail(`${project.key} does not plan in sprints. Leave sprint out.`)
+        const want = norm(str(a.sprint))
+        if (/^(backlog|none|no sprint)$/i.test(str(a.sprint))) { rows = rows.filter((t) => !t.sprintId); sprintNote = ' in the backlog (no sprint)' }
+        else {
+          const s = /^(current|active|running|this sprint)$/i.test(str(a.sprint)) ? sprints.find((x) => x.state === 'ACTIVE') : sprints.find((x) => norm(x.name) === want) ?? sprints.find((x) => want.length >= 3 && norm(x.name).includes(want))
+          if (!s) return fail(sprints.length ? `No ${/^(current|active|running|this sprint)$/i.test(str(a.sprint)) ? 'sprint is running' : `sprint "${str(a.sprint)}"`} in ${project.key}. Sprints: ${sprints.map((x) => `${x.name} (${SPRINT_STATE[x.state] ?? x.state})`).join(', ')}.` : `${project.key} has no sprints yet.`)
+          rows = rows.filter((t) => t.sprintId === s.id)
+          sprintNote = ` in ${s.name}`
+        }
+      }
+      const head = board.agile ? `\nSprints of ${project.key}: ${sprints.length ? sprints.filter((x) => x.state !== 'DONE').concat(sprints.filter((x) => x.state === 'DONE').slice(0, 2)).map(sprintLine).join('; ') : 'none yet'}. Backlog (open, in no sprint): ${board.backlog?.tasks ?? 0} tickets, ${board.backlog?.points ?? 0} points.` : ''
+      if (!rows.length) return text(`No ${overdue ? 'overdue ' : a.include_done === true || str(a.status) ? '' : 'open '}tickets in ${project.key}${sprintNote} match.${head}`)
+      const cols = board.agile ? 'code | status | priority | due | title | given to, given by | type | story points | sprint | parent' : 'code | status | priority | due | title | given to, given by'
+      return text(`${rows.length} ticket${rows.length === 1 ? '' : 's'} in ${project.key}${sprintNote} (${cols}):\n${rows.map((t) => ticketLine(t, 'both') + (board.agile ? agileTail(t, sprints) : '')).join('\n')}${head}\n\nUse get_ticket with a code for the full brief.`)
     },
   },
   {

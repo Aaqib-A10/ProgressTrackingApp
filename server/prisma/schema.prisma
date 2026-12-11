@@ -331,6 +331,7 @@ model User {
   pmDocComments          PmDocComment[]         @relation("PmDocCommentAuthor")
   pmDocImages            PmDocImage[]           @relation("PmDocImageUploader")
   pmFileEvents           PmFileEvent[]          @relation("PmFileEventActor")
+  pmSprintsCreated       PmSprint[]             @relation("PmSprintCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
   pmExtDecided           PmExtensionRequest[]   @relation("PmExtDecider")
@@ -2337,9 +2338,12 @@ model PmProject {
   /// Where the work for this project lives (a folder, a GitHub repo, a link). Shown to Claude
   /// with each ticket so it knows where to make the change.
   workFolder             String?
+  /// Works like Jira: tasks have a type, story points, a parent (subtasks) and sprints. Off = the board as it always was.
+  agile                  Boolean         @default(false)
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
 
+  sprints        PmSprint[]
   members        PmProjectMember[]
   columns        PmColumn[]
   tasks          PmTask[]
@@ -2419,6 +2423,19 @@ model PmTask {
   dueAt                 DateTime?
   completedAt           DateTime?
   estimateHours         Float?
+  /// What kind of work this is: TASK, STORY, BUG or EPIC. Shown in projects that use types (PmProject.agile).
+  type                  String    @default("TASK")
+  /// Story points: how big the work is, as the team sizes it.
+  points                Float?
+  /// The task this one is part of (a story under an epic, a subtask under a story). Two levels at most.
+  parentId              String?
+  parent                PmTask?   @relation("PmTaskParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children              PmTask[]  @relation("PmTaskParent")
+  /// The sprint it is planned in; empty = the backlog.
+  sprintId              String?
+  sprint                PmSprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  /// What must be true for it to count as done ("acceptance criteria").
+  acceptance            String?
   isOverdue             Boolean   @default(false)
   overdueSince          DateTime?
   lastOverdueNotifiedAt DateTime?
@@ -2446,6 +2463,38 @@ model PmTask {
   @@index([dueAt])
   @@index([isOverdue])
   @@index([createdById])
+  @@index([parentId])
+  @@index([sprintId])
+  @@index([companyId])
+}
+
+/// A sprint: a few weeks of work a project's team takes on. One is active at a time in a project.
+/// Only in projects that turned on "types, points, subtasks and sprints" (PmProject.agile).
+model PmSprint {
+  id          String    @id @default(cuid())
+  /// The company this belongs to. Filled in by lib/tenancy.
+  companyId   String    @default("")
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId   String
+  project     PmProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  goal        String?
+  startAt     DateTime?
+  endAt       DateTime?
+  /// PLANNED, ACTIVE or DONE.
+  state       String    @default("PLANNED")
+  startedAt   DateTime?
+  completedAt DateTime?
+  /// Kept when it is completed: how many tasks and points were finished, and how many were carried over and where.
+  summary     Json?
+  createdById String
+  createdBy   User      @relation("PmSprintCreator", fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tasks PmTask[]
+
+  @@index([projectId, state])
   @@index([companyId])
 }
 
@@ -4271,6 +4320,7 @@ model Company {
   pmDocCommentRows         PmDocComment[]
   pmDocImageRows           PmDocImage[]
   pmFileEventRows          PmFileEvent[]
+  pmSprintRows             PmSprint[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
   pmDispatchLogRows        PmDispatchLog[]

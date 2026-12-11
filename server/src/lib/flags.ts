@@ -153,6 +153,13 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'project-agile': {
+    label: 'Projects: task types, story points, subtasks and sprints',
+    description: 'A project admin can turn on, in a project\'s own settings, the way of working Jira has: each task has a type (task, story, bug, epic), story points and a parent (subtasks), and the work is planned in sprints with a backlog. Projects that do not turn it on look as they always did. Off: the setting is hidden and every project works the plain way.',
+    default: true,
+    client: true,
+    scope: 'company',
+  },
   'project-files-links': {
     label: 'Projects: links for people outside the company',
     description: 'Project admins (and members, for what they added) can make a link that opens one file or folder of a project, read only, for someone with no Metriq account: it ends on a chosen date, can have a password and can be stopped at any time. Off: no new links, and every link made before stops working.',

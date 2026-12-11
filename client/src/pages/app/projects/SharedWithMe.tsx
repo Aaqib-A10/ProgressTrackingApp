@@ -84,7 +84,7 @@ function SharedRow({ it, highlight, onOpenFolder, onForget }: { it: SharedItem; 
     <tr ref={ref} className={cn('group hover:bg-slate-50', highlight && 'bg-primary/[0.05]')}>
       <td className="px-4 py-2.5">
         <button type="button" onClick={openIt} className="flex min-w-0 items-center gap-2.5 text-left">
-          <span className="shrink-0">{it.kind === 'FOLDER' ? <Folder size={18} className="fill-amber-200/70 text-amber-500" /> : <TypeIcon item={{ kind: it.kind, ext: f?.ext ?? '' }} />}</span>
+          <span className="shrink-0">{it.kind === 'FOLDER' ? <Folder size={18} className="fill-yellow-muted text-yellow-vivid" /> : <TypeIcon item={{ kind: it.kind, ext: f?.ext ?? '' }} />}</span>
           <span className="truncate font-medium text-ink">{it.name}</span>
           <span className={cn('shrink-0 rounded-full px-2 py-px text-[11px] font-medium', it.canEdit ? 'bg-primary/10 text-primary-ink' : 'bg-slate-100 text-ink-muted')}>{it.canEdit ? 'Can edit' : 'Can view'}</span>
         </button>
@@ -171,7 +171,7 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
                 <tr key={f.id} className="hover:bg-slate-50">
                   <td className="px-4 py-2.5" colSpan={3}>
                     <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
-                      <Folder size={18} className="shrink-0 fill-amber-200/70 text-amber-500" />
+                      <Folder size={18} className="shrink-0 fill-yellow-muted text-yellow-vivid" />
                       <span className="truncate font-medium text-ink">{f.name}</span>
                       <span className="shrink-0 text-body-sm text-ink-faint">{f.items} item{f.items === 1 ? '' : 's'}</span>
                     </button>

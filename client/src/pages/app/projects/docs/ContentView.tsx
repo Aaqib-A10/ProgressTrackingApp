@@ -130,7 +130,7 @@ export function ContentView({ projectKey }: { projectKey: string }) {
 
       {all.length > 0 && (
         <div className="mt-3 flex items-center gap-3 text-body-sm text-ink-muted">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-500 transition-[width]" style={{ width: `${Math.round((live / all.length) * 100)}%` }} /></div>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-vivid transition-[width]" style={{ width: `${Math.round((live / all.length) * 100)}%` }} /></div>
           <span className="tabular-nums">{live} of {all.length} live · {counts.get('APPROVED') ?? 0} approved · {counts.get('IN_REVIEW') ?? 0} waiting for approval</span>
         </div>
       )}
@@ -195,7 +195,7 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                               <button type="button" onClick={() => open(p)} className="flex max-w-full items-center gap-2 text-left">
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', p.unseen ? 'bg-primary' : 'bg-transparent')} title={p.unseen ? 'New or changed since you last opened it' : undefined} />
                                 <span className="truncate font-medium text-ink hover:text-primary-ink hover:underline">{p.name}</span>
-                                {p.openComments > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold tabular-nums text-amber-800 dark:text-amber-200" title={`${p.openComments} open comment${p.openComments === 1 ? '' : 's'}`}><MessageSquare size={10} />{p.openComments}</span>}
+                                {p.openComments > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-yellow-subtle px-1.5 text-[11px] font-semibold tabular-nums text-yellow-ink" title={`${p.openComments} open comment${p.openComments === 1 ? '' : 's'}`}><MessageSquare size={10} />{p.openComments}</span>}
                               </button>
                               {p.doc?.metaTitle && <p className="ml-4 truncate text-body-sm text-ink-muted" title={`Meta title: ${p.doc.metaTitle}`}>{p.doc.metaTitle}</p>}
                             </td>
@@ -257,7 +257,7 @@ function Person({ person, sub, title, icon }: { person: PersonRef; sub: string; 
   return (
     <span className="flex min-w-0 items-center gap-1.5" title={title}>
       <PersonAvatar person={person} size={20} />
-      <span className="min-w-0"><span className="flex items-center gap-1 truncate text-[12.5px] text-ink">{icon && <CheckCircle2 size={12} className="shrink-0 text-green-600" />}<span className="truncate">{person.name}</span></span>{sub && <span className="block truncate text-[11.5px] text-ink-faint">{sub}</span>}</span>
+      <span className="min-w-0"><span className="flex items-center gap-1 truncate text-[12.5px] text-ink">{icon && <CheckCircle2 size={12} className="shrink-0 text-green-ink" />}<span className="truncate">{person.name}</span></span>{sub && <span className="block truncate text-[11.5px] text-ink-faint">{sub}</span>}</span>
     </span>
   )
 }

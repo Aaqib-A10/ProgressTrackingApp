@@ -346,12 +346,12 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
               <div className={cn('h-full rounded-full transition-[width] duration-300', failed.length && !running ? 'bg-warning' : 'bg-primary')} style={{ width: `${jobs.length ? (settled / jobs.length) * 100 : 0}%` }} />
             </div>
           </div>
-          {notes.map((n) => <p key={n} className="flex items-start gap-2 rounded-btn bg-warning/10 px-3 py-2 text-body-sm text-ink"><AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning" />{n}</p>)}
+          {notes.map((n) => <p key={n} className="flex items-start gap-2 rounded-btn bg-warning/10 px-3 py-2 text-body-sm text-ink"><AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning-ink" />{n}</p>)}
           <ul className="max-h-[52vh] divide-y divide-line overflow-auto rounded-card border border-line">
             {[...jobs].sort((a, b) => Number(b.state === 'failed') - Number(a.state === 'failed')).map((j) => (
               <li key={j.id} className="flex items-start gap-2.5 px-3 py-2 text-body-sm">
                 <span className="mt-0.5 shrink-0">
-                  {j.state === 'done' ? <CheckCircle2 size={15} className="text-success" /> : j.state === 'failed' ? <AlertTriangle size={15} className="text-danger" /> : j.state === 'working' ? <Loader2 size={15} className="animate-spin text-primary" /> : <Check size={15} className="text-ink-faint opacity-40" />}
+                  {j.state === 'done' ? <CheckCircle2 size={15} className="text-success-ink" /> : j.state === 'failed' ? <AlertTriangle size={15} className="text-danger-ink" /> : j.state === 'working' ? <Loader2 size={15} className="animate-spin text-primary-ink" /> : <Check size={15} className="text-ink-faint opacity-40" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className={cn('block truncate', j.state === 'waiting' ? 'text-ink-muted' : 'text-ink')}>{j.name || j.docUrl || 'Document'}</span>

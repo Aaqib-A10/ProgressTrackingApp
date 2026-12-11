@@ -39,7 +39,7 @@ function PeoplePicker({ people, chosen, onChange, empty }: { people: Pickable[];
           {shown.map((p) => (
             <li key={p.id}>
               <button type="button" role="checkbox" aria-checked={chosen.has(p.id)} onClick={() => flip(p.id)} className={cn('flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-body-md hover:bg-slate-50', chosen.has(p.id) && 'bg-primary/[0.05]')}>
-                <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', chosen.has(p.id) ? 'border-primary bg-primary text-white' : 'border-line-strong')}>{chosen.has(p.id) && <Check size={11} strokeWidth={3} />}</span>
+                <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', chosen.has(p.id) ? 'border-primary bg-primary text-primary-on' : 'border-line-strong')}>{chosen.has(p.id) && <Check size={11} strokeWidth={3} />}</span>
                 <PersonAvatar person={p} size={22} />
                 <span className="min-w-0 flex-1 truncate text-ink">{p.name}</span>
                 {p.department && <span className="shrink-0 text-body-sm text-ink-faint">{p.department}</span>}

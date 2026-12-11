@@ -8,6 +8,7 @@ import * as X from '../controllers/pmExtrasController'
 import * as F from '../controllers/pmFilesController'
 import * as FL from '../controllers/pmFileLinksController'
 import * as D from '../controllers/pmDocsController'
+import * as S from '../controllers/pmSprintsController'
 
 /**
  * /api/projects — project management. Static paths are registered before the
@@ -53,6 +54,12 @@ projectsRouter.delete('/checklist/:id', h(T.deleteChecklistItem))
 projectsRouter.get('/attachments/:id/download', h(T.downloadAttachment))
 projectsRouter.delete('/attachments/:id', h(T.deleteAttachment))
 projectsRouter.post('/extension-requests/:id/decide', h(T.decideExtension))
+
+// Sprints by id (projects that work like Jira: switch project-agile and the project's own setting)
+projectsRouter.patch('/sprints/:id', h(S.updateSprint))
+projectsRouter.delete('/sprints/:id', h(S.deleteSprint))
+projectsRouter.post('/sprints/:id/start', h(S.startSprint))
+projectsRouter.post('/sprints/:id/complete', h(S.completeSprint))
 
 // Files tab (folders, files, links, Trash) by id
 // Files: shared with me, colleagues, big files in pieces, versions, locks, outside links (stages 2 to 4).
@@ -134,6 +141,9 @@ projectsRouter.get('/:key', h(P.getProject))
 projectsRouter.patch('/:key', h(P.updateProject))
 projectsRouter.post('/:key/archive', h(P.archiveProject))
 projectsRouter.get('/:key/board', h(P.getBoard))
+projectsRouter.get('/:key/sprints', h(S.listSprints))
+projectsRouter.post('/:key/sprints', h(S.createSprint))
+projectsRouter.post('/:key/sprints/plan', h(S.planTasks))
 projectsRouter.get('/:key/reviews', h(T.listProjectReviews))
 projectsRouter.get('/:key/content', h(D.contentMap))
 projectsRouter.patch('/:key/content/order', h(D.contentOrder))

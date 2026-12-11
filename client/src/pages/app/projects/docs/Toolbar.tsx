@@ -132,7 +132,7 @@ export function Toolbar({ editor, onPickImage, onFind, busyImage }: { editor: Ed
         style: (level ? `h${level}` : variant === 'title' ? 'title' : variant === 'subtitle' ? 'subtitle' : 'paragraph') as BlockStyle,
         font: ts.fontFamily ?? null, size: ts.fontSize ?? null, color: ts.color ?? null,
         bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), code: e.isActive('code'),
-        sub: e.isActive('subscript'), sup: e.isActive('superscript'), highlight: e.isActive('highlight') ? ((e.getAttributes('highlight').color as string | undefined) ?? '#fef08a') : null,
+        sub: e.isActive('subscript'), sup: e.isActive('superscript'), highlight: e.isActive('highlight') ? ((e.getAttributes('highlight').color as string | undefined) ?? HIGHLIGHT_COLORS[0]) : null,
         link: e.isActive('link'),
         align: block.textAlign ?? 'left', spacing: block.lineHeight ?? null,
         bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'), task: e.isActive('taskList'), quote: e.isActive('blockquote'), codeBlock: e.isActive('codeBlock'),

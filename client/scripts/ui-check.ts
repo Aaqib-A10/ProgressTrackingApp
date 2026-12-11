@@ -48,6 +48,8 @@ const DATA_COLOURS: Record<string, { why: string; hex: string[] }> = {
   'pages/app/projects/ProjectSettings.tsx': { why: 'the starting value of a colour picker', hex: ['#94A3B8'] },
   'components/ui/Pictures.tsx': { why: 'the stand-in colour of a project with no colour of its own (white initials on it)', hex: ['#64748B'] },
   'pages/app/marketing/SocialPlanner.tsx': { why: "each social network's own brand colour", hex: ['*'] },
+  'pages/app/projects/docs/choices.ts': { why: 'the colours a writer picks for words, the highlighter and table cells; they are saved inside the document', hex: ['*'] },
+  'pages/app/projects/docs/convert.ts': { why: 'the style sheet of the Word and PDF file a document is saved as: a printed page, the same in every theme', hex: ['*'] },
   'lib/theme.ts': { why: "the browser's address-bar colour, and a stand-in when there is no page to read a colour from", hex: ['*'] },
 }
 

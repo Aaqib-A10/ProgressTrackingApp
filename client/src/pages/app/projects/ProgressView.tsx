@@ -145,7 +145,7 @@ export default function ProgressView() {
                 <span key="o" className="whitespace-nowrap">{p.open}{p.overdue > 0 && <span className="ml-1 font-semibold text-danger-ink" title={`${p.overdue} overdue`}>({p.overdue} late)</span>}</span>,
                 <span key="h" className="whitespace-nowrap">{hours(p.minutes)}</span>,
                 p.docsStarted, p.docsSent, p.docsApproved,
-                <span key="b" className={cn(p.docsSentBack > 0 && 'text-warning')}>{p.docsSentBack}</span>,
+                <span key="b" className={cn(p.docsSentBack > 0 && 'text-warning-ink')}>{p.docsSentBack}</span>,
                 p.docsLive, p.words.toLocaleString(), p.reviews,
               ])}
               empty="Nobody has anything in these days."

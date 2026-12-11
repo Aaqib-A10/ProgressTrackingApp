@@ -26,6 +26,7 @@ import { CARD_INCLUDE, clearOverdueIfResolved, isTaskOverdue, logActivity, rebal
 import { fmtDue, pmNotify, taskLink, trunc } from '../lib/pm/pmNotify'
 import { contentDisposition } from '../lib/contentDisposition'
 import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
+import { MAX_POINTS, TASK_TYPES, TYPE_WORD, agileOn, assertAgile, assertNoParentLoop, checkParent, checkSprint, lockPlan } from '../lib/pm/agile'
 
 /**
  * Tasks inside a project: create/edit/move/delete, assignees, comments,
@@ -41,6 +42,8 @@ const BLOCKED_EXT = new Set(['exe', 'bat', 'cmd', 'com', 'msi', 'scr', 'sh', 'ps
 const priorityEnum = z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT'])
 const isoDate = z.string().datetime({ offset: true }).or(z.string().datetime())
 const optDate = isoDate.nullable().optional()
+const typeEnum = z.enum(TASK_TYPES)
+const pointsNum = z.number().min(0).max(MAX_POINTS).nullable().optional()
 
 const toDate = (v: string | null | undefined) => (v == null ? (v as null | undefined) : new Date(v))
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
@@ -106,6 +109,12 @@ const createSchema = z.object({
   estimateHours: z.number().min(0).max(10000).nullable().optional(),
   labelIds: z.array(z.string()).max(20).optional(),
   checklist: z.array(z.string().trim().min(1).max(300)).max(50).optional(),
+  // Projects that work like Jira (lib/pm/agile.ts); refused elsewhere.
+  type: typeEnum.optional(),
+  points: pointsNum,
+  parentId: z.string().nullable().optional(),
+  sprintId: z.string().nullable().optional(),
+  acceptance: z.string().max(10000).nullable().optional(),
 })
 
 /** POST /api/projects/:key/tasks */
@@ -126,6 +135,16 @@ export async function createTask(req: AuthedRequest, res: Response): Promise<voi
   const labelIds = body.labelIds?.length
     ? (await prisma.pmLabel.findMany({ where: { id: { in: body.labelIds }, projectId: ctx.project.id }, select: { id: true } })).map((l) => l.id)
     : []
+  const usesAgile = (body.type && body.type !== 'TASK') || body.points != null || !!body.parentId || !!body.sprintId || !!body.acceptance?.trim()
+  if (usesAgile) await assertAgile(ctx.project)
+  const type = body.type ?? 'TASK'
+  const parent = body.parentId ? await checkParent({ projectId: ctx.project.id, taskId: null, type, parentId: body.parentId }) : null
+  // A subtask is planned with its parent unless a sprint is named.
+  let sprintId = body.sprintId ? (await checkSprint(ctx.project.id, body.sprintId)).id : null
+  if (parent && body.sprintId === undefined) {
+    const p = await prisma.pmTask.findUnique({ where: { id: parent.id }, select: { sprint: { select: { id: true, state: true } } } })
+    if (p?.sprint && p.sprint.state !== 'DONE') sprintId = p.sprint.id
+  }
 
   const task = await prisma.$transaction(async (tx) => {
     // Atomic counter → unique, gap-free-enough codes even under concurrent creates.
@@ -144,6 +163,11 @@ export async function createTask(req: AuthedRequest, res: Response): Promise<voi
         startAt: toDate(body.startAt) ?? null,
         dueAt: toDate(body.dueAt) ?? null,
         estimateHours: body.estimateHours ?? null,
+        type,
+        points: body.points ?? null,
+        parentId: parent?.id ?? null,
+        sprintId,
+        acceptance: body.acceptance?.trim() || null,
         completedAt: column.category === 'DONE' ? new Date() : null,
         assignees: { create: assigneeIds.map((userId) => ({ userId, assignedById: ctx.me.id })) },
         watchers: { create: [...new Set([ctx.me.id, ...assigneeIds])].map((userId) => ({ userId })) },
@@ -180,6 +204,14 @@ export async function getTask(req: AuthedRequest, res: Response): Promise<void> 
   })
   const card = serializeCard(full as unknown as Parameters<typeof serializeCard>[0])
   const isAssignee = task.assignees.some((a) => a.userId === ctx.me.id)
+  const [subtasks, sprint] = await Promise.all([
+    prisma.pmTask.findMany({
+      where: { parentId: task.id, deletedAt: null },
+      select: { id: true, code: true, title: true, type: true, points: true, priority: true, column: { select: { name: true, category: true } }, assignees: { select: { user: { select: { id: true, name: true } } } } },
+      orderBy: { createdAt: 'asc' },
+    }),
+    full.sprintId ? prisma.pmSprint.findUnique({ where: { id: full.sprintId }, select: { id: true, name: true, state: true } }) : Promise.resolve(null),
+  ])
   res.json({
     task: {
       ...card,
@@ -187,6 +219,10 @@ export async function getTask(req: AuthedRequest, res: Response): Promise<void> 
       projectName: ctx.project.name,
       description: full.description,
       estimateHours: full.estimateHours,
+      acceptance: full.acceptance,
+      sprint,
+      subtaskList: subtasks.map((c) => ({ id: c.id, code: c.code, title: c.title, type: c.type, points: c.points, priority: c.priority, status: c.column.name, category: c.column.category, assignees: c.assignees.map((x) => x.user) })),
+      agile: await agileOn(ctx.project),
       overdueSince: iso(full.overdueSince),
       watchers: full.watchers.map((w) => w.user),
       checklist: full.checklist.map((c) => ({ id: c.id, text: c.text, isDone: c.isDone, position: c.position })),
@@ -240,14 +276,22 @@ const updateSchema = z.object({
   labelIds: z.array(z.string()).max(20).optional(),
   assigneeIds: z.array(z.string()).max(20).optional(),
   columnId: z.string().optional(),
+  type: typeEnum.optional(),
+  points: pointsNum,
+  parentId: z.string().nullable().optional(),
+  sprintId: z.string().nullable().optional(),
+  acceptance: z.string().max(10000).nullable().optional(),
 })
 
 /** PATCH /api/projects/tasks/:code */
 export async function updateTask(req: AuthedRequest, res: Response): Promise<void> {
   const { task, ctx } = await loadTaskCtx(req)
   const body = parse(updateSchema, req.body)
-  const editsFields = ['title', 'description', 'priority', 'startAt', 'estimateHours', 'labelIds', 'assigneeIds'].some((k) => k in body)
+  const editsFields = ['title', 'description', 'priority', 'startAt', 'estimateHours', 'labelIds', 'assigneeIds', 'type', 'points', 'parentId', 'acceptance'].some((k) => k in body)
   if (editsFields && !canEditTask(ctx, task)) throw new HttpError(403, 'You can only edit tasks you created or are assigned to')
+  // Planning a task into a sprint is the team's: anyone who may move cards.
+  if ('sprintId' in body && !ctx.canContribute) throw new HttpError(403, 'Viewers cannot plan sprints')
+  if (['type', 'points', 'parentId', 'sprintId', 'acceptance'].some((k) => k in body)) await assertAgile(ctx.project)
   if ('dueAt' in body && !canChangeDue(ctx, task)) throw new HttpError(403, 'Only the person who assigned this task or a project admin can change the due date')
   if (body.columnId && !ctx.canContribute) throw new HttpError(403, 'Viewers cannot move tasks')
 
@@ -262,6 +306,29 @@ export async function updateTask(req: AuthedRequest, res: Response): Promise<voi
   if (body.priority && body.priority !== task.priority) { data.priority = body.priority; acts.push({ action: 'priority_changed', meta: { from: task.priority, to: body.priority } }) }
   if (body.startAt !== undefined) data.startAt = toDate(body.startAt) ?? null
   if (body.estimateHours !== undefined) data.estimateHours = body.estimateHours
+  const nextType = body.type ?? task.type
+  /** Set when this change gives the task a parent: looked at once more when it is saved. */
+  let newParentId: string | null = null
+  if (body.type && body.type !== task.type) {
+    if (body.type === 'EPIC' && (body.parentId === undefined ? task.parentId : body.parentId)) throw new HttpError(422, 'An epic is the top level: take it out of its parent first')
+    data.type = body.type
+    acts.push({ action: 'type_changed', meta: { from: TYPE_WORD[task.type] ?? task.type, to: TYPE_WORD[body.type] } })
+  }
+  if (body.points !== undefined && (body.points ?? null) !== (task.points ?? null)) { data.points = body.points ?? null; acts.push({ action: 'points_changed', meta: { from: task.points ?? null, to: body.points ?? null } }) }
+  if (body.acceptance !== undefined && (body.acceptance?.trim() || null) !== (task.acceptance ?? null)) { data.acceptance = body.acceptance?.trim() || null; acts.push({ action: 'acceptance_changed', meta: {} }) }
+  if (body.parentId !== undefined && (body.parentId ?? null) !== (task.parentId ?? null)) {
+    const was = task.parentId ? await prisma.pmTask.findUnique({ where: { id: task.parentId }, select: { code: true } }) : null
+    const parent = body.parentId ? await checkParent({ projectId: ctx.project.id, taskId: task.id, type: nextType, parentId: body.parentId }) : null
+    data.parent = parent ? { connect: { id: parent.id } } : { disconnect: true }
+    newParentId = parent?.id ?? null
+    acts.push({ action: 'parent_changed', meta: { from: was?.code ?? null, to: parent?.code ?? null } })
+  }
+  if (body.sprintId !== undefined && (body.sprintId ?? null) !== (task.sprintId ?? null)) {
+    const was = task.sprintId ? await prisma.pmSprint.findUnique({ where: { id: task.sprintId }, select: { name: true } }) : null
+    const sprint = body.sprintId ? await checkSprint(ctx.project.id, body.sprintId) : null
+    data.sprint = sprint ? { connect: { id: sprint.id } } : { disconnect: true }
+    acts.push({ action: 'sprint_changed', meta: { from: was?.name ?? null, to: sprint?.name ?? null } })
+  }
   let dueChanged = false
   if (body.dueAt !== undefined) {
     const next = toDate(body.dueAt) ?? null
@@ -292,6 +359,7 @@ export async function updateTask(req: AuthedRequest, res: Response): Promise<voi
   }
 
   await prisma.$transaction(async (tx) => {
+    if (newParentId) { await lockPlan(tx, ctx.project.id); await assertNoParentLoop(tx, task.id, newParentId) }
     if (Object.keys(data).length) await tx.pmTask.update({ where: { id: task.id }, data })
     if (added.length) {
       await tx.pmTaskAssignee.createMany({ data: added.map((userId) => ({ taskId: task.id, userId, assignedById: ctx.me.id })), skipDuplicates: true })
@@ -373,7 +441,7 @@ async function moveTaskTo(ctx: ProjectCtx, taskId: string, columnId: string, bef
     position = rankBetween(before ?? null, after ?? null)
   }
 
-  const prev = await prisma.pmTask.findUniqueOrThrow({ where: { id: taskId }, include: { column: true, assignees: true } })
+  const prev = await prisma.pmTask.findUniqueOrThrow({ where: { id: taskId }, include: { column: true, assignees: true, sprint: { select: { name: true, state: true } } } })
   const fromCat = prev.column.category
   const toCat = target.category
   const columnChanged = prev.columnId !== target.id
@@ -382,7 +450,12 @@ async function moveTaskTo(ctx: ProjectCtx, taskId: string, columnId: string, bef
     const data: Prisma.PmTaskUncheckedUpdateInput = { columnId: target.id, position }
     if (toCat === 'DONE' && fromCat !== 'DONE') Object.assign(data, { completedAt: new Date(), isOverdue: false, overdueSince: null, lastOverdueNotifiedAt: null })
     if (toCat !== 'DONE' && fromCat === 'DONE') data.completedAt = null
+    // Reopened after its sprint was completed: it is work to do again, so it goes back to the backlog
+    // (inside a completed sprint it would be on no board and in no list).
+    const leavesSprint = toCat !== 'DONE' && fromCat === 'DONE' && prev.sprint?.state === 'DONE'
+    if (leavesSprint) data.sprintId = null
     await tx.pmTask.update({ where: { id: taskId }, data })
+    if (leavesSprint) await logActivity(taskId, ctx.me.id, 'sprint_changed', { from: prev.sprint!.name, to: null, reopened: true }, tx)
     if (columnChanged) {
       await logActivity(taskId, ctx.me.id, 'status_changed', { from: prev.column.name, to: target.name }, tx)
       if (toCat === 'DONE' && fromCat !== 'DONE') await logActivity(taskId, ctx.me.id, 'completed', {}, tx)
@@ -411,6 +484,8 @@ export async function deleteTask(req: AuthedRequest, res: Response): Promise<voi
   const { task, ctx } = await loadTaskCtx(req)
   if (!canDeleteTask(ctx, task)) throw new HttpError(403, 'You cannot delete this task')
   await prisma.pmTask.update({ where: { id: task.id }, data: { deletedAt: new Date(), isOverdue: false } })
+  // What was under it stays, on its own.
+  await prisma.pmTask.updateMany({ where: { parentId: task.id }, data: { parentId: null } })
   await logActivity(task.id, ctx.me.id, 'deleted')
   res.status(204).end()
 }
@@ -724,6 +799,8 @@ export async function bulkUpdate(req: AuthedRequest, res: Response): Promise<voi
     if (body.delete) {
       if (t.createdById !== ctx.me.id) continue // only the creator can delete a task
       await prisma.pmTask.update({ where: { id: t.id }, data: { deletedAt: new Date(), isOverdue: false } })
+      // What was under it stays, on its own (as when one task is deleted).
+      await prisma.pmTask.updateMany({ where: { parentId: t.id }, data: { parentId: null } })
       await logActivity(t.id, ctx.me.id, 'deleted', { bulk: true })
       deleted++
       continue

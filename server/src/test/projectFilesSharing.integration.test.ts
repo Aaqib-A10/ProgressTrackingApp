@@ -307,6 +307,51 @@ describe('links for people outside the company', () => {
     await browser.get(`/api/shared-files/${token}?folder=${hidden}`).expect(404)
   })
 
+  it('a document written in Metriq opens as a read-only page: its words and pictures inside it, no script, never the editor', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+    const made = await request(app).post(`/api/projects/${K}/docs`).set(...auth(w.itadMember)).send({ name: 'Home page copy' }).expect(201)
+    const id = made.body.file.id as string
+    const pic = (await request(app).post(`/api/projects/files/${id}/doc/images`).set(...auth(w.itadMember)).set('Content-Type', 'application/octet-stream').send(png).expect(201)).body.id as string
+    const etag = (await request(app).get(`/api/projects/files/${id}/doc`).set(...auth(w.itadMember)).expect(200)).body.doc.etag as string
+    const content = { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'We recycle <old> laptops' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Read more', marks: [{ type: 'link', attrs: { href: 'https://example.com/more' } }] }] },
+      { type: 'docImage', attrs: { imageId: pic, alt: 'The team' } },
+    ] }
+    await request(app).put(`/api/projects/files/${id}/doc`).set(...auth(w.itadMember)).send({ content, base: etag }).expect(200)
+
+    const l = await request(app).post('/api/projects/files/public-links').set(...auth(w.itadMember)).send({ fileId: id, days: 3 }).expect(201)
+    const token = l.body.link.path.slice(3)
+    const info = await request(app).get(`/api/shared-files/${token}`).expect(200)
+    expect(info.body.files[0]).toEqual(expect.objectContaining({ kind: 'DOC', name: 'Home page copy', previewUrl: `/api/shared-files/${token}/files/${id}?inline=1`, downloadUrl: `/api/shared-files/${token}/files/${id}` }))
+
+    const page = await request(app).get(info.body.files[0].previewUrl).expect(200)
+    expect(page.headers['content-type']).toMatch(/^text\/html/)
+    expect(page.headers['content-disposition']).toMatch(/^inline; filename="Home page copy\.html"/)
+    expect(page.headers['content-security-policy']).toContain("default-src 'none'")
+    expect(page.headers['content-security-policy']).toContain('sandbox')
+    expect(page.headers['x-content-type-options']).toBe('nosniff')
+    expect(page.text).toContain('<h1>We recycle &lt;old&gt; laptops</h1>')
+    expect(page.text).toContain('<a href="https://example.com/more" target="_blank" rel="noopener noreferrer nofollow">Read more</a>')
+    expect(page.text).toContain(`<img src="data:image/png;base64,${png.toString('base64')}" alt="The team">`)
+    expect(page.text).not.toMatch(/<script/i)
+    // Reading it counts as a view, saving it as a download.
+    expect(await prisma.pmFileLink.findUniqueOrThrow({ where: { token } })).toEqual(expect.objectContaining({ views: 1, downloads: 0 }))
+    const saved = await request(app).get(info.body.files[0].downloadUrl).expect(200)
+    expect(saved.headers['content-disposition']).toMatch(/^attachment; filename="Home page copy\.html"/)
+    expect(await prisma.pmFileLink.findUniqueOrThrow({ where: { token } })).toEqual(expect.objectContaining({ downloads: 1 }))
+
+    // The link shows the text as it stands now, and nothing after the document is deleted.
+    const next = (await request(app).get(`/api/projects/files/${id}/doc`).set(...auth(w.itadMember)).expect(200)).body.doc.etag as string
+    await request(app).put(`/api/projects/files/${id}/doc`).set(...auth(w.itadMember)).send({ content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Second draft' }] }] }, base: next }).expect(200)
+    expect((await request(app).get(info.body.files[0].previewUrl).expect(200)).text).toContain('<p>Second draft</p>')
+    // Another document of the project is not reachable through this link.
+    const other = (await request(app).post(`/api/projects/${K}/docs`).set(...auth(w.itadMember)).send({ name: 'Internal notes' }).expect(201)).body.file.id as string
+    await request(app).get(`/api/shared-files/${token}/files/${other}`).expect(404)
+    await request(app).delete(`/api/projects/files/${id}`).set(...auth(w.itadMember)).expect(204)
+    await request(app).get(`/api/shared-files/${token}`).expect(410)
+  })
+
   it('a link ends on its date, and every link stops when the switch goes off', async () => {
     const l = await request(app).post('/api/projects/files/public-links').set(...auth(w.itadLead)).send({ fileId: brochure, days: 1 }).expect(201)
     const token = l.body.link.path.slice(3)

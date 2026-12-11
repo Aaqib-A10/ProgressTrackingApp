@@ -19,6 +19,8 @@ export const CARD_INCLUDE = {
   createdBy: { select: { id: true, name: true } },
   column: { select: { id: true, name: true, category: true } },
   checklist: { select: { isDone: true } },
+  parent: { select: { id: true, code: true, title: true, type: true, deletedAt: true } },
+  children: { where: { deletedAt: null }, select: { column: { select: { category: true } } } },
   _count: { select: { comments: { where: { deletedAt: null } }, attachments: true, reviews: { where: { deletedAt: null } } } },
   reviews: { where: { deletedAt: null }, select: { verdict: true }, orderBy: { createdAt: 'desc' }, take: 1 },
 } satisfies Prisma.PmTaskInclude
@@ -35,6 +37,12 @@ export function serializeCard(t: CardTask) {
     category: t.column.category,
     position: t.position,
     priority: t.priority,
+    // Types, points, parent and sprint: used by projects that work like Jira (lib/pm/agile.ts).
+    type: t.type,
+    points: t.points,
+    parent: t.parent && !t.parent.deletedAt ? { id: t.parent.id, code: t.parent.code, title: t.parent.title, type: t.parent.type } : null,
+    sprintId: t.sprintId,
+    subtasks: { total: t.children.length, done: t.children.filter((c) => c.column.category === 'DONE').length },
     startAt: t.startAt?.toISOString() ?? null,
     dueAt: t.dueAt?.toISOString() ?? null,
     completedAt: t.completedAt?.toISOString() ?? null,

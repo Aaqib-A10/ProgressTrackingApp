@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Paperclip, Plus, Upload, X } from 'lucide-react'
 import { useAuth } from '../../../lib/auth'
 import { Modal } from '../../../components/ui/Modal'
@@ -7,15 +7,26 @@ import { TextField } from '../../../components/ui/Input'
 import { useToast } from '../../../components/ui/Toast'
 import { LabelPicker, PeoplePicker } from '../../../components/projects/Pickers'
 import { PRIORITIES, PRIORITY_META, PersonAvatar, PriorityGlyph, fieldCls, fmtBytes, fromLocalInput } from '../../../components/projects/pmUi'
-import { errMsg, projectsApi, type BoardColumn, type Label, type PmPriority, type ProjectMember, type TaskCard } from '../../../lib/projectsApi'
+import { PointsInput, TASK_TYPES, TYPE_META, TypeIcon } from '../../../components/projects/agileUi'
+import { errMsg, projectsApi, type BoardColumn, type Label, type PmPriority, type ProjectMember, type Sprint, type TaskCard, type TaskType } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
 
-export function CreateTaskModal({ projectKey, columns, members, labels, defaultColumnId, onClose, onCreated, onLabelCreated }: {
+/** The three lines of a user story, for the description of a Story. */
+const STORY_TEMPLATE = ['As a (who is it for),', 'I want (what they need),', 'so that (why it matters).'].join(String.fromCharCode(10))
+
+export function CreateTaskModal({ projectKey, columns, members, labels, defaultColumnId, agile = false, sprints = [], tasks = [], defaultParentId, defaultSprintId, onClose, onCreated, onLabelCreated }: {
   projectKey: string
   columns: BoardColumn[]
   members: ProjectMember[]
   labels: Label[]
   defaultColumnId?: string
+  /** The project uses task types, story points, subtasks and sprints: the form shows those fields. */
+  agile?: boolean
+  sprints?: Sprint[]
+  /** The project's tasks, to pick a parent from. */
+  tasks?: TaskCard[]
+  defaultParentId?: string
+  defaultSprintId?: string | null
   onClose: () => void
   onCreated: (t: TaskCard) => void
   onLabelCreated: (l: Label) => void
@@ -38,6 +49,20 @@ export function CreateTaskModal({ projectKey, columns, members, labels, defaultC
   const [newItem, setNewItem] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [type, setType] = useState<TaskType>('TASK')
+  const [points, setPoints] = useState<number | null>(null)
+  const [parentId, setParentId] = useState(defaultParentId ?? '')
+  const [sprintId, setSprintId] = useState(defaultSprintId ?? '')
+  const [acceptance, setAcceptance] = useState('')
+
+  // A parent may be an epic, or a task that is not already a subtask of a subtask (three levels at most).
+  const parents = useMemo(() => {
+    const byId = new Map(tasks.map((t) => [t.id, t]))
+    return tasks
+      .filter((t) => !(t.parent && byId.get(t.parent.id)?.parent) && (t.category !== 'DONE' || t.id === defaultParentId))
+      .sort((a, b) => Number(b.type === 'EPIC') - Number(a.type === 'EPIC') || a.code.localeCompare(b.code, undefined, { numeric: true }))
+  }, [tasks, defaultParentId])
+  const openSprints = sprints.filter((sp) => sp.state !== 'DONE')
 
   function addFiles(list: File[]) {
     const tooBig = list.filter((f) => f.size > MAX)
@@ -55,7 +80,7 @@ export function CreateTaskModal({ projectKey, columns, members, labels, defaultC
     setError('')
     try {
       const items = newItem.trim() ? [...checklist, newItem.trim()] : checklist
-      const r = await projectsApi.createTask(projectKey, { title: title.trim(), description: description.trim() || null, assigneeIds: assignees, startAt: fromLocalInput(start), dueAt: fromLocalInput(due), priority, labelIds, columnId, checklist: items })
+      const r = await projectsApi.createTask(projectKey, { title: title.trim(), description: description.trim() || null, assigneeIds: assignees, startAt: fromLocalInput(start), dueAt: fromLocalInput(due), priority, labelIds, columnId, checklist: items, ...(agile ? { type, points, parentId: type === 'EPIC' ? null : parentId || null, ...(sprintId || !parentId ? { sprintId: sprintId || null } : {}), acceptance: acceptance.trim() || null } : {}) })
       let failed = 0
       for (const f of files) {
         try { await projectsApi.uploadAttachment(r.task.code, f) } catch { failed++ }
@@ -65,7 +90,7 @@ export function CreateTaskModal({ projectKey, columns, members, labels, defaultC
       addToast(failed
         ? { type: 'error', message: `${r.task.code} created, but ${failed} file${failed > 1 ? 's' : ''} could not be uploaded` }
         : { type: 'success', message: `${r.task.code} created${files.length ? ` with ${files.length} file${files.length > 1 ? 's' : ''}` : ''}` })
-      if (again) { setTitle(''); setDescription(''); setChecklist([]); setNewItem(''); setFiles([]) }
+      if (again) { setTitle(''); setDescription(''); setChecklist([]); setNewItem(''); setFiles([]); setAcceptance(''); setPoints(null) }
       else onClose()
     } catch (e) {
       setError(errMsg(e, 'Could not create the task'))
@@ -78,22 +103,44 @@ export function CreateTaskModal({ projectKey, columns, members, labels, defaultC
     <Modal
       open
       onClose={onClose}
-      title="New task"
+      title={agile ? `New ${TYPE_META[type].label.toLowerCase()}` : 'New task'}
       size="lg"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button variant="secondary" onClick={() => submit(true)} disabled={busy}>Create and add another</Button>
-          <Button onClick={() => submit(false)} disabled={busy}>{busy ? (files.length ? 'Uploading…' : 'Creating…') : 'Create task'}</Button>
+          <Button onClick={() => submit(false)} disabled={busy}>{busy ? (files.length ? 'Uploading…' : 'Creating…') : agile ? `Create ${TYPE_META[type].label.toLowerCase()}` : 'Create task'}</Button>
         </>
       }
     >
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(false) }}>
-        <TextField label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs to be done?" autoFocus maxLength={255} />
+        {agile && (
+          <div>
+            <span className="mb-1 block text-body-sm font-medium text-ink">Type</span>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4" role="radiogroup" aria-label="Type">
+              {TASK_TYPES.map((t) => (
+                <button type="button" key={t} role="radio" aria-checked={type === t} title={TYPE_META[t].hint} onClick={() => { setType(t); if (t === 'EPIC') setParentId('') }}
+                  className={cn('flex h-9 items-center justify-center gap-2 rounded-btn border text-body-sm font-medium transition-colors', type === t ? 'border-primary/50 bg-primary/[0.07] text-primary-ink' : 'border-line bg-card text-ink-muted hover:border-line-strong hover:text-ink')}>
+                  <TypeIcon type={t} size={16} />{TYPE_META[t].label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <TextField label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={agile && type === 'STORY' ? 'What can the user do when this is finished?' : agile && type === 'BUG' ? 'What is broken?' : 'What needs to be done?'} autoFocus maxLength={255} />
         <div>
-          <label className="mb-1 block text-body-sm font-medium text-ink">Description</label>
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} className={cn(fieldCls, 'h-auto py-2')} placeholder="Details, links, acceptance criteria" />
+          <div className="mb-1 flex items-center justify-between">
+            <label className="block text-body-sm font-medium text-ink" htmlFor="ct-desc">Description</label>
+            {agile && type === 'STORY' && !description.trim() && <button type="button" onClick={() => setDescription(STORY_TEMPLATE)} className="text-body-sm font-medium text-primary-ink hover:underline">Use the user story lines</button>}
+          </div>
+          <textarea id="ct-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={4} className={cn(fieldCls, 'h-auto py-2')} placeholder={agile ? (type === 'BUG' ? 'What happens, what should happen, and the steps to see it' : 'Details and links') : 'Details, links, acceptance criteria'} />
         </div>
+        {agile && (
+          <div>
+            <label className="mb-1 block text-body-sm font-medium text-ink" htmlFor="ct-acc">Acceptance criteria <span className="font-normal text-ink-muted">(what must be true for it to count as done)</span></label>
+            <textarea id="ct-acc" value={acceptance} onChange={(e) => setAcceptance(e.target.value)} rows={3} maxLength={10000} className={cn(fieldCls, 'h-auto py-2')} placeholder="One per line" />
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <span className="mb-1 block text-body-sm font-medium text-ink">Assigned by</span>
@@ -132,6 +179,30 @@ export function CreateTaskModal({ projectKey, columns, members, labels, defaultC
             </select>
           </div>
         </div>
+        {agile && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-body-sm font-medium text-ink" htmlFor="ct-pts">Story points <span className="font-normal text-ink-muted">(how big it is)</span></label>
+              <PointsInput id="ct-pts" value={points} onChange={setPoints} />
+            </div>
+            {type !== 'EPIC' && (
+              <div>
+                <label className="mb-1 block text-body-sm font-medium text-ink" htmlFor="ct-parent">Part of <span className="font-normal text-ink-muted">(parent)</span></label>
+                <select id="ct-parent" value={parentId} onChange={(e) => setParentId(e.target.value)} className={fieldCls}>
+                  <option value="">Nothing, it stands on its own</option>
+                  {parents.map((t) => <option key={t.id} value={t.id}>{t.code} · {TYPE_META[t.type]?.label ?? 'Task'} · {t.title.length > 60 ? `${t.title.slice(0, 60)}…` : t.title}</option>)}
+                </select>
+              </div>
+            )}
+            <div>
+              <label className="mb-1 block text-body-sm font-medium text-ink" htmlFor="ct-sprint">Sprint</label>
+              <select id="ct-sprint" value={sprintId} onChange={(e) => setSprintId(e.target.value)} className={fieldCls}>
+                <option value="">{parentId ? 'The same as its parent' : 'Backlog (no sprint yet)'}</option>
+                {openSprints.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}{sp.state === 'ACTIVE' ? ' (running)' : ''}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
         <div>
           <span className="mb-1 block text-body-sm font-medium text-ink">Labels</span>
           <LabelPicker

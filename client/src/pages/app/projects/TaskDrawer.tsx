@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, ClipboardCheck, Copy, Download, History, Link2, MessageSquare, MessagesSquare, Paperclip, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
+import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, ClipboardCheck, Copy, Download, History, Link2, ListTree, MessageSquare, MessagesSquare, Paperclip, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
@@ -9,9 +9,10 @@ import { MentionBox, highlightMentions } from '../../../components/MentionBox'
 import { LabelPicker, PeoplePicker } from '../../../components/projects/Pickers'
 import { ReviewForm, ReviewItem } from '../../../components/projects/Reviews'
 import { TaskExtras } from '../../../components/projects/TaskExtras'
+import { POINT_CHOICES, PointsBadge, SubtaskProgress, TASK_TYPES, TYPE_META, TypeIcon, fmtPoints } from '../../../components/projects/agileUi'
 import { flagOn } from '../../../lib/flags'
 import { PRIORITIES, PRIORITY_META, PersonAvatar, PriorityGlyph, StatusIcon, fieldCls, fmtAgo, fmtBytes, fmtDateTime, fmtSpan, fromLocalInput, toLocalInput } from '../../../components/projects/pmUi'
-import { errMsg, projectsApi, type ActivityRow, type BoardColumn, type Label, type PmPriority, type ProjectMember, type TaskCard, type TaskDetail, type TaskPerms } from '../../../lib/projectsApi'
+import { errMsg, projectsApi, type ActivityRow, type BoardColumn, type Label, type PmPriority, type ProjectMember, type Sprint, type TaskCard, type TaskDetail, type TaskPerms, type TaskType } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
 import { copyText } from '../../../lib/workLogApi'
 
@@ -27,12 +28,15 @@ const propCls = 'h-8 cursor-pointer rounded-md border border-transparent bg-tran
  * saves on change; permissions come from the server so the UI matches exactly
  * what the API will accept.
  */
-export function TaskDrawer({ code, columns, members, labels, meId, onClose, onChanged, onDeleted, onLabelCreated }: {
+export function TaskDrawer({ code, columns, members, labels, meId, sprints: sprintsProp, tasks: tasksProp, onClose, onChanged, onDeleted, onLabelCreated }: {
   code: string
   columns: BoardColumn[]
   members: ProjectMember[]
   labels: Label[]
   meId: string
+  /** The project's sprints and tasks (to pick a sprint and a parent). Read from the project when not given. */
+  sprints?: Sprint[]
+  tasks?: TaskCard[]
   onClose: () => void
   onChanged: (card: TaskCard) => void
   onDeleted: (code: string) => void
@@ -54,15 +58,28 @@ export function TaskDrawer({ code, columns, members, labels, meId, onClose, onCh
   const [reviewOpen, setReviewOpen] = useState(false)
   const [extOpen, setExtOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [acc, setAcc] = useState('')
+  const [editingAcc, setEditingAcc] = useState(false)
+  const [newSub, setNewSub] = useState('')
+  const addingSub = useRef(false)
+  const [fetched, setFetched] = useState<{ key: string; sprints: Sprint[]; tasks: TaskCard[] } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
   const load = () =>
     projectsApi.task(code)
-      .then((r) => { setTask({ ...r.task, reviews: r.task.reviews ?? [], comments: r.task.comments ?? [], attachments: r.task.attachments ?? [], checklist: r.task.checklist ?? [] }); setPerms(r.perms); setTitle(r.task.title); setDesc(r.task.description ?? ''); setMissing(false) })
+      .then((r) => { setTask({ ...r.task, reviews: r.task.reviews ?? [], comments: r.task.comments ?? [], attachments: r.task.attachments ?? [], checklist: r.task.checklist ?? [] }); setPerms(r.perms); setTitle(r.task.title); setDesc(r.task.description ?? ''); setAcc(r.task.acceptance ?? ''); setMissing(false) })
       .catch(() => setMissing(true))
 
-  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setReviewOpen(false); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setReviewOpen(false); setEditingAcc(false); setNewSub(''); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened away from its board (My Tasks): read the project's sprints and tasks once, for the Sprint and Part of fields.
+  const agileKey = task?.agile ? task.projectKey : ''
+  useEffect(() => {
+    if (!agileKey || (sprintsProp && tasksProp) || fetched?.key === agileKey) return
+    let live = true
+    projectsApi.board(agileKey).then((b) => { if (live) setFetched({ key: agileKey, sprints: b.sprints, tasks: b.tasks }) }).catch(() => undefined)
+    return () => { live = false }
+  }, [agileKey, sprintsProp, tasksProp, fetched?.key])
   useEffect(() => { if (tab === 'activity') projectsApi.activity(code).then((r) => setActivity(r.activity)).catch(() => setActivity([])) }, [tab, code, task?.updatedAt])
   // Keep the latest onClose in a ref: the board re-renders every few seconds (live refresh),
   // and re-running a focus effect on each render pulled the cursor out of the comment box.
@@ -99,6 +116,24 @@ export function TaskDrawer({ code, columns, members, labels, meId, onClose, onCh
 
   const people = members.map((m) => ({ id: m.id, name: m.name }))
   const canEdit = !!perms?.canEdit
+  const sprints = sprintsProp ?? fetched?.sprints ?? []
+  const projectTasks = tasksProp ?? fetched?.tasks ?? []
+  const openTask = (c: string) => navigate(`?task=${encodeURIComponent(c)}`, { replace: true })
+  // A subtask of a subtask is the deepest level: nothing more can hang under it.
+  const deepest = !!(task?.parent && projectTasks.find((t) => t.id === task.parent!.id)?.parent)
+
+  async function addSubtask() {
+    const text = newSub.trim()
+    if (!text || !task || addingSub.current) return
+    addingSub.current = true
+    try {
+      const r = await projectsApi.createTask(task.projectKey, { title: text, parentId: task.id })
+      onChanged(r.task)
+      setNewSub('')
+      await load()
+      onChanged((await projectsApi.task(code)).task)
+    } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not add the subtask') }) } finally { addingSub.current = false }
+  }
   const status = task ? columns.find((c) => c.id === task.columnId) : null
 
   const body = (() => {
@@ -113,6 +148,22 @@ export function TaskDrawer({ code, columns, members, labels, meId, onClose, onCh
           <div className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.06] px-3 py-2 text-body-sm text-danger-ink">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
             <span><b>Overdue by {fmtSpan(overdueMs)}.</b> Due {fmtDateTime(task.dueAt!)}.{perms.canRequestExtension && !pendingExt ? ' Update the status or request an extension.' : ''}</span>
+          </div>
+        )}
+
+        {/* What it is, and what it is part of */}
+        {task.agile && (
+          <div className="-mb-4 flex flex-wrap items-center gap-2 text-body-sm text-ink-muted">
+            {task.parent && (
+              <>
+                <button type="button" onClick={() => openTask(task.parent!.code)} className="inline-flex max-w-[60%] items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-slate-100 hover:text-ink" title={`Open ${task.parent.code}`}>
+                  <TypeIcon type={task.parent.type} size={14} /><span className="font-mono text-[12px]">{task.parent.code}</span><span className="truncate">{task.parent.title}</span>
+                </button>
+                <span className="text-ink-faint">/</span>
+              </>
+            )}
+            <span className="inline-flex items-center gap-1.5"><TypeIcon type={task.type} size={14} /><span className="font-mono text-[12px]">{task.code}</span></span>
+            <PointsBadge points={task.points} />
           </div>
         )}
 
@@ -147,6 +198,59 @@ export function TaskDrawer({ code, columns, members, labels, meId, onClose, onCh
             <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">{linkify(task.description)}</p>
           ) : <p className="text-body-sm text-ink-muted">{canEdit ? 'No description yet. Click Edit to add one.' : 'No description.'}</p>}
         </section>
+
+        {/* Acceptance criteria */}
+        {task.agile && (task.acceptance || canEdit) && (
+          <section>
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className={secCls}><ClipboardCheck size={14} />Acceptance criteria</h3>
+              {canEdit && !editingAcc && <button type="button" onClick={() => setEditingAcc(true)} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-body-sm font-medium text-ink-muted hover:bg-slate-100 hover:text-ink"><Pencil size={13} /> {task.acceptance ? 'Edit' : 'Add'}</button>}
+            </div>
+            {editingAcc ? (
+              <div>
+                <textarea value={acc} onChange={(e) => setAcc(e.target.value)} rows={4} autoFocus maxLength={10000} placeholder="What must be true for it to count as done, one per line" className={cn(fieldCls, 'h-auto py-2')} />
+                <div className="mt-2 flex justify-end gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => { setAcc(task.acceptance ?? ''); setEditingAcc(false) }}>Cancel</Button>
+                  <Button size="sm" onClick={async () => { await patch({ acceptance: acc.trim() || null }); setEditingAcc(false) }}>Save</Button>
+                </div>
+              </div>
+            ) : task.acceptance ? (
+              <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">{linkify(task.acceptance)}</p>
+            ) : <p className="text-body-sm text-ink-muted">Nothing written yet.</p>}
+          </section>
+        )}
+
+        {/* Subtasks */}
+        {task.agile && (task.subtaskList.length > 0 || (canEdit && !deepest)) && (
+          <section>
+            <div className="mb-1.5 flex items-center gap-2">
+              <h3 className={secCls}><ListTree size={14} />{task.type === 'EPIC' ? 'In this epic' : 'Subtasks'}</h3>
+              <SubtaskProgress done={task.subtasks.done} total={task.subtasks.total} />
+            </div>
+            {task.subtaskList.length > 0 && (
+              <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+                {task.subtaskList.map((c) => (
+                  <li key={c.id}>
+                    <button type="button" onClick={() => openTask(c.code)} className="flex w-full items-center gap-2.5 bg-card px-3 py-2 text-left hover:bg-slate-50">
+                      <TypeIcon type={c.type} size={15} />
+                      <span className="shrink-0 font-mono text-[11.5px] text-ink-faint">{c.code}</span>
+                      <span className={cn('min-w-0 flex-1 truncate text-body-md text-ink', c.category === 'DONE' && 'text-ink-faint line-through')}>{c.title}</span>
+                      <PointsBadge points={c.points} />
+                      <span className="hidden shrink-0 -space-x-1.5 sm:flex">{c.assignees.slice(0, 3).map((a) => <PersonAvatar key={a.id} person={a} size={20} ring />)}</span>
+                      <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide', c.category === 'DONE' ? 'bg-success-muted text-success-ink' : c.category === 'TODO' ? 'bg-slate-100 text-ink-muted' : 'bg-blue-subtle text-blue-ink')}>{c.status}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canEdit && !deepest && (
+              <form className="mt-1.5 flex gap-2" onSubmit={(e) => { e.preventDefault(); void addSubtask() }}>
+                <input value={newSub} onChange={(e) => setNewSub(e.target.value)} maxLength={255} placeholder={task.type === 'EPIC' ? 'Add a task to this epic' : 'Add a subtask'} className={cn(fieldCls, 'h-8 text-body-sm')} />
+                <Button size="sm" variant="secondary" type="submit" aria-label="Add subtask"><Plus size={14} /></Button>
+              </form>
+            )}
+          </section>
+        )}
 
         {/* Checklist */}
         <section>
@@ -279,6 +383,45 @@ export function TaskDrawer({ code, columns, members, labels, meId, onClose, onCh
                 {columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </dd>
+            {task.agile && (
+              <>
+                <dt className={dtCls}>Type</dt>
+                <dd className="relative">
+                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"><TypeIcon type={task.type} size={14} /></span>
+                  <select value={task.type} disabled={!canEdit} onChange={(e) => patch({ type: e.target.value as TaskType })} className={cn(propCls, 'w-full pl-8')} aria-label="Type">
+                    {TASK_TYPES.map((t) => <option key={t} value={t} disabled={t === 'EPIC' && !!task.parent}>{TYPE_META[t].label}</option>)}
+                  </select>
+                </dd>
+                <dt className={dtCls}>Story points</dt>
+                <dd>
+                  <select value={task.points ?? ''} disabled={!canEdit} onChange={(e) => patch({ points: e.target.value === '' ? null : Number(e.target.value) })} className={cn(propCls, 'w-full tabular-nums')} aria-label="Story points">
+                    <option value="">Not sized</option>
+                    {[...new Set([...(task.points != null ? [task.points] : []), 0.5, ...POINT_CHOICES, 21])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{fmtPoints(n)}</option>)}
+                  </select>
+                </dd>
+                <dt className={dtCls}>Sprint</dt>
+                <dd>
+                  <select value={task.sprintId ?? ''} disabled={!perms.canMove} onChange={(e) => patch({ sprintId: e.target.value || null })} className={cn(propCls, 'w-full')} aria-label="Sprint">
+                    <option value="">Backlog (no sprint)</option>
+                    {task.sprint && task.sprint.state === 'DONE' && <option value={task.sprint.id} disabled>{task.sprint.name} (completed)</option>}
+                    {task.sprint && task.sprint.state !== 'DONE' && !sprints.some((sp) => sp.id === task.sprint!.id) && <option value={task.sprint.id}>{task.sprint.name}</option>}
+                    {sprints.filter((sp) => sp.state !== 'DONE').map((sp) => <option key={sp.id} value={sp.id}>{sp.name}{sp.state === 'ACTIVE' ? ' (running)' : ''}</option>)}
+                  </select>
+                </dd>
+                {task.type !== 'EPIC' && (
+                  <>
+                    <dt className={dtCls}>Part of</dt>
+                    <dd>
+                      <select value={task.parent?.id ?? ''} disabled={!canEdit} onChange={(e) => patch({ parentId: e.target.value || null })} className={cn(propCls, 'w-full')} aria-label="Part of (parent)">
+                        <option value="">Nothing</option>
+                        {task.parent && !projectTasks.some((t) => t.id === task.parent!.id) && <option value={task.parent.id}>{task.parent.code} · {task.parent.title}</option>}
+                        {projectTasks.filter((t) => t.id !== task.id && t.parent?.id !== task.id && !(t.parent && projectTasks.find((x) => x.id === t.parent!.id)?.parent) && (t.category !== 'DONE' || t.id === task.parent?.id)).map((t) => <option key={t.id} value={t.id}>{t.code} · {t.title.length > 48 ? `${t.title.slice(0, 48)}…` : t.title}</option>)}
+                      </select>
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
             <dt className={dtCls}>Assigned by</dt>
             <dd className="flex h-8 items-center gap-2 px-2.5 text-ink"><PersonAvatar person={task.createdBy} size={20} /><span className="truncate">{task.createdBy.name}</span> <span className="shrink-0 text-body-sm text-ink-faint">{fmtAgo(task.createdAt)}</span></dd>
             <dt className={dtCls}>Assigned to</dt>
@@ -454,6 +597,11 @@ const ACTION_TEXT: Record<string, string> = {
   extension_rejected: 'rejected the extension',
   became_overdue: 'Task became overdue',
   completed: 'completed the task',
+  type_changed: 'changed the type',
+  points_changed: 'changed the story points',
+  acceptance_changed: 'updated the acceptance criteria',
+  parent_changed: 'changed what it is part of',
+  sprint_changed: 'moved it',
   reopened: 'reopened the task',
   deleted: 'deleted the task',
 }
@@ -469,6 +617,10 @@ function ActivityList({ rows, people }: { rows: ActivityRow[] | null; columns: B
     if (r.action === 'due_changed') return m.to ? ` to ${fmtDateTime(String(m.to))}` : ' (removed)'
     if (r.action === 'priority_changed') return ` from ${String(m.from).toLowerCase()} to ${String(m.to).toLowerCase()}`
     if (r.action === 'title_changed') return ` to "${m.to}"`
+    if (r.action === 'type_changed') return ` from ${String(m.from).toLowerCase()} to ${String(m.to).toLowerCase()}`
+    if (r.action === 'points_changed') return m.to == null ? ' (cleared)' : ` to ${m.to}`
+    if (r.action === 'parent_changed') return m.to ? ` to ${m.to}` : ` (no longer part of ${m.from})`
+    if (r.action === 'sprint_changed') return `${m.carried ? ' (not finished when the sprint was completed)' : ''} from ${m.from ?? 'the backlog'} to ${m.to ?? 'the backlog'}`
     if (r.action === 'attachment_added' || r.action === 'attachment_removed') return ` ${m.name}`
     if (r.action === 'review_added') return m.verdict === 'APPROVED' ? ': approved' : m.verdict === 'CHANGES_REQUESTED' ? ': changes requested' : ''
     return ''

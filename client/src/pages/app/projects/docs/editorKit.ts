@@ -319,7 +319,7 @@ export function docExtensions(opts: { imageSrc: (imageId: string) => string; pla
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       link: { openOnClick: false, autolink: true, defaultProtocol: 'https', protocols: ['mailto', 'tel'], HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } },
-      dropcursor: { color: '#4F46E5', width: 2 },
+      dropcursor: { color: 'rgb(var(--primary))', width: 2 },
     }),
     TextStyle, Color, FontFamily, FontSize,
     Highlight.configure({ multicolor: true }),

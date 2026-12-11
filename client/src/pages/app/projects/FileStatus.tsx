@@ -15,11 +15,11 @@ import { cn } from '../../../lib/cn'
 
 export const STATUSES: { key: FileStatus; label: string; cls: string; dot: string }[] = [
   { key: 'DRAFT', label: 'Draft', cls: 'bg-slate-500/10 text-ink-muted', dot: 'bg-slate-400' },
-  { key: 'PENDING', label: 'Pending', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', dot: 'bg-amber-500' },
-  { key: 'IN_REVIEW', label: 'In review', cls: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300', dot: 'bg-indigo-500' },
-  { key: 'CHANGES', label: 'Changes needed', cls: 'bg-red-500/12 text-red-700 dark:text-red-300', dot: 'bg-red-500' },
-  { key: 'APPROVED', label: 'Approved', cls: 'bg-green-500/15 text-green-700 dark:text-green-300', dot: 'bg-green-500' },
-  { key: 'LIVE', label: 'Live', cls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300', dot: 'bg-teal-500' },
+  { key: 'PENDING', label: 'Pending', cls: 'bg-yellow-subtle text-yellow-ink', dot: 'bg-yellow-vivid' },
+  { key: 'IN_REVIEW', label: 'In review', cls: 'bg-blue-subtle text-blue-ink', dot: 'bg-blue-vivid' },
+  { key: 'CHANGES', label: 'Changes needed', cls: 'bg-red-subtle text-red-ink', dot: 'bg-red-vivid' },
+  { key: 'APPROVED', label: 'Approved', cls: 'bg-green-subtle text-green-ink', dot: 'bg-green-vivid' },
+  { key: 'LIVE', label: 'Live', cls: 'bg-teal-subtle text-teal-ink', dot: 'bg-teal-vivid' },
   { key: 'ARCHIVED', label: 'Archived', cls: 'bg-slate-500/10 text-ink-faint', dot: 'bg-slate-300' },
 ]
 const NEEDS_ADMIN = new Set<FileStatus>(['APPROVED', 'LIVE'])
@@ -27,13 +27,13 @@ export const statusOf = (k: FileStatus | null | undefined) => STATUSES.find((s) 
 
 export const CATEGORY_TONES: Record<string, { chip: string; dot: string }> = {
   slate: { chip: 'bg-slate-500/10 text-ink-muted', dot: 'bg-slate-400' },
-  indigo: { chip: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300', dot: 'bg-indigo-500' },
-  teal: { chip: 'bg-teal-500/12 text-teal-700 dark:text-teal-300', dot: 'bg-teal-500' },
-  green: { chip: 'bg-green-500/12 text-green-700 dark:text-green-300', dot: 'bg-green-500' },
-  amber: { chip: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', dot: 'bg-amber-500' },
-  red: { chip: 'bg-red-500/12 text-red-700 dark:text-red-300', dot: 'bg-red-500' },
-  pink: { chip: 'bg-pink-500/12 text-pink-700 dark:text-pink-300', dot: 'bg-pink-500' },
-  violet: { chip: 'bg-violet-500/12 text-violet-700 dark:text-violet-300', dot: 'bg-violet-500' },
+  indigo: { chip: 'bg-blue-subtle text-blue-ink', dot: 'bg-blue-vivid' },
+  teal: { chip: 'bg-teal-subtle text-teal-ink', dot: 'bg-teal-vivid' },
+  green: { chip: 'bg-green-subtle text-green-ink', dot: 'bg-green-vivid' },
+  amber: { chip: 'bg-yellow-subtle text-yellow-ink', dot: 'bg-yellow-vivid' },
+  red: { chip: 'bg-red-subtle text-red-ink', dot: 'bg-red-vivid' },
+  pink: { chip: 'bg-pink-subtle text-pink-ink', dot: 'bg-pink-vivid' },
+  violet: { chip: 'bg-purple-subtle text-purple-ink', dot: 'bg-purple-vivid' },
 }
 const tone = (c: string) => CATEGORY_TONES[c] ?? CATEGORY_TONES.slate
 

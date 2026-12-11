@@ -1,6 +1,8 @@
 import type { Request, Response } from 'express'
 import { randomBytes } from 'node:crypto'
 import jwt from 'jsonwebtoken'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { z } from 'zod'
 import type { PmFile, PmFileLink, PmFolder } from '@prisma/client'
 import { prisma } from '../lib/prisma'
@@ -11,7 +13,9 @@ import { isOn } from '../lib/flags'
 import { recordActivity } from '../lib/audit'
 import { hashPassword, verifyPassword } from '../lib/auth'
 import { runAsCompany } from '../lib/tenancy'
-import { PREVIEW_TYPES, extOf, loadTree, pathOf, shareCovering, type ShareRow, type Tree } from '../lib/pm/files'
+import { FILES_DIR, PREVIEW_TYPES, extOf, loadTree, pathOf, shareCovering, type ShareRow, type Tree } from '../lib/pm/files'
+import { cleanDoc, docImageIds } from '../lib/pm/docSchema'
+import { docPageHtml } from '../lib/pm/docHtml'
 import { anyAccess, mayLink, memberSees, sendStored, type Access } from './pmFilesController'
 
 /**
@@ -153,9 +157,10 @@ const publicFile = (token: string, f: PmFile) => {
   const ext = extOf(f.name)
   const url = `/api/shared-files/${token}/files/${f.id}`
   return {
-    id: f.id, kind: f.kind as 'FILE' | 'LINK', name: f.name, description: f.description, size: f.size, ext,
+    id: f.id, kind: f.kind as 'FILE' | 'LINK' | 'DOC', name: f.name, description: f.description, size: f.size, ext,
     url: f.kind === 'LINK' ? f.url : null, updatedAt: f.updatedAt.toISOString(),
-    downloadUrl: f.kind === 'FILE' ? url : null, previewUrl: f.kind === 'FILE' && PREVIEW_TYPES[ext] ? `${url}?inline=1` : null,
+    // A document written in Metriq opens as a read-only page, and downloads as that page.
+    downloadUrl: f.kind === 'FILE' || f.kind === 'DOC' ? url : null, previewUrl: f.kind === 'DOC' || (f.kind === 'FILE' && PREVIEW_TYPES[ext]) ? `${url}?inline=1` : null,
   }
 }
 
@@ -207,8 +212,48 @@ export async function publicDownload(req: Request, res: Response): Promise<void>
     if (!unlocked(req, o)) throw new HttpError(401, 'This link needs its password')
     const f = await prisma.pmFile.findFirst({ where: { id: req.params.fileId, projectId: o.link.projectId, deletedAt: null } })
     const allowed = !!f && (o.file ? f.id === o.file.id : !!f.folderId && opensFolder(o, f.folderId))
-    if (!f || !allowed || f.kind !== 'FILE' || !f.storedName) throw new HttpError(404, 'File not found')
+    if (!f || !allowed) throw new HttpError(404, 'File not found')
+    if (f.kind === 'DOC') { await sendDocPage(req, res, o, f); return }
+    if (f.kind !== 'FILE' || !f.storedName) throw new HttpError(404, 'File not found')
     await prisma.pmFileLink.update({ where: { id: o.link.id }, data: { downloads: { increment: 1 }, lastUsedAt: new Date() } })
     await sendStored(req, res, f.storedName, f.name)
   })
+}
+
+/** Pictures placed inside the page of a shared document: up to this much in all; the rest show as "[Picture]". */
+const MAX_PAGE_PICTURES = 20 * 1024 * 1024
+
+/**
+ * A document written in Metriq, as one read-only page (lib/pm/docHtml): its text as it stands now, with its pictures
+ * inside the page. The page has no script and the answer forbids any, so a document can never run code for a visitor.
+ */
+async function sendDocPage(req: Request, res: Response, o: Opened, f: PmFile): Promise<void> {
+  if (!(await isOn('project-docs', o.link.companyId))) throw new HttpError(404, 'File not found')
+  const doc = await prisma.pmDoc.findUnique({ where: { fileId: f.id }, select: { content: true } })
+  if (!doc) throw new HttpError(404, 'File not found')
+  const content = cleanDoc(doc.content)
+  const wanted = new Set(docImageIds(content))
+  const rows = wanted.size ? await prisma.pmDocImage.findMany({ where: { fileId: f.id, id: { in: [...wanted] } }, select: { id: true, storedName: true, mimeType: true, size: true } }) : []
+  const pictures = new Map<string, string>()
+  let total = 0
+  for (const r of rows) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(r.mimeType) || total + r.size > MAX_PAGE_PICTURES) continue
+    try {
+      const buf = await fs.readFile(path.join(FILES_DIR, path.basename(r.storedName)))
+      total += buf.length
+      pictures.set(r.id, `data:${r.mimeType};base64,${buf.toString('base64')}`)
+    } catch { /* the picture's file is missing: the page says "[Picture]" in its place */ }
+  }
+  const company = await prisma.company.findUnique({ where: { id: o.link.companyId }, select: { name: true } })
+  const html = docPageHtml(content, { title: f.name, from: company?.name ?? null, image: (id) => pictures.get(id) ?? null })
+  const inline = req.query.inline === '1'
+  if (!inline) await prisma.pmFileLink.update({ where: { id: o.link.id }, data: { downloads: { increment: 1 }, lastUsedAt: new Date() } })
+  const name = `${f.name.replace(/[^\w .()-]+/g, '_').slice(0, 120) || 'document'}.html`
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${name}"`)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-popups allow-popups-to-escape-sandbox")
+  res.send(html)
 }

@@ -37,7 +37,7 @@ const KIND: Partial<Record<DiffLine['kind'], string>> = { bullet: '•', number:
 
 function Line({ l }: { l: DiffLine }) {
   const heading = l.kind === 'heading' || l.kind === 'title' || l.kind === 'subtitle'
-  const tone = l.op === 'added' ? 'border-l-green-500 bg-green-500/10' : l.op === 'removed' ? 'border-l-red-500 bg-red-500/10' : l.op === 'changed' ? 'border-l-amber-500 bg-amber-500/5' : l.op === 'look' ? 'border-l-slate-400 bg-slate-100/60' : 'border-l-transparent'
+  const tone = l.op === 'added' ? 'border-l-green-500 bg-green-subtle' : l.op === 'removed' ? 'border-l-red-500 bg-red-subtle' : l.op === 'changed' ? 'border-l-amber-500 bg-yellow-subtle' : l.op === 'look' ? 'border-l-slate-400 bg-slate-100/60' : 'border-l-transparent'
   const mark = KIND[l.kind]
   return (
     <div className={cn('border-l-2 py-1 pl-2.5 pr-2 text-[13px] leading-relaxed text-ink', tone, heading && 'font-semibold', l.op === 'same' && 'text-ink-muted')} style={l.depth ? { marginLeft: l.depth * 14 } : undefined}>
@@ -83,8 +83,8 @@ export function ChangesPanel({ fileId, doc, seen, compare, onCompare, version }:
         </select>
         {diff && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-muted">
-            <span className="font-medium tabular-nums text-green-700 dark:text-green-400">+{diff.added} words</span>
-            <span className="font-medium tabular-nums text-red-700 dark:text-red-400">−{diff.removed} words</span>
+            <span className="font-medium tabular-nums text-green-ink">+{diff.added} words</span>
+            <span className="font-medium tabular-nums text-red-ink">−{diff.removed} words</span>
             <span className="tabular-nums">{diff.changes} {diff.changes === 1 ? 'place' : 'places'}</span>
             {diff.by.length > 0 && <span className="flex items-center gap-1">by {diff.by.slice(0, 3).map((p) => <span key={p.id} className="inline-flex items-center gap-1"><PersonAvatar person={p} size={16} />{p.name.split(' ')[0]}</span>)}{diff.by.length > 3 && ` +${diff.by.length - 3}`}</span>}
             <label className="ml-auto flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />Whole text</label>
@@ -152,15 +152,15 @@ export function HistoryPanel({ fileId, version, onCompare, onRestored }: { fileI
                 <p className="truncate text-body-sm text-ink-muted" title={fmtDateTime(r.savedAt)}>{r.author.name} · {fmtAgo(r.savedAt)}</p>
               </div>
               <span className="shrink-0 text-right text-[11.5px] tabular-nums text-ink-muted">
-                {r.added !== null && <><span className="text-green-700 dark:text-green-400">+{r.added}</span> <span className="text-red-700 dark:text-red-400">−{r.removed}</span><br /></>}
+                {r.added !== null && <><span className="text-green-ink">+{r.added}</span> <span className="text-red-ink">−{r.removed}</span><br /></>}
                 {r.words.toLocaleString()} words
               </span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {r.current && <Chip cls="bg-primary/10 text-primary-ink">Now</Chip>}
-              {r.live && <Chip cls="bg-teal-500/15 text-teal-700 dark:text-teal-300">Live</Chip>}
-              {r.approved && <Chip cls="bg-green-500/15 text-green-700 dark:text-green-300">Approved</Chip>}
-              {r.submitted && !r.approved && <Chip cls="bg-amber-500/15 text-amber-700 dark:text-amber-300">Sent for approval</Chip>}
+              {r.live && <Chip cls="bg-teal-subtle text-teal-ink">Live</Chip>}
+              {r.approved && <Chip cls="bg-green-subtle text-green-ink">Approved</Chip>}
+              {r.submitted && !r.approved && <Chip cls="bg-yellow-subtle text-yellow-ink">Sent for approval</Chip>}
               <span className="ml-auto flex items-center">
                 <Mini title="See this version" onClick={() => setPreview(r.number)}><Eye size={14} /></Mini>
                 {r.number > 0 && r.added !== null && <Mini title="What changed in this version" onClick={() => onCompare({ from: r.number - 1, to: r.number, label: `What changed in version ${r.number}` })}><GitCompareArrows size={14} /></Mini>}
@@ -264,7 +264,7 @@ export function CommentsPanel({ fileId, editor, version, onCount }: { fileId: st
         {shown.length === 0 && <Empty>{showDone ? 'No comments have been marked as done.' : 'No open comments. Select some words in the text and write one below.'}</Empty>}
         {shown.map((c) => (
           <article key={c.id} className="rounded-lg border border-line bg-card p-3">
-            {c.quote && <p className="mb-2 line-clamp-3 border-l-2 border-amber-400 bg-amber-500/10 px-2 py-1 text-[12.5px] italic text-ink-muted">{c.quote}</p>}
+            {c.quote && <p className="mb-2 line-clamp-3 border-l-2 border-yellow-ring bg-yellow-subtle px-2 py-1 text-[12.5px] italic text-ink-muted">{c.quote}</p>}
             <CommentBody c={c} onChanged={load} />
             {c.replies?.map((r) => <div key={r.id} className="ml-8"><CommentBody c={r} onChanged={load} reply /></div>)}
             {data.canComment && (
@@ -287,7 +287,7 @@ export function CommentsPanel({ fileId, editor, version, onCount }: { fileId: st
       </div>
       {data.canComment && !showDone && (
         <form onSubmit={(e) => { e.preventDefault(); void send(text) }} className="space-y-2 border-t border-line p-3">
-          {quote && <p className="flex items-start gap-2 border-l-2 border-amber-400 bg-amber-500/10 px-2 py-1 text-[12.5px] italic text-ink-muted"><span className="line-clamp-2 flex-1">{quote}</span><button type="button" onClick={() => setQuote('')} className="not-italic text-ink-faint hover:text-ink" aria-label="Remove the quote">×</button></p>}
+          {quote && <p className="flex items-start gap-2 border-l-2 border-yellow-ring bg-yellow-subtle px-2 py-1 text-[12.5px] italic text-ink-muted"><span className="line-clamp-2 flex-1">{quote}</span><button type="button" onClick={() => setQuote('')} className="not-italic text-ink-faint hover:text-ink" aria-label="Remove the quote">×</button></p>}
           <textarea value={text} onChange={(e) => setText(e.target.value)} onFocus={takeQuote} rows={2} maxLength={4000} placeholder="Write a comment. Select words in the text first to quote them." className={cn(fieldCls, 'h-auto resize-y py-2 text-[13px]')} />
           <Button size="sm" type="submit" disabled={!text.trim() || busy} leadingIcon={<MessageSquare size={13} />}>Comment</Button>
         </form>
@@ -335,7 +335,7 @@ export function DetailsPanel({ file, doc, categories, members, version, onFile, 
       <div className="grid grid-cols-[92px_1fr] items-center gap-x-3 gap-y-2.5 text-body-md">
         <span className="text-ink-muted">Status</span><span><StatusMenu file={file} onChanged={onFile} /></span>
         <span className="text-ink-muted">Handed to</span><span><HandOver file={file} members={members} onChanged={onFile} /></span>
-        {file.approvedBy && <><span className="text-ink-muted">Approved</span><span className="flex items-center gap-1.5 text-ink"><CheckCircle2 size={14} className="text-green-600" /><ApprovedBy file={file} /></span></>}
+        {file.approvedBy && <><span className="text-ink-muted">Approved</span><span className="flex items-center gap-1.5 text-ink"><CheckCircle2 size={14} className="text-green-ink" /><ApprovedBy file={file} /></span></>}
         <span className="text-ink-muted">Section</span>
         <select aria-label="Section" disabled={!can} value={file.category?.id ?? ''} onChange={async (e) => { try { onFile((await projectsApi.updateFile(file.id, { categoryId: e.target.value || null })).file) } catch (err) { addToast({ type: 'error', message: errMsg(err) }) } }} className={cn(fieldCls, 'h-8 text-[13px]')}>
           <option value="">No section</option>

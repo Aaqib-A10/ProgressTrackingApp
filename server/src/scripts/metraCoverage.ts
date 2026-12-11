@@ -48,6 +48,7 @@ const OWN_TOOL: Record<string, string> = {
   '/api/projects/:key': 'list_projects',
   '/api/projects/:key/board': 'list_project_tickets',
   '/api/projects/:key/members': 'list_project_members',
+  '/api/projects/:key/sprints': 'list_project_tickets (it lists the sprints of a project that plans in sprints, and filters by one)',
   '/api/chat/search': 'search (chat messages are in the search index, by conversation and day)',
   '/api/chat/conversations/:id': 'search (chat messages are in the search index)',
   '/api/chat/conversations/:id/messages': 'search (chat messages are in the search index)',
