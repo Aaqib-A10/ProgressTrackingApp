@@ -592,7 +592,7 @@ export const SOCIAL_NUMBERS: Entry[] = [
     about: 'Which social accounts are connected to their network, so that Metriq reads their followers and post numbers by itself and can post to them: per account its project, network, whether it is connected, when it was last read, what went wrong at the last read, and its followers; which networks Metriq can connect to on this server, and the sign-ins the person may use (never a key or a password).',
     says: ['connected accounts', 'is it connected', 'instagram connected', 'facebook connected', 'linkedin connected', 'youtube connected', 'account connected', 'accounts connected', 'socials connected', 'connect instagram', 'connect facebook', 'connect linkedin', 'connect youtube', 'which accounts are connected', 'not connected', 'last synced', 'last read', 'sync error', 'why are the numbers not updating', 'reconnect', 'auto posting', 'can metriq post', 'connect nahi', 'account connect'],
     who: inSocial, takes: ['item'],
-    blocks: ['social-projects'], apis: ['/api/social/analytics', '/api/social/connect/setup', '/api/social/projects'], models: ['SocialConnection'],
+    blocks: ['social-projects'], apis: ['/api/social/analytics', '/api/social/connect/setup', '/api/social/projects'], models: ['SocialConnection', 'SocialNetApp'],
     async load(ctx, a): Promise<Loaded | { error: string }> {
       const got = await analyticsOf(ctx, {})
       if ('error' in got) return { error: got.error }
@@ -605,7 +605,7 @@ export const SOCIAL_NUMBERS: Entry[] = [
       const all: Row[] = got.o.accounts.map((x) => ({
         account: account(x), project: x.project.name, network: net(x.platform),
         connected: x.connected ? 'Yes' : 'No', readBy: x.connected ? 'Metriq' : 'typed by the team', lastRead: x.syncedAt, problem: x.syncError ?? '',
-        canConnect: x.connected ? '' : x.connectable ? 'Yes' : s.body.networks.some((n) => n.platforms.includes(x.platform)) ? 'Not yet: the server has no keys for this network' : 'No: Metriq does not connect to this network, its numbers are typed',
+        canConnect: x.connected ? '' : x.connectable ? 'Yes' : s.body.networks.some((n) => n.platforms.includes(x.platform)) ? 'Not yet: the app keys of this network are not entered' : 'No: Metriq does not connect to this network, its numbers are typed',
         followers: x.growth.latest?.followers ?? null,
       }))
       const inProject = p.project ? all.filter((r) => r.project === p.project!.name) : all
@@ -617,7 +617,7 @@ export const SOCIAL_NUMBERS: Entry[] = [
       return {
         rows,
         head: [
-          !s.body.on ? 'Connecting accounts is switched off for this company: every count is typed.' : `Metriq can connect to: ${ready.join(', ') || 'no network yet'}${waiting.length ? `. Built in but not set up on this server yet: ${waiting.join(', ')}` : ''}. X, TikTok, Reddit and Google Business are not connected: their numbers are typed and their posts are put out by a person.`,
+          !s.body.on ? 'Connecting accounts is switched off for this company: every count is typed.' : `Metriq can connect to: ${ready.join(', ') || 'no network yet'}${waiting.length ? `. Not set up yet: ${waiting.join(', ')} (whoever runs a social project enters the network's app keys in the project's Settings, Accounts, "Set up")` : ''}. X, TikTok, Reddit and Google Business are not connected: their numbers are typed and their posts are put out by a person.`,
           s.body.on ? `Posting from Metriq is ${s.body.publish ? 'on: a scheduled post goes out by itself to the connected accounts set to "Metriq posts it"' : 'switched off for this company: a person posts and marks the post published'}.` : '',
           `${rows.filter((r) => r.connected === 'Yes').length} of ${rows.length} account${rows.length === 1 ? '' : 's'} ${p.project ? `of ${p.project.name} ` : ''}connected. A connected account is read about every 6 hours${got.o.readAt ? `; the last read of any of them was ${at(got.o.readAt)}` : ''}.`,
           s.body.connections.length ? `Sign-ins ${ctx.me.name} may use: ${s.body.connections.map((c) => `${c.label} "${c.name}" (${c.status === 'OK' ? 'working' : `needs a new sign-in: ${c.error ?? ''}`}, ${c.accounts} account${c.accounts === 1 ? '' : 's'}${c.by ? `, signed in by ${who(c.by)}` : ''})`).join('; ')}.` : '',

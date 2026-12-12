@@ -23,6 +23,8 @@ socialRouter.use(requireAuth)
 // Accounts connected to their network, and what Metriq reads from them
 socialRouter.get('/connect/setup', h(C.setup))
 socialRouter.post('/projects/:slug/connect/:network', h(C.start))
+socialRouter.put('/projects/:slug/connect/:network/app', h(C.setApp))
+socialRouter.delete('/projects/:slug/connect/:network/app', h(C.removeApp))
 socialRouter.get('/connections/:id/accounts', h(C.connectionAccounts))
 socialRouter.delete('/connections/:id', h(C.removeConnection))
 socialRouter.post('/projects/:slug/link', h(C.link))

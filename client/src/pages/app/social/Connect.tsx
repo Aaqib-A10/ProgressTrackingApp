@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { AlertTriangle, CheckCircle2, Link2, Plug, Plus, RefreshCw, Unplug } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, Copy, ExternalLink, KeyRound, Link2, Plug, Plus, RefreshCw, Unplug } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Card } from '../../../components/ui/Card'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
-import { PLATFORMS, socialApi, type Account, type ConnectSetup, type NetPage, type Project, type SyncResult } from '../../../lib/socialApi'
+import { PLATFORMS, socialApi, type Account, type ConnectNetwork, type ConnectSetup, type NetPage, type Project, type SyncResult } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
 import { Chip, NetworkMark, fieldBare, networkLabel, num } from './socialUi'
 
@@ -17,6 +17,10 @@ import { Chip, NetworkMark, fieldBare, networkLabel, num } from './socialUi'
  * LinkedIn, YouTube), the person picks which page is this account, and from then on Metriq reads its
  * followers and posts by itself and can post to it. The networks Metriq does not sign in to (X,
  * TikTok, Reddit, Google Business) keep typed counts. No key is ever shown here.
+ *
+ * A network can be signed in to once the keys of its developer app are there. Whoever runs the project
+ * enters them here ("Set up"), once for the whole company; the secret is sealed on the server and never
+ * comes back to a screen.
  */
 
 type Reload = () => Promise<void>
@@ -32,6 +36,7 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
   const [params, setParams] = useSearchParams()
   const [setup, setSetup] = useState<ConnectSetup | null>(null)
   const [pages, setPages] = useState<{ connectionId: string; forAccount?: string } | null>(null)
+  const [keysFor, setKeysFor] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [platform, setPlatform] = useState<string>('INSTAGRAM')
   const [handle, setHandle] = useState('')
@@ -80,7 +85,7 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
 
   const nets = setup?.networks ?? []
   const signedIn = setup?.connections ?? []
-  const notReady = nets.filter((n) => !n.ready)
+  const keysOf = keysFor ? nets.find((n) => n.key === keysFor) : undefined
 
   return (
     <Card title="Accounts" subtitle="Where this project posts. Connect an account and Metriq reads its followers and posts by itself, and can post to it." className="xl:col-span-2">
@@ -116,12 +121,13 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
                 ) : !setup ? (setupFailed ? <span className="text-ink-muted">Could not be checked. <button type="button" onClick={() => void loadSetup()} className="font-medium text-primary-ink hover:underline">Try again</button></span> : <span className="text-ink-faint">…</span>)
                   : !setup.on ? <span className="text-ink-muted">Counts are typed</span>
                   : !l.network ? <span className="text-ink-muted" title="Metriq does not sign in to this network">Counts are typed · posted by hand</span>
-                  : !l.network.ready ? <span className="text-ink-muted">Counts are typed: {l.network.label} cannot be connected on this server yet</span>
+                  : !l.network.ready ? <span className="text-ink-muted">Counts are typed: {l.network.label} is not set up yet</span>
                   : <span className="text-ink-muted">Not connected: counts are typed</span>}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {live && setup?.on && l.connected && !l.reconnect && <Button size="sm" variant="ghost" leadingIcon={<RefreshCw size={13} className={busy === `sync:${a.id}` ? 'animate-spin' : undefined} />} disabled={busy === `sync:${a.id}`} onClick={() => void act(`sync:${a.id}`, async () => { const r = (await socialApi.syncAccount(a.id)).read; if (!r.ok) throw new Error(r.error ?? 'It could not be read'); return readSays(r) })}>Read now</Button>}
                 {live && setup?.on && l.network?.ready && (!l.connected || l.reconnect) && a.status !== 'ARCHIVED' && <Button size="sm" leadingIcon={<Plug size={13} />} disabled={busy === `in:${l.network.key}`} onClick={() => connect(a)}>{l.reconnect ? 'Sign in again' : 'Connect'}</Button>}
+                {live && setup?.on && l.network && !l.network.ready && !l.connected && a.status !== 'ARCHIVED' && <Button size="sm" variant="secondary" leadingIcon={<KeyRound size={13} />} onClick={() => setKeysFor(l.network!.key)}>Set up</Button>}
                 {live && l.connected && <Button size="sm" variant="ghost" leadingIcon={<Unplug size={13} />} disabled={busy === `off:${a.id}`} onClick={() => { if (window.confirm(`Disconnect ${name}? Metriq stops reading and posting to it. Its counts and posts are kept.`)) void act(`off:${a.id}`, async () => { await socialApi.unlinkAccount(a.id); return `${name} disconnected` }) }}>Disconnect</Button>}
                 {live ? (
                   <select value={a.status} onChange={(e) => { const status = e.target.value as 'ACTIVE' | 'PAUSED' | 'ARCHIVED'; if (status === 'ARCHIVED' && l.connected && !window.confirm(`${name} is connected. "Not used any more" also disconnects it.`)) return; void act(`st:${a.id}`, async () => { await socialApi.updateAccount(a.id, { status }) }) }} aria-label={`Status of ${name}`} className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}>
@@ -168,27 +174,165 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
         </div>
       )}
 
-      {setup?.on && notReady.length > 0 && (
-        <div className="mt-4 border-t border-line pt-3 text-body-sm text-ink-muted">
-          <p><b className="font-medium text-ink">Cannot be connected on this server yet:</b> {notReady.map((n) => n.label).join(', ')}. Until then their counts are typed and their posts are put out by hand.</p>
-          {notReady.some((n) => n.env) && (
-            <details className="mt-1.5">
-              <summary className="cursor-pointer text-primary-ink hover:underline">What the server needs (for whoever runs Metriq)</summary>
-              <ul className="mt-1.5 space-y-1.5">
-                {notReady.filter((n) => n.env).map((n) => (
-                  <li key={n.key}>
-                    <b className="font-medium text-ink">{n.label}:</b> the lines {n.env!.map((name, i) => <span key={name}>{i > 0 && ' and '}<code className={code}>{name}</code></span>)} in the server&apos;s .env, and this address as the redirect address of the network&apos;s developer app: <code className={cn(code, 'break-all')}>{n.redirect}</code>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+      {setup?.on && nets.length > 0 && (
+        <div className="mt-4 border-t border-line pt-3">
+          <p className="mb-1.5 text-body-sm font-medium text-ink">Networks Metriq signs in to</p>
+          <div className="space-y-1.5">
+            {nets.map((n) => (
+              <div key={n.key} className="flex flex-wrap items-center gap-2 text-body-sm">
+                <Chip tone={n.ready ? 'success' : 'neutral'}>{n.label}</Chip>
+                <span className="min-w-0 text-ink-muted">
+                  {n.keys === 'COMPANY' ? `Set up with your company's own app${n.app ? ` · keys entered by ${n.app.by.name}` : ''}`
+                    : n.keys === 'SERVER' ? 'Set up'
+                    : 'Not set up yet: its counts are typed and its posts are put out by hand'}
+                </span>
+                <span className="ml-auto flex items-center gap-1">
+                  {live && !n.ready && <Button size="sm" leadingIcon={<KeyRound size={13} />} onClick={() => setKeysFor(n.key)}>Set up</Button>}
+                  {live && n.keys === 'COMPANY' && n.app?.canChange && <Button size="sm" variant="ghost" leadingIcon={<KeyRound size={13} />} onClick={() => setKeysFor(n.key)}>App keys</Button>}
+                </span>
+              </div>
+            ))}
+          </div>
+          {!live && can && nets.some((n) => !n.ready) && <p className="mt-1.5 text-[11.5px] text-ink-muted">A network is set up from a project that is not archived.</p>}
+          {!can && nets.some((n) => !n.ready) && <p className="mt-1.5 text-[11.5px] text-ink-muted">Whoever runs this project sets a network up, once for the whole company.</p>}
         </div>
       )}
       {setup && !setup.on && <p className="mt-3 text-body-sm text-ink-muted">Connecting accounts is switched off for this company: counts are typed in Growth.</p>}
 
       {pages && <PagesDialog project={project} connectionId={pages.connectionId} forAccount={pages.forAccount} onClose={() => setPages(null)} onLinked={async () => { await onReload(); await loadSetup() }} />}
+      {keysOf && <KeysDialog project={project} net={keysOf} onClose={() => setKeysFor(null)} onSaved={async () => { await onReload(); await loadSetup() }} />}
     </Card>
+  )
+}
+
+/** What to do at each network before its keys can be entered here. */
+const SETUP: Record<string, { site: string; href: string; steps: string[]; after?: string }> = {
+  META: {
+    site: 'developers.facebook.com', href: 'https://developers.facebook.com/apps/',
+    steps: [
+      'Under My Apps press Create app and pick the type Business.',
+      'Add the product "Facebook Login for Business" (or "Facebook Login") and the product "Instagram".',
+      'In the settings of the login product, paste the address below under "Valid OAuth Redirect URIs".',
+      'With "Facebook Login for Business": under Configurations make one for a "User access token" with the permissions listed below, and copy its Configuration ID.',
+      'Under App roles, add every person who will sign in. Until Meta has reviewed the app, only they can.',
+      'Copy the App ID and the App secret from App settings, Basic.',
+    ],
+    after: 'The Instagram account has to be a professional account tied to a Facebook Page, and whoever signs in needs full control of that Page.',
+  },
+  LINKEDIN: {
+    site: 'linkedin.com/developers', href: 'https://www.linkedin.com/developers/apps',
+    steps: [
+      'Press Create app and tie it to your company page. An admin of the page verifies it.',
+      'On the Products tab ask for "Community Management API". LinkedIn reviews it, which takes days to weeks.',
+      'On the Auth tab, paste the address below under "Authorized redirect URLs for your app".',
+      'Copy the Client ID and the Primary Client Secret from the Auth tab.',
+    ],
+    after: 'Signing in works once LinkedIn has approved the product. Whoever signs in has to be an admin of the page.',
+  },
+  YOUTUBE: {
+    site: 'console.cloud.google.com', href: 'https://console.cloud.google.com/apis/credentials',
+    steps: [
+      'Make a project and switch on "YouTube Data API v3" in its library.',
+      'Set up the OAuth consent screen: External, with the permissions listed below, and published. Left in Testing, a sign-in ends after 7 days.',
+      'Under Credentials make an "OAuth client ID" of type Web application and paste the address below under "Authorized redirect URIs".',
+      'Copy the Client ID and the Client secret.',
+    ],
+    after: 'Until Google has audited the project, a video uploaded through it stays private on YouTube.',
+  },
+}
+
+/** The keys of a network's developer app: entered once for the whole company by whoever runs a project. */
+function KeysDialog({ project, net, onClose, onSaved }: { project: Project; net: ConnectNetwork; onClose: () => void; onSaved: Reload }) {
+  const { addToast } = useToast()
+  const have = net.app
+  const how = SETUP[net.key]
+  const [appId, setAppId] = useState(have?.id ?? '')
+  const [secret, setSecret] = useState('')
+  const [configId, setConfigId] = useState(have?.configId ?? '')
+  const [busy, setBusy] = useState<'save' | 'out' | null>(null)
+  const [copied, setCopied] = useState(false)
+  // The secret that is kept stays when the app is the same one; another app needs its own.
+  const needSecret = !have || appId.trim() !== have.id
+  const ok = !!appId.trim() && (!needSecret || !!secret.trim())
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(net.redirect); setCopied(true); window.setTimeout(() => setCopied(false), 2000) } catch { addToast({ type: 'info', message: 'Select the address and copy it by hand' }) }
+  }
+  const save = async () => {
+    if (!ok || busy) return
+    setBusy('save')
+    try {
+      const r = await socialApi.setNetworkApp(project.slug, net.key, { appId: appId.trim(), secret: secret.trim() || null, ...(net.key === 'META' ? { configId: configId.trim() || null } : {}) })
+      await onSaved()
+      addToast({ type: 'success', message: `${net.label} is set up${r.checked ? ` and ${net.label} knows these keys` : ''}. Press Connect to sign in.` })
+      onClose()
+    } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusy(null) }
+  }
+  const takeOut = async () => {
+    if (busy || !window.confirm(`Take your company's ${net.label} app keys out? Until keys are entered again, a ${net.label} account can be connected only if the server has keys of its own.`)) return
+    setBusy('out')
+    try {
+      const r = await socialApi.removeNetworkApp(project.slug, net.key)
+      await onSaved()
+      addToast({ type: 'success', message: r.ready ? `Your own ${net.label} keys are out. The server's keys are used again.` : `The ${net.label} keys are out` })
+      onClose()
+    } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusy(null) }
+  }
+  const label = 'mb-1 block text-body-sm font-semibold text-ink'
+
+  return (
+    <Modal open onClose={onClose} size="lg" title={have ? `App keys of ${net.label}` : `Set up ${net.label}`}
+      footer={<>
+        {have && <Button variant="ghost" className="mr-auto" disabled={!!busy} onClick={() => void takeOut()}>{busy === 'out' ? 'Taking out…' : 'Take the keys out'}</Button>}
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button disabled={!ok || !!busy} onClick={() => void save()}>{busy === 'save' ? (net.key === 'META' && secret.trim() ? 'Asking Meta…' : 'Saving…') : have ? 'Save' : 'Set up'}</Button>
+      </>}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save() }} autoComplete="off">
+        <p className="text-body-md text-ink-muted">{net.label} lets Metriq sign people in only through a developer app of your own, made at {net.label}. It is made once; its two keys go in here, and from then on Connect works for {net.label} in every project of your company.</p>
+
+        {how && (
+          <div>
+            <p className={label}>At {net.label}</p>
+            <ol className="list-decimal space-y-1 pl-5 text-body-sm text-ink">
+              <li>Open <a href={how.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline">{how.site}<ExternalLink size={12} /></a> and sign in.</li>
+              {how.steps.map((s) => <li key={s}>{s}</li>)}
+            </ol>
+            {how.after && <p className="mt-1.5 text-[11.5px] text-ink-muted">{how.after}</p>}
+          </div>
+        )}
+
+        <div>
+          <p className={label}>The address to paste there</p>
+          <div className="flex items-center gap-2">
+            <code className={cn(code, 'min-w-0 flex-1 select-all break-all px-2 py-1.5')}>{net.redirect}</code>
+            <Button type="button" size="sm" variant="secondary" leadingIcon={copied ? <Check size={13} /> : <Copy size={13} />} onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</Button>
+          </div>
+          <details className="mt-1.5 text-body-sm text-ink-muted">
+            <summary className="cursor-pointer text-primary-ink hover:underline">The permissions Metriq asks for</summary>
+            <p className="mt-1.5 flex flex-wrap gap-1">{net.scopes.map((s) => <code key={s} className={code}>{s}</code>)}</p>
+          </details>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className={label}>{net.names.id}</span>
+            <input value={appId} onChange={(e) => setAppId(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false} className={fieldCls} />
+          </label>
+          <label className="block">
+            <span className={label}>{net.names.secret}</span>
+            <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} maxLength={500} autoComplete="new-password" spellCheck={false} placeholder={needSecret ? '' : 'Kept as it is'} className={fieldCls} />
+          </label>
+          {net.key === 'META' && (
+            <label className="block sm:col-span-2">
+              <span className={label}>Configuration ID <span className="font-normal text-ink-muted">· only with &quot;Facebook Login for Business&quot;</span></span>
+              <input value={configId} onChange={(e) => setConfigId(e.target.value)} maxLength={60} inputMode="numeric" autoComplete="off" spellCheck={false} placeholder="Leave empty with the classic Facebook Login" className={fieldCls} />
+            </label>
+          )}
+        </div>
+        <p className="text-[11.5px] text-ink-muted">The secret is sealed when you save. It is never shown again, to you or to anyone else{have ? `; these keys were entered by ${have.by.name}` : ''}.{net.env ? ` For every company on this server at once, the same two keys can go in the server's .env as ${net.env.join(' and ')}.` : ''}</p>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
   )
 }
 

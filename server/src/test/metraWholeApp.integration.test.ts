@@ -250,7 +250,7 @@ describe('Metra reads the rest of the app as the person', () => {
     for (const k of netKeys) delete process.env[k]
     const links = await read(w.leadgenLead, 'social.connections').finally(() => netKeys.forEach((k, i) => { if (kept[i] !== undefined) process.env[k] = kept[i] }))
     expect(links).toContain('0 of 2 accounts connected')
-    expect(links).toContain('Built in but not set up on this server yet: Facebook and Instagram, LinkedIn, YouTube')
+    expect(links).toContain('Not set up yet: Facebook and Instagram, LinkedIn, YouTube')
     expect(links).toContain('Instagram @metracheck | METRA-CHECK Social | Instagram | No | typed by the team')
     expect(links).not.toMatch(/tokenBox|access_token|secret/i)
 

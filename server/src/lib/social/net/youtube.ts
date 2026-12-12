@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { call, NetError, said, type CallInit, type NetAnswer, type NetBody, reads } from './http'
-import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPost, type NetSignIn, type PublishJob, type PublishResult } from './types'
+import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPost, type NetApp, type NetSignIn, type PublishJob, type PublishResult } from './types'
 
 /**
  * YouTube channels, through the YouTube Data API v3.
@@ -11,12 +11,14 @@ import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPo
  * long-lived one Google gives once (so the consent screen is always asked for). While the Google Cloud
  * project's sign-in screen is in "Testing", Google ends the long-lived key after 7 days: publish the screen.
  *
- * Needs in the server's .env: YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET (a Google OAuth web client with the
- * YouTube Data API v3 switched on).
+ * The app keys (a Google OAuth web client with the YouTube Data API v3 switched on) come from the company
+ * (typed in Metriq, lib/social/apps.ts) or from the server's .env: YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET.
  */
 
-const clientId = () => process.env.YOUTUBE_CLIENT_ID || ''
-const clientSecret = () => process.env.YOUTUBE_CLIENT_SECRET || ''
+const serverApp = (): NetApp | null => {
+  const id = (process.env.YOUTUBE_CLIENT_ID || '').trim(), secret = (process.env.YOUTUBE_CLIENT_SECRET || '').trim()
+  return id && secret ? { id, secret } : null
+}
 const api = (path: string) => `https://www.googleapis.com/youtube/v3/${path}`
 export const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly']
 
@@ -41,8 +43,8 @@ async function yt(url: string, token: string, init: CallInit = {}): Promise<NetA
   return a
 }
 
-function authUrl(state: string, redirectUri: string): string {
-  const q = new URLSearchParams({ client_id: clientId(), redirect_uri: redirectUri, response_type: 'code', scope: YOUTUBE_SCOPES.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state })
+function authUrl(app: NetApp, state: string, redirectUri: string): string {
+  const q = new URLSearchParams({ client_id: app.id, redirect_uri: redirectUri, response_type: 'code', scope: YOUTUBE_SCOPES.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state })
   return `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`
 }
 
@@ -51,8 +53,8 @@ async function channels(token: string): Promise<Obj[]> {
   return (a.json?.items as Obj[] | undefined) ?? []
 }
 
-async function signIn(code: string, redirectUri: string): Promise<NetSignIn> {
-  const a = await call('https://oauth2.googleapis.com/token', { form: { grant_type: 'authorization_code', code, client_id: clientId(), client_secret: clientSecret(), redirect_uri: redirectUri } })
+async function signIn(app: NetApp, code: string, redirectUri: string): Promise<NetSignIn> {
+  const a = await call('https://oauth2.googleapis.com/token', { form: { grant_type: 'authorization_code', code, client_id: app.id, client_secret: app.secret, redirect_uri: redirectUri } })
   if (!a.ok || !a.json?.access_token) throw googleError(a)
   const token = String(a.json.access_token)
   const seconds = num(a.json.expires_in) ?? 3600
@@ -62,8 +64,11 @@ async function signIn(code: string, redirectUri: string): Promise<NetSignIn> {
   return { token, refresh: String(a.json.refresh_token), expiresAt: new Date(Date.now() + seconds * 1000), scopes: a.json.scope ? String(a.json.scope) : null, userId: String(mine[0].id), userName: String(mine[0].snippet?.title ?? 'YouTube channel') }
 }
 
-async function renew(refresh: string): Promise<{ token: string; refresh: string | null; expiresAt: Date | null }> {
-  const a = await call('https://oauth2.googleapis.com/token', { form: { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId(), client_secret: clientSecret() } })
+async function renew(app: NetApp, refresh: string): Promise<{ token: string; refresh: string | null; expiresAt: Date | null }> {
+  const a = await call('https://oauth2.googleapis.com/token', { form: { grant_type: 'refresh_token', refresh_token: refresh, client_id: app.id, client_secret: app.secret } })
+  // It is the app's keys Google refuses, not the person's sign-in: signing in again would not help, the right
+  // secret does, and the sign-in works again by itself once it is entered.
+  if (a.json?.error === 'invalid_client' || a.json?.error === 'unauthorized_client') throw new NetError('Google does not take the app keys Metriq has for YouTube (the client secret is wrong, or was made again at Google): enter them again under Accounts, App keys', { status: a.status, code: 'invalid_client' })
   if (!a.ok || !a.json?.access_token) throw googleError(a)
   return { token: String(a.json.access_token), refresh, expiresAt: new Date(Date.now() + (num(a.json.expires_in) ?? 3600) * 1000) }
 }
@@ -155,7 +160,11 @@ export const youtube: Net = {
   label: 'YouTube',
   platforms: ['YOUTUBE'],
   env: ['YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET'],
-  ready: () => !!clientId() && !!clientSecret(),
+  serverApp,
+  keyNames: { id: 'Client ID', secret: 'Client secret' },
+  idShape: /^[A-Za-z0-9_.-]{6,200}\.apps\.googleusercontent\.com$/,
+  idWords: 'A Google Client ID ends with .apps.googleusercontent.com: copy it from the OAuth client in Google Cloud',
+  scopes: YOUTUBE_SCOPES,
   authUrl,
   signIn,
   renew,

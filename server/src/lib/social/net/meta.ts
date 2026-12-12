@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import type { ProfilePlatform } from '@prisma/client'
 import { call, NetError, said, sleep, type CallInit, type NetAnswer } from './http'
-import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPost, type NetSignIn, type PublishJob, type PublishMedia, type PublishResult } from './types'
+import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPost, type NetApp, type NetSignIn, type PublishJob, type PublishMedia, type PublishResult } from './types'
 
 /**
  * Facebook Pages and Instagram professional accounts, through Meta's Graph API.
@@ -10,13 +10,17 @@ import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPo
  * tied to and is used with that Page's key. A Page's key does not run out while the person stays an admin.
  * Media is never sent as bytes: Meta fetches it from an address of Metriq (PublishMedia.url).
  *
- * Needs in the server's .env: META_APP_ID, META_APP_SECRET. META_GRAPH_VERSION changes the version (v27.0).
+ * The app keys come from the company (typed in Metriq, lib/social/apps.ts) or from the server's .env:
+ * META_APP_ID, META_APP_SECRET, and META_LOGIN_CONFIG_ID for an app that signs in with a "Facebook Login for
+ * Business" configuration. META_GRAPH_VERSION changes the version (v27.0).
  */
 
 const version = () => process.env.META_GRAPH_VERSION || 'v27.0'
 const graph = (path: string) => `https://graph.facebook.com/${version()}/${path.replace(/^\//, '')}`
-const appId = () => process.env.META_APP_ID || ''
-const appSecret = () => process.env.META_APP_SECRET || ''
+const serverApp = (): NetApp | null => {
+  const id = (process.env.META_APP_ID || '').trim(), secret = (process.env.META_APP_SECRET || '').trim()
+  return id && secret ? { id, secret, configId: (process.env.META_LOGIN_CONFIG_ID || '').trim() || null } : null
+}
 
 export const META_SCOPES = [
   'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'pages_manage_engagement', 'pages_read_user_content', 'read_insights',
@@ -72,16 +76,29 @@ const insight = (rows: Obj[] | undefined, name: string): number | null => {
 
 // ---------- sign in ----------
 
-function authUrl(state: string, redirectUri: string): string {
-  const q = new URLSearchParams({ client_id: appId(), redirect_uri: redirectUri, state, response_type: 'code', scope: META_SCOPES.join(',') })
+function authUrl(app: NetApp, state: string, redirectUri: string): string {
+  // An app with "Facebook Login for Business" signs in with a configuration, which holds the permissions and
+  // takes no list of them; the classic "Facebook Login" takes the list.
+  const asks: Record<string, string> = app.configId ? { config_id: app.configId, override_default_response_type: 'true' } : { scope: META_SCOPES.join(',') }
+  const q = new URLSearchParams({ client_id: app.id, redirect_uri: redirectUri, state, response_type: 'code', ...asks })
   return `https://www.facebook.com/${version()}/dialog/oauth?${q.toString()}`
 }
 
-async function signIn(code: string, redirectUri: string): Promise<NetSignIn> {
-  const first = await call(graph('oauth/access_token'), { query: { client_id: appId(), client_secret: appSecret(), redirect_uri: redirectUri, code } })
+/** Does Meta know this app id with this secret? It gives an app its own key only for the right pair. */
+async function check(app: NetApp): Promise<void> {
+  const a = await call(graph('oauth/access_token'), { query: { client_id: app.id, client_secret: app.secret, grant_type: 'client_credentials' } })
+  if (a.ok && a.json?.access_token) return
+  const e = metaError(a)
+  // "Too many calls for now" says nothing about the keys: it is no answer, not a no (status 0, like a network that was not reached).
+  const busy = a.status === 429 || ['4', '17', '32', '613'].includes((e.code ?? '').split('/')[0])
+  throw busy ? new NetError(e.message, { again: true }) : e
+}
+
+async function signIn(app: NetApp, code: string, redirectUri: string): Promise<NetSignIn> {
+  const first = await call(graph('oauth/access_token'), { query: { client_id: app.id, client_secret: app.secret, redirect_uri: redirectUri, code } })
   if (!first.ok || !first.json?.access_token) throw metaError(first)
   // The key of a sign-in lasts an hour or two: swap it for the one that lasts about 60 days. Page keys made from that one do not run out.
-  const long = await call(graph('oauth/access_token'), { query: { grant_type: 'fb_exchange_token', client_id: appId(), client_secret: appSecret(), fb_exchange_token: first.json.access_token } })
+  const long = await call(graph('oauth/access_token'), { query: { grant_type: 'fb_exchange_token', client_id: app.id, client_secret: app.secret, fb_exchange_token: first.json.access_token } })
   if (!long.ok || !long.json?.access_token) throw metaError(long)
   const token = String(long.json.access_token)
   const seconds = num(long.json.expires_in)
@@ -350,9 +367,14 @@ export const meta: Net = {
   label: 'Facebook and Instagram',
   platforms: ['FACEBOOK', 'INSTAGRAM'],
   env: ['META_APP_ID', 'META_APP_SECRET'],
-  ready: () => !!appId() && !!appSecret(),
+  serverApp,
+  keyNames: { id: 'App ID', secret: 'App secret' },
+  idShape: /^\d{6,25}$/,
+  idWords: 'A Meta App ID is a number of about 15 digits: copy it from the app\'s Settings, Basic',
+  scopes: META_SCOPES,
   authUrl,
   signIn,
+  check,
   accounts,
   counts,
   posts: (a, since) => (a.platform === 'INSTAGRAM' ? igPosts(a, since) : fbPosts(a, since)),

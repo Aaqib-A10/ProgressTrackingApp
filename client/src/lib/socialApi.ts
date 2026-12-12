@@ -209,7 +209,7 @@ export interface Overview {
 export interface Member { id: string; name: string; department: string | null; role: SocialRole; job: SocialJob }
 /** How an account is tied to its network (never a key). */
 export interface AccountLink {
-  /** The network Metriq signs in to for this kind of account; null when it does not connect to it. `ready`: the server has its keys. */
+  /** The network Metriq signs in to for this kind of account; null when it does not connect to it. `ready`: its app keys are there. */
   network: { key: string; label: string; ready: boolean } | null
   connected: boolean
   name: string | null
@@ -264,12 +264,31 @@ export interface AccountStats { account: { id: string; platform: string; handle:
 
 // ---------- Connecting accounts ----------
 
+/** A network Metriq signs in to, and the developer app it does that with. */
+export interface ConnectNetwork {
+  key: string
+  label: string
+  platforms: string[]
+  /** Its app keys are there, so "Connect" works. */
+  ready: boolean
+  /** Whose keys are in use: the company's own (entered in Metriq) or the server's. */
+  keys: 'COMPANY' | 'SERVER' | null
+  /** What goes into the network's developer app: the address it sends people back to, and the permissions Metriq asks for. */
+  redirect: string
+  scopes: string[]
+  /** What the network calls its two keys. */
+  names: { id: string; secret: string }
+  /** The company's own app: its id and who entered it. Never its secret. */
+  app: { id: string; configId: string | null; by: Person; at: string; canChange: boolean } | null
+  /** For whoever runs the server: the lines its .env can hold instead. */
+  env?: string[]
+}
 export interface ConnectSetup {
   /** Connecting is switched on for this company. */
   on: boolean
   /** Posting from Metriq is switched on for this company. */
   publish: boolean
-  networks: { key: string; label: string; platforms: string[]; ready: boolean; env?: string[]; redirect?: string }[]
+  networks: ConnectNetwork[]
   connections: { id: string; network: string; label: string; name: string; status: string; error: string | null; expiresAt: string | null; by: Person | null; mine: boolean; accounts: number; since: string }[]
 }
 export interface NetPage {
@@ -430,6 +449,9 @@ export const socialApi = {
   connectSetup: () => api.get<ConnectSetup>('/social/connect/setup'),
   /** Where to send the browser to sign in to the network. */
   connectStart: (slug: string, network: string) => api.post<{ url: string }>(`/social/projects/${e(slug)}/connect/${e(network)}`),
+  /** The keys of the network's developer app, for the whole company. `checked`: the network was asked and knows them. */
+  setNetworkApp: (slug: string, network: string, body: { appId: string; secret?: string | null; configId?: string | null }) => api.put<{ ok: true; checked: boolean }>(`/social/projects/${e(slug)}/connect/${e(network)}/app`, body),
+  removeNetworkApp: (slug: string, network: string) => api.del<{ ok: true; ready: boolean }>(`/social/projects/${e(slug)}/connect/${e(network)}/app`),
   connectionPages: (id: string, slug: string) => api.get<{ connection: { id: string; network: string; name: string }; accounts: NetPage[] }>(`/social/connections/${e(id)}/accounts${qs({ project: slug })}`),
   removeConnection: (id: string) => api.del<{ ok: true; disconnected: number }>(`/social/connections/${e(id)}`),
   linkAccount: (slug: string, body: { connectionId: string; platform: string; externalId: string; accountId?: string | null }) => api.post<{ accountId: string; read: SyncResult }>(`/social/projects/${e(slug)}/link`, body),

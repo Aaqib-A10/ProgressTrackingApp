@@ -158,7 +158,7 @@ const targetsOf = async (id: string) => Object.fromEntries((await prisma.socialP
 
 // The app keys of the networks, as this process had them: put back at the end, so the test files that run
 // after this one in the same process do not find a server that "has keys for Meta".
-const KEYS = ['META_APP_ID', 'META_APP_SECRET', 'LINKEDIN_CLIENT_ID'] as const
+const KEYS = ['META_APP_ID', 'META_APP_SECRET', 'META_LOGIN_CONFIG_ID', 'LINKEDIN_CLIENT_ID'] as const
 const keysBefore = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]))
 
 beforeAll(async () => {
@@ -168,6 +168,7 @@ beforeAll(async () => {
   process.env.META_APP_ID = 'pretend-app'
   process.env.META_APP_SECRET = 'pretend-app-secret'
   delete process.env.LINKEDIN_CLIENT_ID
+  delete process.env.META_LOGIN_CONFIG_ID
   setNetFetch(pretend as never)
   const mkt = await prisma.department.create({ data: { type: 'MARKETING', name: 'Marketing' } })
   const [social, content] = await Promise.all([
@@ -206,7 +207,12 @@ describe('connecting an account to its network', () => {
     expect(s.body).toMatchObject({ on: true, publish: true, connections: [] })
     expect(s.body.networks.find((n: { key: string }) => n.key === 'META')).toMatchObject({ ready: true, platforms: ['FACEBOOK', 'INSTAGRAM'] })
     expect(s.body.networks.find((n: { key: string }) => n.key === 'LINKEDIN')).toMatchObject({ ready: false })
-    // The names of the settings are for whoever sets the server up, nobody else.
+    // The server's keys are in use, and the company has none of its own.
+    expect(s.body.networks.find((n: { key: string }) => n.key === 'META')).toMatchObject({ keys: 'SERVER', app: null })
+    expect(s.body.networks.find((n: { key: string }) => n.key === 'LINKEDIN')).toMatchObject({ keys: null, app: null })
+    // What goes into the network's developer app is told to whoever sets it up from a project.
+    expect(s.body.networks[0].redirect).toMatch(/\/api\/social\/connect\/meta\/callback$/)
+    // The names of the server's settings are for whoever runs the server, nobody else.
     expect(s.body.networks[0].env).toBeUndefined()
     const forAdmin = (await get(w.superAdmin, '/api/social/connect/setup').expect(200)).body.networks.find((n: { key: string }) => n.key === 'META')
     expect(forAdmin.env).toEqual(['META_APP_ID', 'META_APP_SECRET'])
@@ -216,7 +222,7 @@ describe('connecting an account to its network', () => {
     await post(cora, `/api/social/projects/${S}/connect/meta`).expect(404)
     await post(sam, `/api/social/projects/${S}/connect/tiktok`).expect(404)
     const no = await post(sam, `/api/social/projects/${S}/connect/linkedin`).expect(409)
-    expect(no.body.error).toMatch(/not set up on the server/)
+    expect(no.body.error).toMatch(/LinkedIn is not set up yet: press "Set up"/)
     const { start } = await signIn(sam)
     expect(start.body.url).toMatch(/^https:\/\/www\.facebook\.com\/v[\d.]+\/dialog\/oauth\?/)
     expect(start.body.url).toContain('client_id=pretend-app')
@@ -1000,5 +1006,148 @@ describe('the switches', () => {
     expect(await prisma.brandProfile.count({ where: { externalId: { not: null } } })).toBe(0)
     expect(await prisma.socialConnection.count()).toBe(0)
     expect(await prisma.socialAccountStat.count({ where: { profileId: insta } })).toBeGreaterThan(0)
+  })
+})
+
+describe('the keys of a network, entered in Metriq', () => {
+  const setupOf = async (who: Who, key: string) => (await get(who, '/api/social/connect/setup').expect(200)).body.networks.find((n: { key: string }) => n.key === key)
+  const keys = (who: Who, network: string, body: object) => put(who, `/api/social/projects/${S}/connect/${network}/app`, body)
+
+  it('whoever runs a project sets a network up from there; the secret is sealed and never comes back', async () => {
+    for (const k of FLAGS) await setCompanyFlag(k, HOME_COMPANY_ID, true, 'test')
+    resetFlagCache()
+    const before = await setupOf(sam, 'LINKEDIN')
+    expect(before).toMatchObject({ ready: false, keys: null, app: null, names: { id: 'Client ID', secret: 'Primary Client Secret' }, scopes: ['r_organization_social', 'w_organization_social', 'rw_organization_admin'] })
+    expect(before.redirect).toMatch(/\/api\/social\/connect\/linkedin\/callback$/)
+
+    // Someone who works in the project but does not run it, someone outside it, a network Metriq does not sign in to.
+    await keys(dana, 'linkedin', { appId: '86abcd12efgh34', secret: 'li-secret-abcdefgh' }).expect(403)
+    await keys(cora, 'linkedin', { appId: '86abcd12efgh34', secret: 'li-secret-abcdefgh' }).expect(404)
+    await keys(sam, 'tiktok', { appId: '86abcd12efgh34', secret: 'li-secret-abcdefgh' }).expect(404)
+    // What does not look like the keys is said before anything is kept.
+    expect((await keys(sam, 'linkedin', { appId: 'two words', secret: 'li-secret-abcdefgh' }).expect(422)).body.error).toMatch(/A LinkedIn Client ID is about 14 letters and digits/)
+    expect((await keys(sam, 'linkedin', { appId: '86abcd12efgh34' }).expect(422)).body.error).toMatch(/Enter the primary client secret too/)
+    expect((await keys(sam, 'linkedin', { appId: '86abcd12efgh34', secret: '86abcd12efgh34' }).expect(422)).body.error).toMatch(/That is the Client ID twice/)
+    expect((await keys(sam, 'linkedin', { appId: '86abcd12efgh34', secret: 'short' }).expect(422)).body.error).toMatch(/does not look like the primary client secret/)
+    expect(await prisma.socialNetApp.count()).toBe(0)
+
+    // LinkedIn has no way to ask whether it knows the keys: they are kept, and the sign-in will tell.
+    expect((await keys(sam, 'linkedin', { appId: ' 86abcd12efgh34 ', secret: ' li-secret-abcdefgh ' }).expect(200)).body).toEqual({ ok: true, checked: false })
+    const row = await prisma.socialNetApp.findFirstOrThrow({ where: { network: 'LINKEDIN' } })
+    expect(row).toMatchObject({ companyId: HOME_COMPANY_ID, appId: '86abcd12efgh34', configId: null, setById: sam.id })
+    expect(row.secretBox).not.toContain('li-secret-abcdefgh')
+
+    const after = await get(sam, '/api/social/connect/setup').expect(200)
+    expect(after.body.networks.find((n: { key: string }) => n.key === 'LINKEDIN')).toMatchObject({ ready: true, keys: 'COMPANY', app: { id: '86abcd12efgh34', configId: null, by: { name: 'Sam Social' }, canChange: true } })
+    expect(JSON.stringify(after.body)).not.toContain('li-secret')
+    expect(JSON.stringify((await get(sam, `/api/social/projects/${S}`).expect(200)).body)).not.toContain('li-secret')
+    // What is written down about it names the app, never the secret.
+    const logged = await prisma.auditLog.findMany({ where: { action: 'social.app.set' } })
+    expect(logged).toHaveLength(1)
+    expect(JSON.stringify(logged)).toContain('86abcd12efgh34')
+    expect(JSON.stringify(logged)).not.toContain('li-secret')
+
+    // From now on "Connect" opens LinkedIn's sign-in with the company's own app.
+    const start = await post(sam, `/api/social/projects/${S}/connect/linkedin`).expect(200)
+    expect(start.body.url).toMatch(/^https:\/\/www\.linkedin\.com\/oauth\/v2\/authorization\?/)
+    expect(start.body.url).toContain('client_id=86abcd12efgh34')
+    expect(start.body.url).not.toContain('li-secret')
+  })
+
+  it('keys in place are changed by whoever entered them or by a lead, and taken out again', async () => {
+    // Cora runs the project too now, but the keys are Sam's.
+    await post(sam, `/api/social/projects/${S}/members`, { userId: cora.id, role: 'MANAGER' }).expect(201)
+    expect((await setupOf(cora, 'LINKEDIN')).app).toMatchObject({ canChange: false })
+    expect((await keys(cora, 'linkedin', { appId: '86abcd12efgh34', secret: 'another-secret-1234' }).expect(403)).body.error).toMatch(/entered by Sam Social/)
+    expect((await del(cora, `/api/social/projects/${S}/connect/linkedin/app`).expect(403)).body.error).toMatch(/entered by Sam Social/)
+    // A lead changes the secret; the id stays, so the secret may be left out when only something else changes.
+    const sealed = (await prisma.socialNetApp.findFirstOrThrow({ where: { network: 'LINKEDIN' } })).secretBox
+    await keys(lead, 'linkedin', { appId: '86abcd12efgh34', secret: 'a-new-secret-98765' }).expect(200)
+    const changed = await prisma.socialNetApp.findFirstOrThrow({ where: { network: 'LINKEDIN' } })
+    expect(changed.secretBox).not.toBe(sealed)
+    // Sam entered them first and still may change them.
+    expect(changed.setById).toBe(sam.id)
+    await keys(sam, 'linkedin', { appId: '86abcd12efgh34' }).expect(200)
+    expect((await prisma.socialNetApp.findFirstOrThrow({ where: { network: 'LINKEDIN' } })).secretBox).toBe(changed.secretBox)
+    // Another app needs its own secret.
+    expect((await keys(sam, 'linkedin', { appId: '77zzzz99yyyy11' }).expect(422)).body.error).toMatch(/Enter the primary client secret too/)
+
+    expect((await del(sam, `/api/social/projects/${S}/connect/linkedin/app`).expect(200)).body).toEqual({ ok: true, ready: false })
+    expect(await setupOf(sam, 'LINKEDIN')).toMatchObject({ ready: false, keys: null, app: null })
+    expect((await post(sam, `/api/social/projects/${S}/connect/linkedin`).expect(409)).body.error).toMatch(/not set up yet/)
+    await del(sam, `/api/social/projects/${S}/connect/linkedin/app`).expect(404)
+  })
+
+  it('Meta is asked whether it knows the keys; the company\'s own app is used from then on, and a sign-in made with it is not left without it', async () => {
+    expect(await prisma.socialConnection.count()).toBe(0)
+    const good = { appId: '123456789012345', secret: 'meta-secret-of-the-company' }
+    expect((await keys(sam, 'meta', { appId: 'pretend-app', secret: good.secret }).expect(422)).body.error).toMatch(/A Meta App ID is a number/)
+    // Meta says no: nothing is kept, and what Meta said is told.
+    net.fail.set('/oauth/access_token', { status: 400, body: { error: { message: 'Error validating client secret.', type: 'OAuthException', code: 1 } } })
+    const no = await keys(sam, 'meta', good).expect(422)
+    expect(no.body.error).toBe('Facebook and Instagram did not take these keys: Error validating client secret.')
+    expect(no.body.error).not.toContain(good.secret)
+    expect(await prisma.socialNetApp.count({ where: { network: 'META' } })).toBe(0)
+    // The app the server signs in with already is not entered a second time with a secret of one's own.
+    process.env.META_APP_ID = '424242424242424'
+    expect((await keys(sam, 'meta', { appId: '424242424242424', secret: 'a-guess-at-the-secret' }).expect(409)).body.error).toMatch(/set up with this app already/)
+    process.env.META_APP_ID = 'pretend-app'
+    // Meta is busy, or cannot be reached just now: that is no refusal, the keys are kept unchecked.
+    net.fail.set('/oauth/access_token', { status: 400, body: { error: { message: 'Application request limit reached', type: 'OAuthException', code: 4 } } })
+    expect((await keys(sam, 'meta', good).expect(200)).body).toEqual({ ok: true, checked: false })
+    net.fail.set('/oauth/access_token', { status: 503, body: {} })
+    expect((await keys(sam, 'meta', good).expect(200)).body).toEqual({ ok: true, checked: false })
+    // Meta knows them.
+    net.reset()
+    expect((await keys(sam, 'meta', good).expect(200)).body).toEqual({ ok: true, checked: true })
+    expect(net.calls.filter((c) => c.path === '/oauth/access_token')).toEqual([expect.objectContaining({ params: expect.objectContaining({ client_id: '123456789012345', client_secret: good.secret, grant_type: 'client_credentials' }) })])
+    expect(await setupOf(sam, 'META')).toMatchObject({ ready: true, keys: 'COMPANY', app: { id: '123456789012345', configId: null } })
+
+    // A configuration of "Facebook Login for Business": a number, kept with the keys, named in the sign-in.
+    expect((await keys(sam, 'meta', { appId: good.appId, configId: 'my-config' }).expect(422)).body.error).toMatch(/A configuration ID is a number/)
+    await keys(sam, 'meta', { appId: good.appId, configId: '998877665544' }).expect(200)
+    const a = await signIn(sam)
+    const url = new URL(a.start.body.url)
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ client_id: '123456789012345', config_id: '998877665544', response_type: 'code' })
+    expect(url.searchParams.has('scope')).toBe(false)
+    expect(a.start.body.url).not.toContain(good.secret)
+    expect(a.start.body.url).not.toContain('pretend-app')
+
+    // Coming back, Metriq swaps the code for a key with the company's own id and secret (the sealed one, opened).
+    net.reset()
+    const back = await a.back().expect(302)
+    expect(back.headers.location).toMatch(/connect=ok/)
+    const swaps = net.calls.filter((c) => c.path === '/oauth/access_token')
+    expect(swaps).toHaveLength(2)
+    for (const c of swaps) expect(c.params).toMatchObject({ client_id: '123456789012345', client_secret: good.secret })
+    expect(await prisma.socialConnection.count({ where: { network: 'META' } })).toBe(1)
+
+    // The sign-in belongs to that app: the keys are not swapped for another app's, or taken out, under it.
+    expect((await keys(sam, 'meta', { appId: '555555555555555', secret: 'secret-of-another-app' }).expect(409)).body.error).toMatch(/1 sign-in was made with the Facebook and Instagram app in use now/)
+    expect((await del(sam, `/api/social/projects/${S}/connect/meta/app`).expect(409)).body.error).toMatch(/1 sign-in was made with these keys and would stop working without them: take it out first/)
+    // A sign-in someone else made is one Sam cannot take out: the words send him to a lead.
+    const made = await prisma.socialConnection.findFirstOrThrow({ where: { network: 'META' } })
+    await prisma.socialConnection.update({ where: { id: made.id }, data: { connectedById: cora.id } })
+    expect((await del(sam, `/api/social/projects/${S}/connect/meta/app`).expect(409)).body.error).toMatch(/it is a colleague's: a Marketing lead takes it out first/)
+    await prisma.socialConnection.update({ where: { id: made.id }, data: { connectedById: sam.id } })
+    // The same app with a new secret is fine.
+    await keys(sam, 'meta', { appId: good.appId, secret: 'meta-secret-made-again', configId: '998877665544' }).expect(200)
+
+    // With the sign-in gone the keys come out, and the server's are in use again.
+    const c = await prisma.socialConnection.findFirstOrThrow({ where: { network: 'META' } })
+    await del(sam, `/api/social/connections/${c.id}`).expect(200)
+    expect((await del(sam, `/api/social/projects/${S}/connect/meta/app`).expect(200)).body).toEqual({ ok: true, ready: true })
+    expect(await setupOf(sam, 'META')).toMatchObject({ ready: true, keys: 'SERVER', app: null })
+    expect((await signIn(sam)).start.body.url).toContain('client_id=pretend-app')
+    expect(await prisma.socialNetApp.count()).toBe(0)
+  })
+
+  it('with connecting switched off nobody enters keys', async () => {
+    await setCompanyFlag('social-connect', HOME_COMPANY_ID, false, 'test')
+    resetFlagCache()
+    await keys(sam, 'linkedin', { appId: '86abcd12efgh34', secret: 'li-secret-abcdefgh' }).expect(404)
+    expect(await prisma.socialNetApp.count()).toBe(0)
+    await setCompanyFlag('social-connect', HOME_COMPANY_ID, true, 'test')
+    resetFlagCache()
   })
 })

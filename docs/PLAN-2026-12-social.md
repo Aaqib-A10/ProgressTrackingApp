@@ -343,13 +343,87 @@ another test file left behind). **Not tried:** a real network. No developer app 
 read and post are the first time Metriq talks to Meta, LinkedIn and YouTube; LinkedIn and YouTube
 were only tried against pretend answers written from their documentation.
 
-### Setting the networks up (once, by whoever runs the server)
+### The keys of a network, entered in Metriq (12 Dec)
+
+Asked for after part 2 went live: the social team should set a network up by itself, from the
+dashboard, without anyone opening the server.
+
+Each network signs people in only through a developer app made at that network: an id and a secret.
+They used to sit in the server's `.env` alone. Now whoever runs a social project enters them in the
+project's Settings, Accounts: every network Metriq signs in to is listed there ("Networks Metriq
+signs in to") with "Set up" when its keys are missing, and an account of such a network has the same
+button on its own line. The window gives the steps at the network, the address to paste there with
+a Copy button, the permissions Metriq asks for, and the two fields under the names the network uses
+(App ID and App secret, Client ID and Primary Client Secret, Client ID and Client secret). For Meta
+there is a third, optional field: the Configuration ID of "Facebook Login for Business". An app of
+type Business signs in with a configuration, which holds the permissions, and not with a list of
+them; with the id filled in Metriq sends `config_id`, without it the list (`scope`) as before.
+
+Rules:
+
+- The keys are the company's: entered once, they serve every social project of that company, and
+  each company brings its own app (table `SocialNetApp`, one row per company and network, behind
+  the company wall). A company with no keys of its own uses the server's `.env` keys, if there are
+  any, exactly as before.
+- The secret is sealed like the sign-in keys (`encryptSecret`), is opened only to talk to the
+  network, and never comes back out: not to a screen, a log, the activity log or Metra. The id is
+  shown (it is in every sign-in address anyway), with who entered it.
+- What does not look like the id of that network is refused with words that say what it looks like
+  (a Meta App ID is a number, a Google Client ID ends with `.apps.googleusercontent.com`), so a
+  secret pasted into the id field is caught.
+- Meta is asked whether it knows the pair before it is kept (it gives an app its own key only for
+  the right id and secret). "No" keeps nothing and says what Meta said. No answer at all is not a
+  refusal: the keys are kept, and the window does not say Meta knows them. LinkedIn and Google have
+  no such question; there the first sign-in tells.
+- Who: whoever runs a project (not a member who only works in it, not an archived project).
+  Keys in place are changed or taken out by whoever entered them and by the people who run every
+  project (Marketing leads, Super Admins).
+- A sign-in belongs to the app it was made with: with another app it cannot be renewed. So while a
+  company has sign-ins for a network, its app id is not swapped for another one and its keys are
+  not taken out (unless the server's keys are the same app); the sign-ins are taken out first. The
+  secret of the same app can be changed at any time.
+- A fresh key for a sign-in (YouTube every hour, LinkedIn when it runs out) is asked for with the
+  company's keys; if they are gone, the account says the network is not set up any more.
+- Under the switch `social-connect`: off, nobody enters keys.
+
+Found by a second read of the code and fixed before it went out:
+
+- A wrong secret saved for LinkedIn or YouTube (nothing checks it there) made the next renewal fail,
+  and that failure was taken for the person's sign-in having ended: every sign-in of the company
+  was marked "connect again" and its maker told. Now a renewal refused because of the app's keys
+  (`invalid_client`) says "the app keys are wrong, enter them again" and leaves the sign-ins alone:
+  with the right secret they work again by themselves.
+- A company with no keys of its own could enter the server's app id with any secret, which put an
+  unchecked secret in the way of the one that works. The app the server signs in with already is
+  not entered a second time.
+- "Take the sign-ins out first" was said also to someone who cannot see or take out a colleague's
+  sign-in. The words now say whose they are and that a Marketing lead takes those out.
+- Meta answering "too many calls for now" was taken for Meta refusing the keys. It is no answer:
+  the keys are kept, unchecked.
+- Keys were taken out from an archived project (entering them there was already refused).
+- The sealed secret, and the sealed sign-in keys, were written into the company's data export
+  (sealed, but they have no place there). They are left out like passwords.
+- The window said "Checking…" for networks nothing is checked at, and that nobody could connect
+  after taking the keys out when the server has keys of its own.
+
+Checked: 38 unit tests in `socialNet.test.ts` (1 new, 2 widened), 34 integration tests in
+`socialConnect.integration.test.ts` (4 new), the whole test run, and the window on screen against
+the local copy (set up, refused id, saved, changed, taken out; the secret is in no answer of the
+server). Not tried against a real network.
+
+Migration `20261218090000_social_net_app` (one new, empty table and its company wall; no row
+changed). Server: `lib/social/apps.ts`, the three networks take the keys they are given
+(`NetApp`), `PUT` and `DELETE /api/social/projects/:slug/connect/:network/app`. Metra says "not set
+up yet" and where it is set up; it never reads the keys.
+
+### Setting the networks up (once per company)
 
 The address each network sends people back to is `<APP_URL>/api/social/connect/<network>/callback`
 with `meta`, `linkedin` or `youtube` (for live: `https://pulsetrack.online/api/social/connect/meta/callback`).
-The lines go in the server's `.env` (names only here; the values never leave that file), then the
-server is restarted. A network whose lines are missing shows "cannot be connected on this server
-yet" and stays typed.
+The setup window in Metriq shows it. The keys are entered in Metriq (above). The server's `.env`
+still takes them for every company at once (names only here; the values never leave that file), and
+then the server is restarted. A network with no keys in either place shows "not set up yet" and
+stays typed.
 
 **Meta (Facebook and Instagram).** At developers.facebook.com make an app of type Business. Add the
 products "Facebook Login for Business" and "Instagram". In Facebook Login settings enter the
@@ -360,7 +434,10 @@ account has to be a professional account tied to a Facebook Page. Permissions Me
 `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`,
 `pages_read_user_content`, `read_insights`, `instagram_basic`, `instagram_content_publish`,
 `instagram_manage_comments`, `instagram_manage_insights`, `business_management`. `.env`:
-`META_APP_ID`, `META_APP_SECRET` (`META_GRAPH_VERSION` only to pin another version).
+`META_APP_ID`, `META_APP_SECRET` (`META_LOGIN_CONFIG_ID` for the configuration of "Facebook Login for
+Business"; `META_GRAPH_VERSION` only to pin another version). With "Facebook Login for Business" the
+permissions are picked in a configuration ("User access token"), and its Configuration ID goes in
+with the keys.
 Meta fetches pictures and videos from `https://pulsetrack.online/api/social/media/...`: Cloudflare
 must let that path through without a bot challenge, or Instagram posts fail with "the media could
 not be fetched".

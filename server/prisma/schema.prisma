@@ -343,6 +343,7 @@ model User {
   socialEvents           SocialPostEvent[]      @relation("SocialEventActor")
   socialStatsEntered     SocialAccountStat[]    @relation("SocialStatEnteredBy")
   socialConnections      SocialConnection[]     @relation("SocialConnectionBy")
+  socialNetAppsSet       SocialNetApp[]         @relation("SocialNetAppBy")
   pmSprintsCreated       PmSprint[]             @relation("PmSprintCreator")
   pmActivity             PmActivity[]           @relation("PmActivityActor")
   pmExtRequested         PmExtensionRequest[]   @relation("PmExtRequester")
@@ -4380,6 +4381,7 @@ model Company {
   socialPostEventRows      SocialPostEvent[]
   socialAccountStatRows    SocialAccountStat[]
   socialConnectionRows     SocialConnection[]
+  socialNetAppRows         SocialNetApp[]
   socialNetPostRows        SocialNetPost[]
   pmSprintRows             PmSprint[]
   pmActivityRows           PmActivity[]
@@ -6108,6 +6110,30 @@ model SocialConnection {
   profiles BrandProfile[]
 
   @@unique([companyId, network, externalId])
+  @@index([companyId])
+}
+
+/// The keys of a network's developer app (Meta, LinkedIn, Google), typed in Metriq by whoever runs the company's
+/// social projects, so nobody has to open the server's .env. One row per company and network. A company without
+/// a row uses the keys in the server's .env, if they are there. The secret is sealed and never read back out.
+model SocialNetApp {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// META | LINKEDIN | YOUTUBE (lib/social/net)
+  network   String
+  /// The app's id as the network calls it (App ID, Client ID). Not a secret: it is in the sign-in address.
+  appId     String
+  secretBox String
+  /// META only: the id of a "Facebook Login for Business" configuration, for an app that signs in with one.
+  configId  String?
+  setById   String
+  setBy     User     @relation("SocialNetAppBy", fields: [setById], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, network])
   @@index([companyId])
 }
 

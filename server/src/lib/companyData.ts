@@ -10,7 +10,7 @@ import { walledTables } from '../scripts/companyWallsSql'
  */
 
 /** Never handed out: passwords, sign-in secrets and keys. Everything else the company made is theirs to take. */
-const SECRET_FIELDS = new Set(['passwordHash', 'tokenHash', 'totpSecret', 'twoStepRecovery', 'token', 'guestToken', 'secret'])
+const SECRET_FIELDS = new Set(['passwordHash', 'tokenHash', 'totpSecret', 'twoStepRecovery', 'token', 'guestToken', 'secret', 'secretBox', 'tokenBox', 'refreshBox'])
 
 /**
  * Stream every record of the company as one JSON file: { exportedAt, company, tables: { <Table>: [rows] } }.

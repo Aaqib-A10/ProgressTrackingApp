@@ -12,7 +12,7 @@ import { address } from '../lib/social/sync'
 import { call, setNetFetch, NetError, type NetFetch } from '../lib/social/net/http'
 import { linkedin, plainText } from '../lib/social/net/linkedin'
 import { youtube } from '../lib/social/net/youtube'
-import { metaError } from '../lib/social/net/meta'
+import { meta, metaError } from '../lib/social/net/meta'
 import type { PublishJob, PublishMedia } from '../lib/social/net/types'
 import type { SocialMe } from '../lib/social/access'
 
@@ -345,6 +345,8 @@ function pretend(answer: (c: Said) => Answer | Promise<Answer>): void {
   setNetFetch(f)
 }
 const error = async (p: Promise<unknown>): Promise<NetError> => { try { await p } catch (e) { return e as NetError } throw new Error('It did not fail') }
+/** The keys of a developer app, as a company enters them (lib/social/apps.ts hands them to the network). */
+const APP = { id: 'the-app-id', secret: 'the-app-secret' }
 
 let dir = ''
 const onDisk = async (name: string, bytes: Buffer, over: Partial<PublishMedia> = {}): Promise<PublishMedia> => {
@@ -374,6 +376,43 @@ describe('the answers of a network', () => {
     expect(of(502, {})).toMatchObject({ again: true, unsure: true, message: 'Meta answered 502' })
     // The words meant for people win over the technical ones.
     expect(of(400, { error: { message: 'Invalid parameter', error_user_msg: 'The image is too   small.\nPick a bigger one.', code: 100 } })).toMatchObject({ message: 'The image is too small. Pick a bigger one.', reconnect: false, again: false, unsure: false })
+  })
+
+  it('Meta: the sign-in asks with the keys it is given, by a list of permissions or by a configuration; wrong keys are told before anyone signs in', async () => {
+    const keys = { id: '123456789012345', secret: 'right-secret-of-the-app' }
+    const plain = new URL(meta.authUrl(keys, 'the-state', 'https://metriq.example/cb'))
+    expect(plain.origin + plain.pathname).toMatch(/^https:\/\/www\.facebook\.com\/v[\d.]+\/dialog\/oauth$/)
+    expect(Object.fromEntries(plain.searchParams)).toMatchObject({ client_id: '123456789012345', state: 'the-state', response_type: 'code', redirect_uri: 'https://metriq.example/cb' })
+    expect(plain.searchParams.get('scope')!.split(',')).toEqual(meta.scopes)
+    expect(plain.searchParams.has('config_id')).toBe(false)
+    // The secret is never in an address a browser is sent to.
+    expect(plain.toString()).not.toContain('right-secret')
+    // An app with "Facebook Login for Business" names its configuration, and no list of permissions with it.
+    const business = new URL(meta.authUrl({ ...keys, configId: '998877665544' }, 'the-state', 'https://metriq.example/cb'))
+    expect(Object.fromEntries(business.searchParams)).toMatchObject({ client_id: '123456789012345', config_id: '998877665544', response_type: 'code', state: 'the-state' })
+    expect(business.searchParams.has('scope')).toBe(false)
+    expect(business.toString()).not.toContain('right-secret')
+
+    pretend((c) => (c.url.searchParams.get('client_secret') === keys.secret
+      ? { json: { access_token: 'an-app-key', token_type: 'bearer' } }
+      : { status: 400, json: { error: { message: 'Error validating client secret.', type: 'OAuthException', code: 1 } } }))
+    await meta.check!(keys)
+    expect(calls[0].url.pathname).toMatch(/\/oauth\/access_token$/)
+    expect(Object.fromEntries(calls[0].url.searchParams)).toMatchObject({ client_id: '123456789012345', grant_type: 'client_credentials' })
+    const no = await error(meta.check!({ id: '123456789012345', secret: 'a-wrong-secret' }))
+    expect(no).toMatchObject({ name: 'NetError', status: 400, message: 'Error validating client secret.' })
+    expect(no.message).not.toContain('a-wrong-secret')
+    // "Too many calls for now" says nothing about the keys: no answer, not a no.
+    pretend(() => ({ status: 400, json: { error: { message: 'Application request limit reached', type: 'OAuthException', code: 4 } } }))
+    expect(await error(meta.check!(keys))).toMatchObject({ status: 0, again: true })
+
+    // What an id of each network looks like: a secret pasted in its place is told at once.
+    expect(meta.idShape.test('123456789012345')).toBe(true)
+    expect(meta.idShape.test('3f2a9c1b77aa41d0b3c2e1f09a8b7c6d')).toBe(false)
+    expect(youtube.idShape.test('1234567890-ab12cd34.apps.googleusercontent.com')).toBe(true)
+    expect(youtube.idShape.test('GOCSPX-abcdefgh')).toBe(false)
+    expect(linkedin.idShape.test('86abcd12efgh34')).toBe(true)
+    expect(linkedin.idShape.test('two words')).toBe(false)
   })
 
   it('a network that cannot be reached is worth another try; one that did not answer in time may have done the work', async () => {
@@ -523,15 +562,16 @@ describe('LinkedIn', () => {
       if (c.url.pathname === '/rest/organizationAcls') return { json: { elements: [{ organization: 'urn:li:organization:77', roleAssignee: 'urn:li:person:abc' }] } }
       return undefined
     })
-    const s = await linkedin.signIn('the-code', 'https://metriq.example/api/social/connect/linkedin/callback')
+    const s = await linkedin.signIn(APP, 'the-code', 'https://metriq.example/api/social/connect/linkedin/callback')
     expect(s).toMatchObject({ token: 'li-key', refresh: null, userId: 'urn:li:person:abc' })
     expect(s.expiresAt!.getTime()).toBeGreaterThan(Date.now() + 59 * 86_400_000)
-    expect(Object.fromEntries(calls[0].body as URLSearchParams)).toMatchObject({ grant_type: 'authorization_code', code: 'the-code', redirect_uri: 'https://metriq.example/api/social/connect/linkedin/callback' })
+    expect(Object.fromEntries(calls[0].body as URLSearchParams)).toMatchObject({ grant_type: 'authorization_code', code: 'the-code', redirect_uri: 'https://metriq.example/api/social/connect/linkedin/callback', client_id: 'the-app-id', client_secret: 'the-app-secret' })
     pretend((c) => (c.url.pathname === '/oauth/v2/accessToken' ? { json: { access_token: 'li-key' } } : { json: { elements: [] } }))
-    expect((await error(linkedin.signIn('the-code', 'https://metriq.example/cb'))).message).toBe('This LinkedIn sign-in is not an administrator of any company page')
-    const url = new URL(linkedin.authUrl('the-state', 'https://metriq.example/cb'))
+    expect((await error(linkedin.signIn(APP, 'the-code', 'https://metriq.example/cb'))).message).toBe('This LinkedIn sign-in is not an administrator of any company page')
+    const url = new URL(linkedin.authUrl(APP, 'the-state', 'https://metriq.example/cb'))
     expect(url.origin + url.pathname).toBe('https://www.linkedin.com/oauth/v2/authorization')
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ response_type: 'code', state: 'the-state', redirect_uri: 'https://metriq.example/cb', scope: 'r_organization_social w_organization_social rw_organization_admin' })
+    expect(url.toString()).not.toContain('the-app-secret')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ response_type: 'code', client_id: 'the-app-id', state: 'the-state', redirect_uri: 'https://metriq.example/cb', scope: 'r_organization_social w_organization_social rw_organization_admin' })
   })
 })
 
@@ -668,26 +708,35 @@ describe('YouTube', () => {
   })
 
   it('the sign-in asks Google for a lasting key, and a fresh one is got from it', async () => {
-    const url = new URL(youtube.authUrl('the-state', 'https://metriq.example/cb'))
+    const url = new URL(youtube.authUrl(APP, 'the-state', 'https://metriq.example/cb'))
     expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ access_type: 'offline', prompt: 'consent', response_type: 'code', state: 'the-state' })
+    expect(url.toString()).not.toContain('the-app-secret')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ client_id: 'the-app-id', access_type: 'offline', prompt: 'consent', response_type: 'code', state: 'the-state' })
     expect(url.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly')
     pretend((c) => {
       if (c.url.host === 'oauth2.googleapis.com') return { json: { access_token: 'yt-key', refresh_token: 'yt-lasting', expires_in: 3599, scope: 'a b' } }
       return { json: { items: [{ id: 'UC1', snippet: { title: 'RTI TV' } }] } }
     })
-    const s = await youtube.signIn('the-code', 'https://metriq.example/cb')
+    const s = await youtube.signIn(APP, 'the-code', 'https://metriq.example/cb')
     expect(s).toMatchObject({ token: 'yt-key', refresh: 'yt-lasting', userId: 'UC1', userName: 'RTI TV' })
     pretend((c) => (c.url.host === 'oauth2.googleapis.com' ? { json: { access_token: 'yt-key' } } : { json: { items: [{ id: 'UC1' }] } }))
-    expect((await error(youtube.signIn('the-code', 'https://metriq.example/cb'))).message).toMatch(/did not give a lasting key/)
+    expect((await error(youtube.signIn(APP, 'the-code', 'https://metriq.example/cb'))).message).toMatch(/did not give a lasting key/)
     pretend((c) => (c.url.host === 'oauth2.googleapis.com' ? { json: { access_token: 'yt-key', refresh_token: 'r' } } : { json: { items: [] } }))
-    expect((await error(youtube.signIn('the-code', 'https://metriq.example/cb'))).message).toBe('This Google sign-in has no YouTube channel')
+    expect((await error(youtube.signIn(APP, 'the-code', 'https://metriq.example/cb'))).message).toBe('This Google sign-in has no YouTube channel')
 
     pretend(() => ({ json: { access_token: 'yt-key-2', expires_in: 3599 } }))
-    const fresh = await youtube.renew!('yt-lasting')
+    const fresh = await youtube.renew!(APP, 'yt-lasting')
     expect(fresh).toMatchObject({ token: 'yt-key-2', refresh: 'yt-lasting' })
-    expect(Object.fromEntries(calls[0].body as URLSearchParams)).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'yt-lasting' })
+    expect(Object.fromEntries(calls[0].body as URLSearchParams)).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'yt-lasting', client_id: 'the-app-id', client_secret: 'the-app-secret' })
+    // The app's secret is wrong: that is not the person's sign-in ending, so nobody is told to sign in again.
+    pretend(() => ({ status: 401, json: { error: 'invalid_client', error_description: 'Unauthorized' } }))
+    const keysRefused = await error(youtube.renew!(APP, 'yt-lasting'))
+    expect(keysRefused).toMatchObject({ reconnect: false, code: 'invalid_client' })
+    expect(keysRefused.message).toMatch(/Google does not take the app keys/)
+    expect(keysRefused.message).not.toContain('the-app-secret')
+    pretend(() => ({ status: 401, json: { error: 'invalid_client', error_description: 'Client authentication failed' } }))
+    expect(await error(linkedin.renew!(APP, 'li-lasting'))).toMatchObject({ reconnect: false, code: 'invalid_client' })
     pretend(() => ({ status: 400, json: { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' } }))
-    expect(await error(youtube.renew!('yt-lasting'))).toMatchObject({ reconnect: true, message: 'Token has been expired or revoked.' })
+    expect(await error(youtube.renew!(APP, 'yt-lasting'))).toMatchObject({ reconnect: true, message: 'Token has been expired or revoked.' })
   })
 })

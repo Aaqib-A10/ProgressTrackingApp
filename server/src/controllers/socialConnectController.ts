@@ -16,6 +16,7 @@ import { BLOCKED_EXT, FILES_DIR, MAX_BIG_FILE_BYTES, PIECE_BYTES, cleanName, ext
 import { loadSocial, loadSocialById, needManage, needWork, socialMe, socialMeFor, type SocialCtx, type SocialMe } from '../lib/social/access'
 import { NETS, NetError, netOf, type NetAccount } from '../lib/social/net'
 import { APP_URL, STATE_COOKIE, autoLink, connectionFor, linkAccount, makeState, mayUse, netAccounts, readState, redirectUri, refreshKeys, sameAccount, saveConnection, seesProject, unlinkAccount } from '../lib/social/connect'
+import { appFor, appsOf, mayChangeApp, removeApp as takeAppOut, saveApp, type OwnApp } from '../lib/social/apps'
 import { syncAccount } from '../lib/social/sync'
 import { analyticsCsv, analyticsReport } from '../lib/social/analytics'
 import { NETWORKS, isSocialAccount, periodOf } from '../lib/social/out'
@@ -40,14 +41,26 @@ export async function setup(req: AuthedRequest, res: Response): Promise<void> {
   const me = await socialMe(req)
   const on = await isOn('social-connect', me.companyId)
   const rows = on ? await prisma.socialConnection.findMany({ where: { companyId: me.companyId }, include: { connectedBy: { select: { id: true, name: true } }, _count: { select: { profiles: true } } }, orderBy: { createdAt: 'asc' } }) : []
+  const own = on ? await appsOf(me.companyId) : new Map<string, OwnApp>()
   res.json({
     on,
     publish: await isOn('social-publish', me.companyId),
-    networks: Object.values(NETS).map((n) => ({
-      key: n.key, label: n.label, platforms: n.platforms, ready: n.ready(),
-      // For whoever sets the server up (a Super Admin of the company that runs Metriq, not of a customer): the names of the lines its .env needs, and the address the network sends people back to.
-      ...(me.role === 'SUPER_ADMIN' && me.companyId === HOME_COMPANY_ID ? { env: n.env, redirect: redirectUri(n) } : {}),
-    })),
+    networks: Object.values(NETS).map((n) => {
+      const mine = own.get(n.key)
+      const server = !!n.serverApp()
+      return {
+        key: n.key, label: n.label, platforms: n.platforms, ready: !!mine || server,
+        // Whose app keys are in use: the company's own, typed in Metriq, or the server's.
+        keys: mine ? 'COMPANY' : server ? 'SERVER' : null,
+        // What goes into the network's developer app: the address it sends people back to and the permissions
+        // Metriq asks for. And what the network calls its two keys.
+        redirect: redirectUri(n), scopes: n.scopes, names: n.keyNames,
+        // The company's own app: its id (it is in every sign-in address anyway) and who entered it. Never the secret.
+        app: mine ? { id: mine.appId, configId: mine.configId, by: mine.setBy, at: mine.updatedAt, canChange: mayChangeApp(me, mine) } : null,
+        // For whoever runs the server (a Super Admin of the company that runs Metriq, not of a customer): the names of the lines its .env can hold instead.
+        ...(me.role === 'SUPER_ADMIN' && me.companyId === HOME_COMPANY_ID ? { env: n.env } : {}),
+      }
+    }),
     connections: rows.filter((c) => mayUse(me, c)).map((c) => ({
       id: c.id, network: c.network, label: netOf(c.network)?.label ?? c.network, name: c.name, status: c.status, error: c.status === 'OK' ? null : (c.lastError ?? 'Sign in again'),
       expiresAt: c.refreshBox || c.network === 'META' ? null : c.expiresAt, by: c.connectedBy, mine: c.connectedById === me.id, accounts: c._count.profiles, since: c.createdAt,
@@ -64,10 +77,46 @@ export async function start(req: AuthedRequest, res: Response): Promise<void> {
   if (!ctx.brand.isActive) throw new HttpError(409, 'This project is archived')
   const net = netOf(String(req.params.network || '').toUpperCase())
   if (!net) throw new HttpError(404, 'Metriq does not connect to that network')
-  if (!net.ready()) throw new HttpError(409, `${net.label} is not set up on the server yet: ask whoever runs Metriq to add ${net.env.join(' and ')} to its settings`)
+  const app = await appFor(me.companyId, net)
+  if (!app) throw new HttpError(409, `${net.label} is not set up yet: press "Set up" under Accounts and enter the keys of its developer app`)
   const { state, nonce } = makeState(me, ctx.brand.id, net.key)
   res.cookie(STATE_COOKIE, nonce, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 10 * 60_000, path: '/api/social/connect' })
-  res.json({ url: net.authUrl(state, redirectUri(net)) })
+  res.json({ url: net.authUrl(app, state, redirectUri(net)) })
+}
+
+const appBody = z.object({ appId: z.string().trim().min(1).max(200), secret: z.string().max(500).nullish(), configId: z.string().max(60).nullish() })
+
+/** The network of an address like /projects/:slug/connect/:network/app, for someone who runs that project. */
+async function appScope(req: AuthedRequest) {
+  const me = await socialMe(req)
+  await connectOn(me)
+  const ctx = await loadSocial(me, req.params.slug)
+  needManage(ctx)
+  const net = netOf(String(req.params.network || '').toUpperCase())
+  if (!net) throw new HttpError(404, 'Metriq does not connect to that network')
+  if (!ctx.brand.isActive) throw new HttpError(409, 'This project is archived')
+  return { me, ctx, net }
+}
+
+/**
+ * PUT /api/social/projects/:slug/connect/:network/app { appId, secret?, configId? }: the keys of the network's
+ * developer app, for the whole company. Whoever runs a social project enters them once; after that "Connect"
+ * works for that network in every project. The secret is sealed and never comes back out; left empty it stays
+ * as it is (to change the configuration id alone).
+ */
+export async function setApp(req: AuthedRequest, res: Response): Promise<void> {
+  const { me, net } = await appScope(req)
+  const saved = await saveApp(me, net, parse(appBody, req.body))
+  await recordActivity(me.id, 'social.app.set', 'SocialNetApp', saved.id, { after: { summary: `${saved.fresh ? 'Entered' : 'Changed'} the ${net.label} app keys (app ${saved.appId})` } })
+  res.json({ ok: true, checked: saved.checked })
+}
+
+/** DELETE /api/social/projects/:slug/connect/:network/app: take the company's own keys out. */
+export async function removeApp(req: AuthedRequest, res: Response): Promise<void> {
+  const { me, net } = await appScope(req)
+  const gone = await takeAppOut(me, net)
+  await recordActivity(me.id, 'social.app.remove', 'SocialNetApp', gone.id, { after: { summary: `Took out the ${net.label} app keys` } })
+  res.json({ ok: true, ready: gone.left })
 }
 
 const backTo = (slug: string | null, q: Record<string, string>): string => {
@@ -98,7 +147,9 @@ export async function callback(req: Request, res: Response): Promise<void> {
         res.redirect(backTo(slug, denied ? { connect: 'cancelled' } : { connect: 'failed', why: String(req.query.error_description || req.query.error || 'The network sent nobody back').slice(0, 200) }))
         return
       }
-      const signIn = await net.signIn(String(req.query.code), redirectUri(net))
+      const app = await appFor(state.companyId, net)
+      if (!app) throw new HttpError(409, `${net.label} is not set up any more: its app keys were taken out while you were signing in`)
+      const signIn = await net.signIn(app, String(req.query.code), redirectUri(net))
       const connection = await saveConnection(me, net, signIn)
       const theirs = await netAccounts(connection)
       await refreshKeys(connection, theirs)

@@ -1,4 +1,5 @@
 import { linkOut, unlinkAccount } from '../lib/social/connect'
+import { readyNets } from '../lib/social/apps'
 import { AUTO_KINDS, kindsFor } from '../lib/social/rules'
 import { isOn } from '../lib/flags'
 import type { Response } from 'express'
@@ -101,6 +102,7 @@ async function projectOut(ctx: SocialCtx) {
     // The people who run every project can be asked to approve without being added to it.
     prisma.user.findMany({ where: { isActive: true, OR: [{ role: 'SUPER_ADMIN' }, { role: 'TEAM_LEAD', departmentId: b.departmentId }] }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ])
+  const ready = await readyNets(ctx.me.companyId)
   const active = members.filter((m) => m.user.isActive)
   const inTeam = new Set(active.map((m) => m.user.id))
   const counts = Object.fromEntries(STAGES.map((s) => [s, 0])) as Record<Stage, number>
@@ -114,7 +116,7 @@ async function projectOut(ctx: SocialCtx) {
       ...active.map((m) => ({ id: m.user.id, name: m.user.name, job: m.job, role: m.role })),
       ...leads.filter((l) => !inTeam.has(l.id)).map((l) => ({ id: l.id, name: l.name, job: 'REVIEW', role: 'MANAGER' })),
     ],
-    accounts: profiles.filter((p) => isSocialAccount(p.platform)).map((p) => ({ id: p.id, platform: p.platform, handle: p.handle, url: p.url, status: p.status, link: linkOut(p, p.connection ?? undefined) })),
+    accounts: profiles.filter((p) => isSocialAccount(p.platform)).map((p) => ({ id: p.id, platform: p.platform, handle: p.handle, url: p.url, status: p.status, link: linkOut(p, p.connection ?? undefined, ready) })),
     pillars: pillars.map((p) => ({ id: p.id, name: p.name, color: p.color, posts: p._count.posts })),
     stages: counts,
     // Per network: its limits, the kinds of post an account of it can get, and the kinds Metriq can post itself.

@@ -6,6 +6,7 @@ import { signText, signedBy } from '../auth'
 import { decryptSecret, encryptSecret } from '../leads/inbox'
 import { NetError, netFor, netOf, type Linked, type Net, type NetAccount, type NetSignIn } from './net'
 import { loadSocialById, type SocialCtx, type SocialMe } from './access'
+import { appFor } from './apps'
 
 /**
  * Connecting the accounts of a social project to their network.
@@ -80,7 +81,10 @@ export async function tokenOf(c: SocialConnection): Promise<string> {
   const soon = c.expiresAt && c.expiresAt.getTime() < Date.now() + 2 * 60_000
   if (!soon) return decryptSecret(c.tokenBox)
   if (!net.renew || !c.refreshBox) throw new NetError('The sign-in ran out: connect again', { reconnect: true })
-  const fresh = await net.renew(await decryptSecret(c.refreshBox))
+  // A fresh key is asked for with the keys of the app the sign-in was made with.
+  const app = await appFor(c.companyId, net)
+  if (!app) throw new NetError(`${net.label} is not set up any more: its app keys are missing, so the sign-in cannot be renewed`)
+  const fresh = await net.renew(app, await decryptSecret(c.refreshBox))
   await prisma.socialConnection.update({ where: { id: c.id }, data: { tokenBox: await encryptSecret(fresh.token), refreshBox: fresh.refresh ? await encryptSecret(fresh.refresh) : c.refreshBox, expiresAt: fresh.expiresAt } })
   return fresh.token
 }
@@ -200,11 +204,11 @@ export async function unlinkAccount(profileId: string): Promise<void> {
 }
 
 /** What a screen may know about how an account is connected (never a key). */
-export function linkOut(p: Pick<BrandProfile, 'platform' | 'externalId' | 'externalName' | 'linkedAt' | 'syncedAt' | 'syncError' | 'connectionId'>, connection?: { status: string; lastError: string | null; expiresAt: Date | null; refreshBox: string | null } | null) {
+export function linkOut(p: Pick<BrandProfile, 'platform' | 'externalId' | 'externalName' | 'linkedAt' | 'syncedAt' | 'syncError' | 'connectionId'>, connection: { status: string; lastError: string | null; expiresAt: Date | null; refreshBox: string | null } | null | undefined, ready: ReadonlySet<string>) {
   const net = netFor(p.platform as ProfilePlatform)
   return {
-    /** Metriq can connect this kind of account at all, and the server has that network's keys. */
-    network: net ? { key: net.key, label: net.label, ready: net.ready() } : null,
+    /** Metriq can connect this kind of account at all, and the network's app keys are there (lib/social/apps.ts). */
+    network: net ? { key: net.key, label: net.label, ready: ready.has(net.key) } : null,
     connected: !!p.externalId && !!p.connectionId,
     name: p.externalName,
     since: p.linkedAt,

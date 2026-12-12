@@ -7,6 +7,7 @@ import { bucketFor, bucketStart, gainSeries, growthOf, totalOf, type Growth, typ
 import { NETWORKS, periodBeforeOf, todayStr, type Period } from './out'
 import { accountsOf, lastCounted, statsByAccount, STALE_DAYS } from './read'
 import { netFor } from './net'
+import { readyNets } from './apps'
 
 /**
  * How the accounts and their posts did in a period: everything together, by network, by project, by account,
@@ -206,6 +207,7 @@ export async function analyticsReport(me: SocialMe, period: Period, q: Analytics
     postLines(accounts, byBrand, before.start, before.end),
   ])
   const link = new Map(links.map((l) => [l.id, l]))
+  const ready = await readyNets(me.companyId)
   const postsOf = (list: PostLine[], test: (p: PostLine) => boolean) => sumPosts(list.filter(test))
 
   const rows: AccountLine[] = accounts.map((a) => {
@@ -216,7 +218,7 @@ export async function analyticsReport(me: SocialMe, period: Period, q: Analytics
     const net = netFor(a.platform)
     return {
       id: a.id, platform: a.platform, handle: a.handle, url: a.url, status: a.status, project: projectOut(byBrand.get(a.brandId)!),
-      connected: !!l?.externalId && !!l.connectionId, connectable: !!net && net.ready(), syncedAt: l?.syncedAt ?? null, syncError: l?.syncError ?? null,
+      connected: !!l?.externalId && !!l.connectionId, connectable: !!net && ready.has(net.key), syncedAt: l?.syncedAt ?? null, syncError: l?.syncError ?? null,
       growth: growthOf(list, period.from, period.to), beforeNet: growthOf(list, before.from, before.to).net,
       daysSince, stale: daysSince == null || daysSince > STALE_DAYS,
       posts: postsOf(now, (p) => p.accountId === a.id),

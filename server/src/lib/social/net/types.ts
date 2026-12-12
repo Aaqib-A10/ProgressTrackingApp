@@ -108,18 +108,42 @@ export type PublishResult =
   | { done: true; externalId: string; url: string | null; /** The post is out but its first comment was refused. */ commentError?: string | null; /** The post is out but its cover or thumbnail was refused. */ coverError?: string | null }
   | { done: false; step: Record<string, unknown>; retryInMs: number }
 
+/**
+ * The keys of a network's developer app. Whose they are is decided in lib/social/apps.ts: the company's own,
+ * typed in Metriq, or the ones in the server's .env.
+ */
+export interface NetApp {
+  id: string
+  secret: string
+  /**
+   * Meta: the id of a "Facebook Login for Business" configuration. An app with that kind of login signs in with
+   * a configuration (which holds the permissions) and not with a list of permissions.
+   */
+  configId?: string | null
+}
+
 export interface Net {
   key: NetKey
   label: string
   /** The kinds of account it connects. */
   platforms: ProfilePlatform[]
-  /** The lines the server's .env needs for it (names only). */
+  /** The lines the server's .env can hold for it (names only). */
   env: string[]
-  ready(): boolean
-  authUrl(state: string, redirectUri: string): string
-  signIn(code: string, redirectUri: string): Promise<NetSignIn>
+  /** The app keys in the server's .env, when both lines are there. */
+  serverApp(): NetApp | null
+  /** What the network calls the two keys in its developer app. */
+  keyNames: { id: string; secret: string }
+  /** What an app id of this network looks like, and what is said when something else is typed. */
+  idShape: RegExp
+  idWords: string
+  /** The permissions the sign-in asks for. */
+  scopes: string[]
+  authUrl(app: NetApp, state: string, redirectUri: string): string
+  signIn(app: NetApp, code: string, redirectUri: string): Promise<NetSignIn>
+  /** Ask the network whether it knows this id with this secret; throws NetError when it says no. Only where the network has such a question. */
+  check?(app: NetApp): Promise<void>
   /** A fresh key from the long-lived one, where the network works that way. */
-  renew?(refresh: string): Promise<{ token: string; refresh: string | null; expiresAt: Date | null }>
+  renew?(app: NetApp, refresh: string): Promise<{ token: string; refresh: string | null; expiresAt: Date | null }>
   accounts(token: string): Promise<NetAccount[]>
   counts(a: Linked): Promise<NetCounts>
   posts(a: Linked, since: Date): Promise<NetPost[]>
