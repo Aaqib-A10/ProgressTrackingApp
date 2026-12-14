@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, AtSign, Bell, BellOff, Settings, CalendarClock, CalendarDays, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, ClipboardList, FolderOpen, Flag, Inbox, MessageSquare, Sparkles, UserPlus } from 'lucide-react'
+import { AlertTriangle, AtSign, Bell, BellOff, Settings, CalendarClock, CalendarDays, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, ClipboardList, FolderOpen, Flag, Inbox, MessageSquare, Sparkles, Trash2, UserPlus } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { fmtAgo, fmtDateTime } from '../../components/projects/pmUi'
 import { getMutedCategories, getNotificationHistory, getNotifications, markAllNotificationsRead, markNotificationRead, saveMutedCategories, type StoredNotification } from '../../lib/notificationsApi'
@@ -18,6 +18,7 @@ const ICON: Record<string, JSX.Element> = {
   TASK_COMMENT: <MessageSquare size={16} className="text-primary-ink" />,
   MENTION: <AtSign size={16} className="text-primary-ink" />,
   PROJECT_MEMBER_ADDED: <UserPlus size={16} className="text-highlight-ink" />,
+  PROJECT_DELETED: <Trash2 size={16} className="text-danger-ink" />,
   EXTENSION_REQUESTED: <CalendarClock size={16} className="text-warning-ink" />,
   TASK_REVIEW: <ClipboardCheck size={16} className="text-highlight-ink" />,
   MEETING: <CalendarDays size={16} className="text-primary-ink" />,

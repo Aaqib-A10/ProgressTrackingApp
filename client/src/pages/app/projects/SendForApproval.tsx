@@ -5,7 +5,7 @@ import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls } from '../../../components/projects/pmUi'
 import { useAuth } from '../../../lib/auth'
-import { errMsg, projectsApi, type PersonRef, type PmFileItem } from '../../../lib/projectsApi'
+import { errMsg, pageTaskWords, projectsApi, type PersonRef, type PmFileItem } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
 
 /**
@@ -64,7 +64,7 @@ export function SendForApproval({ file, members, projectKey, changes, before, on
     try {
       if (before) await before()
       const r = await projectsApi.setFileStatus(file.id, 'IN_REVIEW', note.trim() || undefined, picked.id)
-      addToast({ type: 'success', message: `Sent to ${picked.name} for approval` })
+      addToast({ type: 'success', message: `Sent to ${picked.name} for approval${pageTaskWords(r)}` })
       onSent(r.file)
     } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusy(false) }
   }

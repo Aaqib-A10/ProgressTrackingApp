@@ -1241,6 +1241,7 @@ enum NotificationType {
   EXTENSION_REQUESTED
   EXTENSION_DECIDED
   PROJECT_MEMBER_ADDED
+  PROJECT_DELETED
   CHAT_MESSAGE
   TASK_REVIEW
   MEETING
@@ -2485,6 +2486,12 @@ model PmTask {
   sprint                PmSprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
   /// What must be true for it to count as done ("acceptance criteria").
   acceptance            String?
+  /// The page (a file of the project's Content or Files) this task is about, when Metriq made the task itself
+  /// (lib/pm/pageTasks.ts). fileRole: HOLDER = the page was handed to the assignee, REVIEW = it was sent to the
+  /// assignee for approval. Both empty on every other task.
+  fileId                String?
+  file                  PmFile?   @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  fileRole              String?
   isOverdue             Boolean   @default(false)
   overdueSince          DateTime?
   lastOverdueNotifiedAt DateTime?
@@ -2514,6 +2521,7 @@ model PmTask {
   @@index([createdById])
   @@index([parentId])
   @@index([sprintId])
+  @@index([fileId])
   @@index([companyId])
 }
 
@@ -2770,6 +2778,8 @@ model PmFile {
   docComments  PmDocComment[]
   docImages    PmDocImage[]
   events       PmFileEvent[]
+  /// The tasks Metriq made for this page (handed to someone, sent to someone for approval).
+  tasks        PmTask[]
 
   @@index([projectId, categoryId])
   @@index([projectId, folderId])

@@ -17,7 +17,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowRight, CheckSquare, ChevronDown, ChevronUp, GripVertical, MessageSquare, Paperclip, Plus } from 'lucide-react'
+import { ArrowRight, CheckSquare, ChevronDown, ChevronUp, FileText, GripVertical, MessageSquare, Paperclip, Plus } from 'lucide-react'
 import type { BoardColumn, TaskCard } from '../../../lib/projectsApi'
 import { AvatarStack, DueChip, PriorityGlyph, StatusIcon, PRIORITY_META } from '../../../components/projects/pmUi'
 import { LabelChip } from '../../../components/projects/Pickers'
@@ -452,6 +452,7 @@ export function CardBody({ task, lifted }: { task: TaskCard; lifted?: boolean })
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <span className="inline-flex h-5 items-center rounded-md border border-line px-1" title={`${PRIORITY_META[task.priority].label} priority`}><PriorityGlyph priority={task.priority} size={13} /></span>
         <DueChip dueAt={task.dueAt} category={task.category} compact />
+        {task.page && <span className="inline-flex h-5 items-center gap-1 rounded-md border border-line px-1.5 text-[11px] text-ink-muted" title={task.page.role === 'REVIEW' ? 'Sent to them for approval' : 'Handed over to them'}><FileText size={12} />{task.page.role === 'REVIEW' ? 'To approve' : task.page.kind === 'DOC' ? 'Page' : 'File'}</span>}
         {task.labels.map((l) => <LabelChip key={l.id} label={l} />)}
       </div>
       {hasFoot && (

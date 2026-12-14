@@ -23,6 +23,8 @@ export const CARD_INCLUDE = {
   children: { where: { deletedAt: null }, select: { column: { select: { category: true } } } },
   _count: { select: { comments: { where: { deletedAt: null } }, attachments: true, reviews: { where: { deletedAt: null } } } },
   reviews: { where: { deletedAt: null }, select: { verdict: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+  // The page a task was made for (lib/pm/pageTasks.ts). Its name is not sent: the task's own title carries it.
+  file: { select: { id: true, kind: true, folderId: true, deletedAt: true } },
 } satisfies Prisma.PmTaskInclude
 
 export type CardTask = Prisma.PmTaskGetPayload<{ include: typeof CARD_INCLUDE }>
@@ -58,6 +60,8 @@ export function serializeCard(t: CardTask) {
       reviews: t._count.reviews,
     },
     lastReviewVerdict: t.reviews[0]?.verdict ?? null,
+    // Made by Metriq for a page handed over (HOLDER) or sent for approval (REVIEW): where the page is. Null on other tasks.
+    page: t.file && t.fileRole && !t.file.deletedAt ? { id: t.file.id, kind: t.file.kind, folderId: t.file.folderId, role: t.fileRole } : null,
     updatedAt: t.updatedAt.toISOString(),
     createdAt: t.createdAt.toISOString(),
   }

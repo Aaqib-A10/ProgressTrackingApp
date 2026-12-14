@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, ClipboardCheck, Copy, Download, History, Link2, ListTree, MessageSquare, MessagesSquare, Paperclip, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, ClipboardCheck, Copy, Download, FileText, History, Link2, ListTree, MessageSquare, MessagesSquare, Paperclip, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
@@ -12,7 +12,7 @@ import { TaskExtras } from '../../../components/projects/TaskExtras'
 import { POINT_CHOICES, PointsBadge, SubtaskProgress, TASK_TYPES, TYPE_META, TypeIcon, fmtPoints } from '../../../components/projects/agileUi'
 import { flagOn } from '../../../lib/flags'
 import { PRIORITIES, PRIORITY_META, PersonAvatar, PriorityGlyph, StatusIcon, fieldCls, fmtAgo, fmtBytes, fmtDateTime, fmtSpan, fromLocalInput, toLocalInput } from '../../../components/projects/pmUi'
-import { errMsg, projectsApi, type ActivityRow, type BoardColumn, type Label, type PmPriority, type ProjectMember, type Sprint, type TaskCard, type TaskDetail, type TaskPerms, type TaskType } from '../../../lib/projectsApi'
+import { errMsg, projectsApi, type ActivityRow, type BoardColumn, type Label, type PmPriority, type ProjectMember, type Sprint, type TaskCard, type TaskDetail, type TaskPerms, type TaskType, taskPageLink } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
 import { copyText } from '../../../lib/workLogApi'
 
@@ -422,6 +422,16 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
                 )}
               </>
             )}
+            {task.page && (
+              <>
+                <dt className={dtCls}>{task.page.role === 'REVIEW' ? 'To approve' : 'Handed over'}</dt>
+                <dd className="flex h-8 items-center px-2.5">
+                  <Link to={taskPageLink(task.projectKey, task.page)} className="inline-flex min-w-0 items-center gap-1.5 font-medium text-primary-ink hover:underline">
+                    <FileText size={14} className="shrink-0" /><span className="truncate">{task.page.kind === 'DOC' ? 'Open the page' : 'Open it in Files'}</span>
+                  </Link>
+                </dd>
+              </>
+            )}
             <dt className={dtCls}>Assigned by</dt>
             <dd className="flex h-8 items-center gap-2 px-2.5 text-ink"><PersonAvatar person={task.createdBy} size={20} /><span className="truncate">{task.createdBy.name}</span> <span className="shrink-0 text-body-sm text-ink-faint">{fmtAgo(task.createdAt)}</span></dd>
             <dt className={dtCls}>Assigned to</dt>
@@ -603,6 +613,7 @@ const ACTION_TEXT: Record<string, string> = {
   parent_changed: 'changed what it is part of',
   sprint_changed: 'moved it',
   reopened: 'reopened the task',
+  restored: 'put the task back on the board',
   deleted: 'deleted the task',
 }
 

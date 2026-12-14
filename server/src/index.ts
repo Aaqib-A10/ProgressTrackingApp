@@ -27,6 +27,7 @@ import { scheduleNotes } from './controllers/chatController'
 import { recoverNotes } from './lib/pm/notes'
 import { captureError, flushErrors } from './lib/health/errors'
 import { fillContactsFromRaw } from './lib/dialerRaw'
+import { fillPageTasksEverywhere } from './lib/pm/pageTasks'
 import { startBreakCutoff } from './lib/breakCutoff'
 import { startBillingReminders } from './lib/billing/cron'
 import { setAuditBaseUrl, startHealthAudit } from './lib/health/audit'
@@ -87,6 +88,8 @@ app.listen(PORT, () => {
   startHealthAudit()
   // Leads imported before the import learned First/Last Name and more website columns.
   void fillContactsFromRaw().then((n) => { if (n) console.log(`[dialer] filled contact name / website / industry on ${n} leads from their import rows`) }).catch((e: Error) => captureError({ source: 'JOB', message: `Fill lead names from import rows: ${e.message}`, stack: e.stack, route: 'job:dialer-fill-contacts' }))
+  // Project files handed to someone, or sent to someone for approval, before those became tasks: they get their task now.
+  void fillPageTasksEverywhere().then((n) => { if (n) console.log(`[projects] made ${n} tasks for files that were already handed over or sent for approval`) }).catch((e: Error) => captureError({ source: 'JOB', message: `Tasks for files already handed over: ${e.message}`, stack: e.stack, route: 'job:pm-page-tasks-fill' }))
   // When a call with the AI note taker on ends, write its notes.
   setOnCallEnded((c) => { if (c.noteTaker) scheduleNotes(c.callId) })
   // Notes interrupted by a restart or deploy are written now.

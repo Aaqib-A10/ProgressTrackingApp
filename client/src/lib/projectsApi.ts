@@ -47,6 +47,8 @@ export interface ProjectPerms {
   canManage: boolean
   canContribute: boolean
   canArchive: boolean
+  /** Whoever made the project, and Super Admins: may delete it for good. */
+  canDelete: boolean
   /** The roles this person may give when adding people to the project; empty when they may not add anyone. */
   addRoles: PmRole[]
 }
@@ -62,6 +64,25 @@ export interface BoardColumn {
 }
 
 export interface Label { id: string; name: string; color: string }
+
+/** How much a project holds (asked before it is deleted). */
+export interface ProjectContents { tasks: number; pages: number; files: number; messages: number; members: number }
+
+/**
+ * On a task Metriq made for a file of the project: which file, and why (HOLDER = it was handed to the
+ * assignee, REVIEW = it was sent to the assignee for approval).
+ */
+export interface TaskPage { id: string; kind: 'FILE' | 'LINK' | 'DOC'; folderId: string | null; role: 'HOLDER' | 'REVIEW' }
+/** The task a hand-over or a request for approval made (or moved to that person); null when there is none. */
+export interface PageTaskRef { code: string; made: boolean }
+
+/** What a toast adds after "Handed over to X" or "Sent to X for approval". */
+export const pageTaskWords = (r: { task?: PageTaskRef | null; taskLocked?: boolean }): string =>
+  r.task ? `. It is their task ${r.task.code} now.` : r.taskLocked ? '. No task was made: it is in a locked folder, and the board is open to the whole project.' : ''
+
+/** Where the file of such a task opens: the document itself, or its folder in the Files tab. */
+export const taskPageLink = (projectKey: string, p: TaskPage): string =>
+  p.kind === 'DOC' ? `/app/projects/${encodeURIComponent(projectKey)}/docs/${p.id}` : `/app/projects/${encodeURIComponent(projectKey)}?view=files${p.folderId ? `&folder=${p.folderId}` : ''}`
 
 export interface TaskCard {
   id: string
@@ -81,6 +102,7 @@ export interface TaskCard {
   labels: Label[]
   counts: { comments: number; attachments: number; checklistDone: number; checklistTotal: number; reviews: number }
   lastReviewVerdict: ReviewVerdict | null
+  page?: TaskPage | null
   /** Shown only in projects that use types, points, subtasks and sprints (BoardData.agile). */
   type: TaskType
   points: number | null
@@ -323,6 +345,9 @@ export const projectsApi = {
   create: (body: { name: string; key: string; description?: string; color?: string; members?: { userId: string; role: PmRole }[] }) => api.post<{ project: Project }>('/projects', body),
   update: (key: string, body: Partial<Pick<Project, 'name' | 'key' | 'description' | 'color' | 'overdueNotifyAdmins' | 'overdueRepeatHours' | 'reminderOffsetsMinutes' | 'workFolder' | 'agile'>>) => api.patch<{ project: Project }>(`/projects/${k(key)}`, body),
   archive: (key: string, archived: boolean) => api.post<{ project: Project }>(`/projects/${k(key)}/archive`, { archived }),
+  contents: (key: string) => api.get<{ contents: ProjectContents }>(`/projects/${k(key)}/contents`),
+  /** For good, with everything in it. `confirm` is the project's name as the person typed it. */
+  deleteProject: (key: string, confirm: string) => api.post<void>(`/projects/${k(key)}/delete`, { confirm }),
   board: (key: string, showOldDone = false) => api.get<BoardData>(`/projects/${k(key)}/board${showOldDone ? '?showOldDone=1' : ''}`),
 
   members: (key: string) => api.get<{ members: { userId: string; name: string; email: string; isActive: boolean; role: PmRole }[] }>(`/projects/${k(key)}/members`),
@@ -392,8 +417,8 @@ export const projectsApi = {
   updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string; status?: FileStatus | null; categoryId?: string | null }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
   /** Send for approval, approve, ask for changes, put live: with a word for the people who are told. */
-  setFileStatus: (id: string, status: FileStatus | null, note?: string, reviewerId?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}), ...(reviewerId ? { reviewerId } : {}) }),
-  assignFile: (id: string, userId: string | null, note?: string) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/assign`, { userId, ...(note ? { note } : {}) }),
+  setFileStatus: (id: string, status: FileStatus | null, note?: string, reviewerId?: string) => api.post<{ file: PmFileItem; task?: PageTaskRef | null; taskLocked?: boolean }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}), ...(reviewerId ? { reviewerId } : {}) }),
+  assignFile: (id: string, userId: string | null, note?: string) => api.post<{ file: PmFileItem; task?: PageTaskRef | null; taskLocked?: boolean }>(`/projects/files/${id}/assign`, { userId, ...(note ? { note } : {}) }),
   fileEvents: (id: string) => api.get<{ events: FileEvent[] }>(`/projects/files/${id}/events`),
   // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)
   folderLock: (id: string) => api.get<FolderLock>(`/projects/files/folders/${id}/access`),

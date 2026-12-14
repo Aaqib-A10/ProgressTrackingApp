@@ -4,7 +4,7 @@ import { Button } from '../../../../components/ui/Button'
 import { Modal } from '../../../../components/ui/Modal'
 import { useToast } from '../../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtDateTime } from '../../../../components/projects/pmUi'
-import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
+import { errMsg, pageTaskWords, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { cn } from '../../../../lib/cn'
 import { FloatingMenu, MenuButton, StatusPill, statusOf } from '../FileStatus'
 import { SendForApproval } from '../SendForApproval'
@@ -129,7 +129,7 @@ export function HandOver({ file, members, onChanged, compact }: { file: PmFileIt
   const assign = async (userId: string | null, note?: string) => {
     try {
       const r = await projectsApi.assignFile(file.id, userId, note)
-      addToast({ type: 'success', message: userId ? `Handed over to ${r.file.assignee?.name ?? 'them'}` : 'Not handed to anyone now' })
+      addToast({ type: 'success', message: userId ? `Handed over to ${r.file.assignee?.name ?? 'them'}${pageTaskWords(r)}` : 'Not handed to anyone now' })
       onChanged(r.file)
     } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
   }
@@ -158,7 +158,7 @@ export function HandOver({ file, members, onChanged, compact }: { file: PmFileIt
       )}
       {to && (
         <NoteDialog
-          title={`Hand over to ${to.name}`} intro={`${to.name} is told that "${file.name}" is with them now${file.status ? ` (${statusOf(file.status)?.label})` : ''}.`} confirm="Hand over" noteLabel="A note for them (optional)"
+          title={`Hand over to ${to.name}`} intro={`${to.name} is told that "${file.name}" is with them now${file.status ? ` (${statusOf(file.status)?.label})` : ''}. It becomes a task for them, on the board and in their My Tasks.`} confirm="Hand over" noteLabel="A note for them (optional)"
           onClose={() => setTo(null)} onConfirm={async (note) => { await assign(to.id, note || undefined); setTo(null) }}
         />
       )}

@@ -21,6 +21,31 @@
   project admins. An archived project takes new people from its admins only. The people who were added are told;
   when it was not a project admin who added them, the project admins are told too, each addition is one line in the
   Activity Log, and Settings, Members shows "added by" on each person.
+* **A project can be deleted for good** (asked for 14 Dec 2026), from Settings, General, Danger zone, by whoever made
+  the project, while they are still a project admin of it, and by Super Admins (a project admin who did not make
+  it cannot; `mayDeleteProject` in `projectsController.ts` is the one line to change). It is not a Trash: the project goes with its tasks, comments,
+  pages, files (also what is in its Trash, and the uploaded files on disk), chat, sprints and members, and cannot be
+  brought back. The window says how much is in it and wants the project's name typed; the server checks the name
+  too. Everyone else who was in it is told, notifications that led into it or into its chat are taken out, Metra
+  forgets what it had read of it within the minute, and it is one line in the Activity Log. To keep a project and only hide it, a Super Admin archives it, as before.
+* **A page handed to someone is their task** (asked for 14 Dec 2026; `lib/pm/pageTasks.ts`). "Handed to" on a file of
+  Content or Files makes a task for that person in the project's starting column, named after the file, made by
+  whoever handed it over: it is on the board and in their My Tasks, and they are told once (in Metriq and by email)
+  with the task's code. Handed to someone else, the same task moves; handed to nobody, archived or moved to the
+  Trash, it leaves the board (it comes back with the file from the Trash); it is done by itself when the file goes
+  live. Sent to a named person for approval makes "Approve: <name>" for them the same way: it moves when the file
+  is sent to someone else, is done when the file is approved or sent back, and leaves the board when the file is
+  taken back. Sent to "the project admins" makes no task. No task is made for a file inside a locked folder, because
+  the board is open to the whole project and that file's name is not; the screen says so. A file that goes behind
+  a lock (its folder is locked, or it is moved into a locked one) takes all its tasks off the board, the finished
+  ones too; when the lock is opened the ones still to do come back, and a file handed over while it was locked
+  gets its task then. A file taken out of the archive gets its task back the same way. Only a task the file
+  itself took off the board comes back (the activity says `by: page`): one that was finished, or that a person
+  deleted by hand, stays as it is. A file that is live already can still be handed over: that task is finished
+  by hand. The link goes one way: moving or reassigning
+  the task on the board does not change the file. Files handed over or waiting for approval
+  before this existed get their task the first time the server starts after the change, without a second
+  notification.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

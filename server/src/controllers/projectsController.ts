@@ -3,7 +3,8 @@ import { z } from 'zod'
 import type { PmColumnCategory } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
-import { addableRoles, HttpError, loadProjectCtx, PROJECT_CREATOR_ROLES, PROJECT_KEY_RE, projectAdminIds, visibleProjectIds } from '../lib/pm/access'
+import { addableRoles, HttpError, loadProjectCtx, PROJECT_CREATOR_ROLES, PROJECT_KEY_RE, projectAdminIds, projectMemberIds, visibleProjectIds } from '../lib/pm/access'
+import { deleteProjectForGood, projectContents } from '../lib/pm/deleteProject'
 import { parse, viewer } from '../lib/pm/http'
 import { CARD_INCLUDE, createProjectWithDefaults, serializeCard, syncProjectChannel } from '../lib/pm/tasks'
 import { DEFAULT_PREFS, pmNotify } from '../lib/pm/pmNotify'
@@ -126,6 +127,11 @@ export async function getProject(req: AuthedRequest, res: Response): Promise<voi
   res.json({ project: serializeProject(ctx.project), perms: perms(ctx) })
 }
 
+/** Who deletes a project for good: whoever made it, and Super Admins. */
+// Whoever made it, while they are still a project admin of it (Settings, where the button is, opens for project admins only).
+const mayDeleteProject = (ctx: Awaited<ReturnType<typeof loadProjectCtx>>): boolean => ctx.isSuperAdmin || (ctx.project.ownerId === ctx.me.id && ctx.pmRole === 'ADMIN')
+const ONLY_ITS_MAKER = 'Only the person who made this project or a Super Admin can delete it'
+
 function perms(ctx: Awaited<ReturnType<typeof loadProjectCtx>>) {
   return {
     projectRole: ctx.pmRole,
@@ -133,6 +139,7 @@ function perms(ctx: Awaited<ReturnType<typeof loadProjectCtx>>) {
     canManage: ctx.canManage,
     canContribute: ctx.canContribute,
     canArchive: ctx.isSuperAdmin,
+    canDelete: mayDeleteProject(ctx),
     // The roles this person may give when adding people; empty when they may not add anyone.
     addRoles: addableRoles(ctx),
   }
@@ -182,6 +189,57 @@ export async function archiveProject(req: AuthedRequest, res: Response): Promise
   const archived = req.body?.archived !== false
   const project = await prisma.pmProject.update({ where: { id: ctx.project.id }, data: { status: archived ? 'ARCHIVED' : 'ACTIVE' } })
   res.json({ project: serializeProject(project) })
+}
+
+/** GET /api/projects/:key/contents — how much the project holds, for the window that asks before it is deleted. */
+export async function getProjectContents(req: AuthedRequest, res: Response): Promise<void> {
+  const ctx = await loadProjectCtx(req.params.key, viewer(req))
+  if (!mayDeleteProject(ctx)) throw new HttpError(403, ONLY_ITS_MAKER)
+  res.json({ contents: await projectContents(ctx.project.id) })
+}
+
+/**
+ * POST /api/projects/:key/delete { confirm } — the project and everything in it, for good (lib/pm/deleteProject.ts
+ * has what goes). `confirm` is the project's name, typed by the person: the server checks it too, so a stray
+ * call deletes nothing. The people who were in it are told, and it is one line in the Activity Log.
+ */
+export async function deleteProject(req: AuthedRequest, res: Response): Promise<void> {
+  const ctx = await loadProjectCtx(req.params.key, viewer(req))
+  if (!mayDeleteProject(ctx)) throw new HttpError(403, ONLY_ITS_MAKER)
+  const { confirm } = parse(z.object({ confirm: z.string().max(200) }), req.body ?? {})
+  const { project, me } = ctx
+  if (confirm.trim().toLowerCase() !== project.name.trim().toLowerCase()) throw new HttpError(422, "Type the project's name to delete it")
+  const [memberIds, had, actor] = await Promise.all([
+    projectMemberIds(project.id),
+    projectContents(project.id),
+    prisma.user.findUnique({ where: { id: me.id }, select: { name: true } }),
+  ])
+  const { conversationIds, shareIds } = await deleteProjectForGood(project.id)
+  // Notifications that led into the project, its chat or a file shared from it lead nowhere now (and its key is
+  // free for a new project).
+  // The company is named here too: a key is one per company, not one in all of Metriq.
+  const at = `/app/projects/${encodeURIComponent(project.key)}`
+  await prisma.notification.deleteMany({
+    where: {
+      companyId: project.companyId,
+      OR: [
+        { link: at }, { link: { startsWith: `${at}?` } }, { link: { startsWith: `${at}/` } },
+        ...conversationIds.map((id) => ({ link: `/app/chat?c=${id}` })),
+        ...(shareIds.length ? [{ entityType: 'PmFileShare', entityId: { in: shareIds } }] : []),
+      ],
+    },
+  })
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  await recordActivity(me.id, 'DELETE', 'PmProject', project.id, {
+    before: { summary: `Deleted the project ${project.key} ${project.name} for good, with its ${count(had.tasks, 'task', 'tasks')}, ${count(had.pages, 'page', 'pages')}, ${count(had.files, 'file', 'files')} and its chat` },
+  })
+  await pmNotify({
+    userIds: [...memberIds], actorId: me.id, type: 'PROJECT_DELETED',
+    title: `${actor?.name ?? 'Someone'} deleted the project ${project.name}`,
+    body: 'Its tasks, pages, files and chat are gone with it.',
+    link: '/app/projects',
+  })
+  res.status(204).end()
 }
 
 // ---------- Members ----------

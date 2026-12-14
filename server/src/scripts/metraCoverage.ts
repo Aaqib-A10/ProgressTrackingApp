@@ -111,6 +111,7 @@ const NOT_DATA: Record<string, string> = {
   '/api/import/template/:what': 'an example file to download',
   '/api/projects/tasks/:code/dependencies': 'what one ticket waits on (shown in the task window)',
   '/api/projects/tasks/:code/time': "one ticket's time entries (projects.time reads the asker's own time)",
+  '/api/projects/:key/contents': 'how much a project holds, counted for the window that asks before the project is deleted',
   '/api/projects/:key/recurrences': "a project's repeating tasks (a setting; the tasks they make are ordinary tickets)",
   '/api/notes/:id': 'one note opened on its own (the same notes are read by the notes.mine entry)',
   '/api/worklog/note-sources': 'a helper of the to-do notes form',

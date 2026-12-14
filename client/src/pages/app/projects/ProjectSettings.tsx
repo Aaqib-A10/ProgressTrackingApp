@@ -10,7 +10,7 @@ import { useToast } from '../../../components/ui/Toast'
 import { CATEGORY_LABEL, PersonAvatar, ROLE_META, SWATCHES, fieldCls } from '../../../components/projects/pmUi'
 import { LabelChip } from '../../../components/projects/Pickers'
 import { AddPeople } from '../../../components/projects/AddPeople'
-import { errMsg, projectsApi, type BoardColumn, type BoardData, type ColumnCategory, type PmRole } from '../../../lib/projectsApi'
+import { errMsg, projectsApi, type BoardColumn, type BoardData, type ColumnCategory, type PmRole, type ProjectContents } from '../../../lib/projectsApi'
 import { PictureEditor, ProjectPicture } from '../../../components/ui/Pictures'
 import { cn } from '../../../lib/cn'
 import { Recurrences } from '../../../components/projects/Recurrences'
@@ -71,6 +71,7 @@ function General({ data, onSaved }: { data: BoardData; onSaved: () => void }) {
   const [workFolder, setWorkFolder] = useState(p.workFolder ?? '')
   const [color, setColor] = useState(p.color)
   const [busy, setBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const keyLocked = p.taskCounter > 0
   async function save() {
     setBusy(true)
@@ -120,17 +121,58 @@ function General({ data, onSaved }: { data: BoardData; onSaved: () => void }) {
           </div>
         </Card>
       )}
-      {data.perms.canArchive && (
+      {(data.perms.canArchive || data.perms.canDelete) && (
         <Card title="Danger zone">
+          {data.perms.canArchive && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-body-md text-ink-muted">{p.status === 'ARCHIVED' ? 'This project is archived. Restore it to make it active again.' : 'Archiving hides the project from everyone\'s list and stops its deadline alerts. Nothing is deleted.'}</p>
             <Button variant={p.status === 'ARCHIVED' ? 'secondary' : 'danger'} onClick={async () => {
               try { await projectsApi.archive(p.key, p.status !== 'ARCHIVED'); addToast({ type: 'success', message: p.status === 'ARCHIVED' ? 'Project restored' : 'Project archived' }); onSaved() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
             }}>{p.status === 'ARCHIVED' ? 'Restore project' : 'Archive project'}</Button>
           </div>
+          )}
+          {data.perms.canDelete && (
+            <div className={cn('flex flex-wrap items-center justify-between gap-3', data.perms.canArchive && 'mt-4 border-t border-line pt-4')}>
+              <p className="min-w-0 flex-1 text-body-md text-ink-muted">Deleting removes the project with its tasks, pages, files and chat, for good. It cannot be brought back.</p>
+              <Button variant="danger" leadingIcon={<Trash2 size={15} />} onClick={() => setDeleting(true)}>Delete project</Button>
+            </div>
+          )}
         </Card>
       )}
+      {deleting && <DeleteProject project={p} onClose={() => setDeleting(false)} onDeleted={() => navigate('/app/projects')} />}
     </div>
+  )
+}
+
+/** Asks before a project is deleted for good: says what goes with it, and wants its name typed. */
+function DeleteProject({ project, onClose, onDeleted }: { project: { key: string; name: string }; onClose: () => void; onDeleted: () => void }) {
+  const { addToast } = useToast()
+  const [contents, setContents] = useState<ProjectContents | null>(null)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { projectsApi.contents(project.key).then((r) => setContents(r.contents)).catch(() => undefined) }, [project.key])
+  const matches = typed.trim().toLowerCase() === project.name.trim().toLowerCase()
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  async function go() {
+    setBusy(true)
+    try {
+      await projectsApi.deleteProject(project.key, typed)
+      addToast({ type: 'success', message: `${project.name} was deleted` })
+      onDeleted()
+    } catch (e) { addToast({ type: 'error', message: errMsg(e) }); setBusy(false) }
+  }
+  return (
+    <Modal open onClose={onClose} title={`Delete ${project.name}`} size="sm"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="danger" disabled={busy || !matches} onClick={() => void go()}>{busy ? 'Deleting…' : 'Delete for good'}</Button></>}>
+      <p className="mb-3 text-body-sm text-ink">
+        This deletes <b>{project.name}</b> and everything in it, straight away and for good:{' '}
+        {contents ? `${count(contents.tasks, 'task', 'tasks')}, ${count(contents.pages, 'page', 'pages')}, ${count(contents.files, 'file', 'files')} and ${count(contents.messages, 'message', 'messages')} in its chat, with what is in its Trash` : 'its tasks, pages, files and chat'}.
+        {' '}Everyone else in the project is told. It cannot be brought back.
+      </p>
+      <label className="block text-body-sm font-semibold text-ink">Type the project's name to confirm
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={project.name} className={cn(fieldCls, 'mt-1 font-normal')} autoFocus />
+      </label>
+    </Modal>
   )
 }
 

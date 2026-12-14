@@ -51,6 +51,7 @@ export const NOTIFY_TYPE_CATEGORY: Record<string, NotifyCategory> = {
   EXTENSION_REQUESTED: 'tasks',
   EXTENSION_DECIDED: 'tasks',
   PROJECT_MEMBER_ADDED: 'tasks',
+  PROJECT_DELETED: 'tasks',
   MEETING: 'tasks',
   MENTION: 'tasks',
   CHAT_MESSAGE: 'tasks',

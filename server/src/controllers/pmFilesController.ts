@@ -10,6 +10,8 @@ import { HttpError, loadProjectCtx, type PmViewer, type ProjectCtx } from '../li
 import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
 import { applyStatus, recordFileEvent } from '../lib/pm/docs'
+import { closePageTasks, givePageTask, hidePageTasks, renamePageTasks, reopenPageTasks, restorePageTasks, type PageRole, type PageTask } from '../lib/pm/pageTasks'
+import { captureError } from '../lib/health/errors'
 import { pmNotify, trunc } from '../lib/pm/pmNotify'
 import { projectAdminIds, projectMemberIds } from '../lib/pm/access'
 import { recordActivity } from '../lib/audit'
@@ -17,7 +19,7 @@ import { contentDisposition } from '../lib/contentDisposition'
 import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
 import {
   BLOCKED_EXT, FILES_DIR, MAX_BIG_FILE_BYTES, MAX_FILE_BYTES, PIECE_BYTES, PREVIEW_TYPES, TRASH_DAYS,
-  canAdd, canChange, canRestore, cleanName, extOf, folderNameTaken, freeFileName, hiddenFolders, loadTree, pathOf, purgeItem,
+  canAdd, canChange, canRestore, cleanName, extOf, folderNameTaken, freeFileName, hiddenFolders, innermostLock, loadTree, pathOf, purgeItem,
   readFileTextLater, shareCovering, subtreeOf, type ShareRow, type Tree,
 } from '../lib/pm/files'
 
@@ -191,6 +193,47 @@ export function fileLink(projectKey: string, f: { id: string; kind: string; fold
 
 const nameOf = async (id: string): Promise<string> => (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? 'Someone'
 
+const whatIs = (f: { kind: string }) => (f.kind === 'DOC' ? 'document' : f.kind === 'LINK' ? 'link' : 'file')
+
+/**
+ * A file handed to someone, or sent to someone for approval, is also a task for them, on the board and in their
+ * My Tasks (lib/pm/pageTasks.ts). Not for what is inside a locked folder: the board is open to the whole
+ * project, and the name of such a file is not.
+ */
+async function pageTaskFor(a: Access, file: PmFile, role: PageRole, to: { id: string }, note?: string | null): Promise<PageTask | null> {
+  if (innermostLock(a.tree, file.folderId)) return null
+  const t = await givePageTask({ page: { id: file.id, name: file.name, projectId: a.project.id, what: whatIs(file), live: file.status === 'LIVE' }, role, toId: to.id, actorId: a.me.id, actorName: await nameOf(a.me.id), note })
+  // Its folder was locked by someone else in the same moment: the task does not stay on the board.
+  if (t && innermostLock(await loadTree(a.project.id), file.folderId)) { await hidePageTasks([file.id], a.me.id); return null }
+  return t
+}
+/**
+ * A step that keeps the tasks in line with a file after the change to the file is saved. When it fails the
+ * change stands (asking again would do nothing, the file is as asked already) and the fault is in the error log.
+ */
+async function afterwards(what: string, step: () => Promise<unknown>): Promise<void> {
+  try { await step() } catch (e) {
+    captureError({ source: 'SERVER', message: `Page tasks (${what}): ${(e as Error).message}`, stack: (e as Error).stack, route: 'pm:page-tasks' })
+  }
+}
+const taskWords = (t: PageTask | null): string | null => (t ? `It is your task ${t.code}, on the board and in My Tasks.` : null)
+const taskOut = (t: PageTask | null) => (t ? { code: t.code, made: t.made } : null)
+/** The files in this folder and in every folder under it (also the ones in the Trash). */
+async function filesInside(a: Access, folderId: string): Promise<string[]> {
+  const ids = subtreeOf(a.tree, folderId)
+  return (await prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId: { in: ids } }, select: { id: true } })).map((f) => f.id)
+}
+/** This folder (and what is inside it) is behind a lock now: every task of its files leaves the board, the finished ones too. */
+async function tasksOffForFolders(a: Access, folderId: string): Promise<void> {
+  await hidePageTasks(await filesInside(a, folderId), a.me.id)
+}
+/** This folder came out from behind a lock: its files get their tasks again (not the ones still inside a locked folder). */
+async function tasksBackForFolders(a: Access, folderId: string): Promise<void> {
+  await reopenPageTasks(await filesInside(a, folderId))
+}
+/** True when a task was due and none was made because the file is inside a locked folder (the screen says so). */
+const noTaskLocked = (a: Access, file: PmFile, due: boolean, t: PageTask | null): boolean => due && !t && !!innermostLock(a.tree, file.folderId)
+
 /**
  * The person picked to approve a file: an active member of the project who can open it, and not the
  * person sending it (nobody approves their own work by sending it to themselves).
@@ -211,12 +254,12 @@ async function reviewerFor(a: Access, file: FileRow, userId: string): Promise<{ 
  * `reviewerId`: with "In review", the person it is sent to for approval (only they are told, and they
  * may approve it or ask for changes); without one it goes to the project admins, as before.
  */
-export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null, reviewerId?: string | null): Promise<void> {
+export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null, reviewerId?: string | null): Promise<PageTask | null> {
   // "Approve changes": an approved document whose text changed is approved again as it stands now.
   const again = status === 'APPROVED' && file.status === 'APPROVED' && file.kind === 'DOC' && !!file.doc && file.doc.approvedRevision !== file.doc.revision
   // Sending it to someone else while it already waits for approval.
   const resend = status === 'IN_REVIEW' && file.status === 'IN_REVIEW' && !!reviewerId && reviewerId !== file.reviewerId
-  if ((status ?? null) === file.status && !again && !resend) return
+  if ((status ?? null) === file.status && !again && !resend) return null
   const choices = statusChoices(a, file)
   // "No status": for whoever may set the ordinary statuses (not someone who was only asked to approve, or only handed the file).
   const allowed = status ? choices.includes(status) : choices.includes('DRAFT') && (!NEEDS_ADMIN.has(file.status ?? '') || mayApprove(a, file))
@@ -227,11 +270,27 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   }
   const reviewer = status === 'IN_REVIEW' && reviewerId ? await reviewerFor(a, file, reviewerId) : null
   await applyStatus(file, status, a.me.id, note, reviewer)
+  // The tasks that go with it. Sent to a person for approval: a task for them (the open one moves when it is sent
+  // to someone else), done once it is approved or sent back, off the board if it leaves review another way. The
+  // holder's task is done when it goes live, and leaves the board when it is archived.
+  // The status is saved by now: a task that cannot be made or closed must not keep the people from being told
+  // (asking again would do nothing, the status is the same), so it is written to the error log and the rest goes on.
+  let task: PageTask | null = null
+  try {
+    if (reviewer) task = await pageTaskFor(a, file, 'REVIEW', reviewer, note)
+    else await closePageTasks([file.id], 'REVIEW', status && ['APPROVED', 'CHANGES', 'LIVE'].includes(status) ? 'DONE' : 'OFF', a.me.id)
+    if (status === 'LIVE') await closePageTasks([file.id], 'HOLDER', 'DONE', a.me.id)
+    else if (status === 'ARCHIVED') await closePageTasks([file.id], 'HOLDER', 'OFF', a.me.id)
+    // Out of the archive: whoever it is handed to has it as a task again.
+    else if (file.status === 'ARCHIVED') await reopenPageTasks([file.id])
+  } catch (e) {
+    captureError({ source: 'SERVER', message: `Page task for ${file.id}: ${(e as Error).message}`, stack: (e as Error).stack, route: 'pm:page-tasks' })
+  }
   const word = status ? STATUS_WORD[status] : 'no status'
   const what = file.kind === 'DOC' ? 'document' : file.kind === 'LINK' ? 'link' : 'file'
   const summary = status === 'APPROVED' ? `Approved "${file.name}" in ${a.project.key} Files` : reviewer ? `Sent "${file.name}" in ${a.project.key} Files to ${reviewer.name} for approval` : `Set "${file.name}" in ${a.project.key} Files to ${word}`
   await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { before: { summary: file.status ? STATUS_WORD[file.status] : 'no status' }, after: { summary } })
-  if (!status || !['IN_REVIEW', 'APPROVED', 'CHANGES', 'LIVE'].includes(status)) return
+  if (!status || !['IN_REVIEW', 'APPROVED', 'CHANGES', 'LIVE'].includes(status)) return task
   const who = await nameOf(a.me.id)
   const where = `Project ${a.project.key} ${a.project.name}`
   const body = note?.trim() ? `${trunc(note.trim(), 160)} (${where})` : where
@@ -241,7 +300,16 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   if (status === 'IN_REVIEW') {
     await pmNotify({
       userIds: reviewer ? [reviewer.id] : await projectAdminIds(a.project.id), actorId: a.me.id, type: 'FILE_REVIEW_REQUESTED',
-      title: reviewer ? `${who} sent the ${what} "${trunc(file.name, 60)}" to you for approval` : `${who} sent the ${what} "${trunc(file.name, 60)}" for approval`, body, link,
+      title: reviewer ? `${who} sent the ${what} "${trunc(file.name, 60)}" to you for approval` : `${who} sent the ${what} "${trunc(file.name, 60)}" for approval`,
+      body: [body, taskWords(task)].filter(Boolean).join('. '), link,
+      // Sent to one person: they get it by email too (their "assigned to me" setting).
+      ...(reviewer ? {
+        email: {
+          pref: 'emailAssigned' as const, subject: `For your approval: ${trunc(file.name, 60)}`, heading: `A ${what} to approve in ${a.project.name}`,
+          lines: [`${who} sent the ${what} "${file.name}" to you for approval.`, ...(note?.trim() ? [note.trim()] : []), ...(task ? [taskWords(task)!] : [])],
+          cta: `Open the ${what}`,
+        },
+      } : {}),
     })
   } else if (status === 'APPROVED') {
     await pmNotify({ userIds: [...authors, file.assigneeId], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} approved "${trunc(file.name, 60)}"`, body, link })
@@ -250,6 +318,7 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   } else {
     await pmNotify({ userIds: [...authors, file.approvedById], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} put "${trunc(file.name, 60)}" live`, body, link })
   }
+  return task
 }
 
 // ---------- Output ----------
@@ -706,6 +775,11 @@ export async function updateFolder(req: AuthedRequest, res: Response): Promise<v
   const parent = data.parentId !== undefined ? data.parentId : folder.parentId
   if (await folderNameTaken(a.project.id, parent, data.name ?? folder.name, folder.id)) throw new HttpError(409, `There is already a folder called "${data.name ?? folder.name}" there`)
   const f = await prisma.pmFolder.update({ where: { id: folder.id }, data, include: { createdBy: PERSON } })
+  // Moved into a locked folder: the names of its files are not for the whole project any more.
+  // (Looked at on every save, not only on the move, so saving again finishes what a fault left half done.)
+  if (innermostLock(a.tree, data.parentId !== undefined ? data.parentId : folder.parentId)) await tasksOffForFolders(a, folder.id)
+  // Moved out of one: they come back.
+  else if (data.parentId !== undefined && innermostLock(a.tree, folder.parentId)) await afterwards('folder moved', () => tasksBackForFolders(a, folder.id))
   const n = await counts(a, [f.id], (id) => !a.hidden.has(id))
   res.json({ folder: folderOut(f, a, n.get(f.id) ?? 0) })
 }
@@ -717,10 +791,12 @@ export async function trashFolder(req: AuthedRequest, res: Response): Promise<vo
   if (!mayDeleteFolder(a, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can delete it')
   const ids = subtreeOf(a.tree, folder.id)
   const mark = { deletedAt: new Date(), deletedById: a.me.id, trashRoot: folder.id }
+  const inside = (await prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId: { in: ids }, deletedAt: null }, select: { id: true } })).map((f) => f.id)
   await prisma.$transaction([
     prisma.pmFolder.updateMany({ where: { projectId: a.project.id, id: { in: ids }, deletedAt: null }, data: mark }),
     prisma.pmFile.updateMany({ where: { projectId: a.project.id, folderId: { in: ids }, deletedAt: null }, data: mark }),
   ])
+  await afterwards('folder to the Trash', () => closePageTasks(inside, null, 'OFF', a.me.id))
   await recordActivity(a.me.id, 'DELETE', 'PmFolder', folder.id, { before: { summary: `Moved the folder "${folder.name}" of ${a.project.key} Files to the Trash` } })
   res.status(204).end()
 }
@@ -753,6 +829,11 @@ export async function setFolderLock(req: AuthedRequest, res: Response): Promise<
     prisma.pmFolderAccess.deleteMany({ where: { folderId: folder.id, ...(body.locked ? { userId: { notIn: userIds } } : {}) } }),
     ...(body.locked ? [prisma.pmFolderAccess.createMany({ data: userIds.map((userId) => ({ folderId: folder.id, userId })), skipDuplicates: true })] : []),
   ])
+  // Locked now: the board is open to the whole project, so the tasks made for its files leave it.
+  // (On every save of the lock, not only when it is put on, so saving again finishes what a fault left half done.)
+  if (body.locked) await tasksOffForFolders(a, folder.id)
+  // Unlocked: the ones still to do come back, and a file handed over while it was locked gets its task.
+  else if (folder.locked) await afterwards('folder unlocked', () => tasksBackForFolders(a, folder.id))
   if (body.locked !== folder.locked || body.locked) {
     await recordActivity(a.me.id, 'UPDATE', 'PmFolder', folder.id, { after: { summary: body.locked ? `Locked the folder "${folder.name}" of ${a.project.key} Files (open to ${userIds.length} chosen ${userIds.length === 1 ? 'person' : 'people'}, project admins and its maker)` : `Unlocked the folder "${folder.name}" of ${a.project.key} Files` } })
   }
@@ -819,6 +900,11 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
     },
     include: FILE_INCLUDE,
   })
+  if (f.name !== file.name) await renamePageTasks(file.id, file.name, f.name)
+  // Moved into a locked folder: its name is not for the whole project any more, so its tasks leave the board.
+  if (innermostLock(a.tree, f.folderId)) await hidePageTasks([file.id], a.me.id)
+  // Moved out of one: they come back.
+  else if (f.folderId !== file.folderId && innermostLock(a.tree, file.folderId)) await afterwards('file moved', () => reopenPageTasks([file.id]))
   if (statusChange) {
     await setFileStatus(a, f, body.status ?? null)
     f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
@@ -833,14 +919,14 @@ export async function changeStatus(req: AuthedRequest, res: Response): Promise<v
   const { file, a } = await fileAccess(req)
   if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
   const body = parse(statusSchema, req.body)
-  await setFileStatus(a, file, body.status, body.note, body.status === 'IN_REVIEW' ? body.reviewerId : null)
+  const task = await setFileStatus(a, file, body.status, body.note, body.status === 'IN_REVIEW' ? body.reviewerId : null)
   const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
-  res.json({ file: fileOut(f, a) })
+  res.json({ file: fileOut(f, a), task: taskOut(task), taskLocked: noTaskLocked(a, file, body.status === 'IN_REVIEW' && !!body.reviewerId, task) })
 }
 
 const assignSchema = z.object({ userId: z.string().nullable(), note: z.string().trim().max(2000).optional() })
 
-/** POST /api/projects/files/:id/assign {userId|null, note?} — hand the file over to a member of the project (they are told). */
+/** POST /api/projects/files/:id/assign {userId|null, note?} — hand the file over to a member of the project: they are told, and it becomes their task. */
 export async function assignFile(req: AuthedRequest, res: Response): Promise<void> {
   const { file, a } = await fileAccess(req)
   if (!mayAssign(a, file)) throw new HttpError(403, 'You cannot hand this file over')
@@ -851,22 +937,38 @@ export async function assignFile(req: AuthedRequest, res: Response): Promise<voi
     to = await prisma.user.findFirst({ where: { id: body.userId, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } })
     if (!to || !members.has(to.id)) throw new HttpError(422, 'Choose a member of this project')
   }
-  if ((to?.id ?? null) !== file.assigneeId) {
+  const changed = (to?.id ?? null) !== file.assigneeId
+  if (changed) {
     await prisma.pmFile.update({ where: { id: file.id }, data: { assigneeId: to?.id ?? null, assignedById: to ? a.me.id : null, assignedAt: to ? new Date() : null } })
     await recordFileEvent(file, 'ASSIGNED', a.me.id, { note: body.note, data: { to: to?.name ?? null, toId: to?.id ?? null } })
     await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { after: { summary: to ? `Handed "${file.name}" in ${a.project.key} Files over to ${to.name}` : `"${file.name}" in ${a.project.key} Files is with nobody in particular now` } })
-    if (to) {
-      const where = `Project ${a.project.key} ${a.project.name}`
-      await pmNotify({
-        userIds: [to.id], actorId: a.me.id, type: 'FILE_ASSIGNED',
-        title: `${await nameOf(a.me.id)} handed "${trunc(file.name, 60)}" over to you`,
-        body: body.note?.trim() ? `${trunc(body.note.trim(), 160)} (${where})` : `${file.status ? `${STATUS_WORD[file.status]}. ` : ''}${where}`,
-        link: fileLink(a.project.key, file),
-      })
-    }
+  }
+  // Whoever holds it has it as a task too. Picking the same person again makes the task when there is none to do
+  // (handed over before tasks were made for files, or the task was finished or deleted since). With nobody: the
+  // task leaves the board. An archived file makes no task.
+  let task: PageTask | null = null
+  if (to && file.status !== 'ARCHIVED') task = await pageTaskFor(a, file, 'HOLDER', to, body.note)
+  else if (changed) await closePageTasks([file.id], 'HOLDER', 'OFF', a.me.id)
+  if (to && (changed || task?.made)) {
+    const where = `Project ${a.project.key} ${a.project.name}`
+    const who = await nameOf(a.me.id)
+    const what = whatIs(file)
+    const words = body.note?.trim() ? `${trunc(body.note.trim(), 160)} (${where})` : `${file.status ? `${STATUS_WORD[file.status]}. ` : ''}${where}`
+    await pmNotify({
+      userIds: [to.id], actorId: a.me.id, type: 'FILE_ASSIGNED',
+      title: `${who} handed "${trunc(file.name, 60)}" over to you`,
+      body: [words, taskWords(task)].filter(Boolean).join('. '),
+      link: fileLink(a.project.key, file),
+      // By email too (their "assigned to me" setting), like any task they are given.
+      email: {
+        pref: 'emailAssigned', subject: `Handed over to you: ${trunc(file.name, 60)}`, heading: `A ${what} for you in ${a.project.name}`,
+        lines: [`${who} handed the ${what} "${file.name}" over to you.`, ...(body.note?.trim() ? [body.note.trim()] : []), ...(task ? [taskWords(task)!] : [])],
+        cta: `Open the ${what}`,
+      },
+    })
   }
   const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
-  res.json({ file: fileOut(f, a) })
+  res.json({ file: fileOut(f, a), task: taskOut(task), taskLocked: noTaskLocked(a, file, !!to && file.status !== 'ARCHIVED', task) })
 }
 
 /** GET /api/projects/files/:id/events — what happened to this file, newest first. */
@@ -881,6 +983,7 @@ export async function trashFile(req: AuthedRequest, res: Response): Promise<void
   if (file.deletedAt) { res.status(204).end(); return }
   if (!mayDeleteFile(a, file)) throw new HttpError(403, 'Only the person who added this or a project admin can delete it')
   await prisma.pmFile.update({ where: { id: file.id }, data: { deletedAt: new Date(), deletedById: a.me.id, trashRoot: file.id } })
+  await afterwards('file to the Trash', () => closePageTasks([file.id], null, 'OFF', a.me.id))
   await recordActivity(a.me.id, 'DELETE', 'PmFile', file.id, { before: { summary: `Moved "${file.name}" of ${a.project.key} Files to the Trash` } })
   res.status(204).end()
 }
@@ -958,6 +1061,7 @@ async function addVersion(a: Access, file: PmFile, next: { storedName: string; s
       include: FILE_INCLUDE,
     }),
   ])
+  if (f.name !== file.name) await renamePageTasks(file.id, file.name, f.name)
   readFileTextLater(f.id)
   await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { after: { summary: `${note} "${f.name}" of ${a.project.key} Files (now version ${f.version})` } })
   return f
@@ -1282,16 +1386,24 @@ export async function restoreItem(req: AuthedRequest, res: Response): Promise<vo
     const parentId = parentOk ? folder.parentId : null
     let name = folder.name
     for (let i = 2; await folderNameTaken(pid, parentId, name, folder.id); i++) name = `${folder.name} (${i})`
+    const inside = await prisma.pmFile.findMany({ where: { projectId: pid, trashRoot: folder.id }, select: { id: true, deletedAt: true } })
     await prisma.$transaction([
       prisma.pmFolder.updateMany({ where: { projectId: pid, trashRoot: folder.id }, data: back }),
       prisma.pmFile.updateMany({ where: { projectId: pid, trashRoot: folder.id }, data: back }),
       prisma.pmFolder.update({ where: { id: folder.id }, data: { parentId, name } }),
     ])
+    // What the Trash took comes back; what a lock had taken before it comes back too, if that lock is open now.
+    await afterwards('folder out of the Trash', async () => { await restorePageTasks(inside, a.me.id); await reopenPageTasks(inside.map((f) => f.id)) })
   } else if (file) {
     const folderOk = !file.folderId || !!(await prisma.pmFolder.findFirst({ where: { id: file.folderId, deletedAt: null }, select: { id: true } }))
     const folderId = folderOk ? file.folderId : null
     const name = await freeFileName(pid, folderId, file.name, file.id)
     await prisma.pmFile.update({ where: { id: file.id }, data: { ...back, folderId, name } })
+    await afterwards('file out of the Trash', async () => {
+      await restorePageTasks([{ id: file.id, deletedAt: file.deletedAt }], a.me.id)
+      await reopenPageTasks([file.id])
+      if (name !== file.name) await renamePageTasks(file.id, file.name, name)
+    })
   }
   await recordActivity(a.me.id, 'UPDATE', folder ? 'PmFolder' : 'PmFile', x.id, { after: { summary: `Put "${x.name}" back from the Trash of ${a.project.key} Files` } })
   res.status(204).end()
