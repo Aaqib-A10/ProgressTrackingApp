@@ -8,6 +8,7 @@ import * as X from '../controllers/pmExtrasController'
 import * as F from '../controllers/pmFilesController'
 import * as FL from '../controllers/pmFileLinksController'
 import * as D from '../controllers/pmDocsController'
+import * as SH from '../controllers/pmSheetsController'
 import * as S from '../controllers/pmSprintsController'
 
 /**
@@ -99,6 +100,20 @@ projectsRouter.post('/files/:id/doc/images', raw({ type: () => true, limit: '11m
 projectsRouter.get('/files/:id/doc/images/:imageId', h(D.getImage))
 projectsRouter.get('/files/:id/doc/comments', h(D.listComments))
 projectsRouter.post('/files/:id/doc/comments', h(D.addComment))
+// Sheets (switch project-sheets): the spreadsheets of a project. "workbooks" cannot be a project key (a key is
+// at most six capital letters and digits), so these never meet the /:key routes below.
+projectsRouter.get('/workbooks/:id', h(SH.openSheet))
+projectsRouter.put('/workbooks/:id', h(SH.saveSheetNow))
+projectsRouter.patch('/workbooks/:id', h(SH.renameSheet))
+projectsRouter.delete('/workbooks/:id', h(SH.trashSheet))
+projectsRouter.get('/workbooks/:id/state', h(SH.sheetState))
+projectsRouter.post('/workbooks/:id/editing', h(SH.setSheetEditing))
+projectsRouter.post('/workbooks/:id/copy', h(SH.copySheet))
+projectsRouter.post('/workbooks/:id/restore', h(SH.restoreSheet))
+projectsRouter.delete('/workbooks/:id/purge', h(SH.purgeSheet))
+projectsRouter.get('/workbooks/:id/versions', h(SH.listSheetVersions))
+projectsRouter.get('/workbooks/:id/versions/:versionId', h(SH.getSheetVersion))
+projectsRouter.post('/workbooks/:id/versions/:versionId/restore', h(SH.restoreSheetVersion))
 // Where a file stands, who it is with, and what happened to it.
 projectsRouter.post('/files/:id/status', h(F.changeStatus))
 projectsRouter.post('/files/:id/assign', h(F.assignFile))
@@ -154,6 +169,11 @@ projectsRouter.post('/:key/docs/convert', raw({ type: () => true, limit: '26mb' 
 projectsRouter.post('/:key/docs/import/sheet', h(D.importSheet))
 projectsRouter.post('/:key/docs/import/sheet-file', raw({ type: () => true, limit: '26mb' }), h(D.importSheetFile))
 projectsRouter.post('/:key/docs/import/google-doc', h(D.importGoogleDoc))
+// The project's Sheets tab (switch project-sheets): the list, a new sheet, its Trash, a Google Sheet by its link.
+projectsRouter.get('/:key/sheets', h(SH.listSheets))
+projectsRouter.post('/:key/sheets', h(SH.createSheet))
+projectsRouter.get('/:key/sheets/trash', h(SH.listSheetTrash))
+projectsRouter.post('/:key/sheets/import/google', h(SH.importGoogleSheet))
 projectsRouter.get('/:key/files', h(F.listFiles))
 projectsRouter.get('/:key/files/folders', h(F.listAllFolders))
 projectsRouter.get('/:key/files/trash', h(F.listTrash))

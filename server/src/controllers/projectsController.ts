@@ -231,12 +231,12 @@ export async function deleteProject(req: AuthedRequest, res: Response): Promise<
   })
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   await recordActivity(me.id, 'DELETE', 'PmProject', project.id, {
-    before: { summary: `Deleted the project ${project.key} ${project.name} for good, with its ${count(had.tasks, 'task', 'tasks')}, ${count(had.pages, 'page', 'pages')}, ${count(had.files, 'file', 'files')} and its chat` },
+    before: { summary: `Deleted the project ${project.key} ${project.name} for good, with its ${count(had.tasks, 'task', 'tasks')}, ${count(had.pages, 'page', 'pages')}, ${count(had.files, 'file', 'files')}${had.sheets ? `, ${count(had.sheets, 'sheet', 'sheets')}` : ''} and its chat` },
   })
   await pmNotify({
     userIds: [...memberIds], actorId: me.id, type: 'PROJECT_DELETED',
     title: `${actor?.name ?? 'Someone'} deleted the project ${project.name}`,
-    body: 'Its tasks, pages, files and chat are gone with it.',
+    body: 'Its tasks, pages, files, sheets and chat are gone with it.',
     link: '/app/projects',
   })
   res.status(204).end()

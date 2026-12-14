@@ -153,6 +153,13 @@ export const FLAGS = {
     client: true,
     scope: 'company',
   },
+  'project-sheets': {
+    label: 'Projects: Sheets tab',
+    description: "Each project has a Sheets tab: spreadsheets worked on inside Metriq (backlink lists, keyword and content plans, budgets) in a full spreadsheet editor with formulas, formats, filters, frozen rows and several tabs, brought in from Excel, CSV or a Google Sheet and downloaded as Excel. One person writes in a sheet at a time, earlier versions are kept, and a deleted sheet stays 30 days in the Trash. Off: the tab is hidden and the sheets cannot be opened (they stay saved).",
+    default: true,
+    client: true,
+    scope: 'company',
+  },
   'project-agile': {
     label: 'Projects: task types, story points, subtasks and sprints',
     description: 'A project admin can turn on, in a project\'s own settings, the way of working Jira has: each task has a type (task, story, bug, epic), story points and a parent (subtasks), and the work is planned in sprints with a backlog. Projects that do not turn it on look as they always did. Off: the setting is hidden and every project works the plain way.',

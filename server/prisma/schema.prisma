@@ -327,6 +327,11 @@ model User {
   pmFilesToReview        PmFile[]               @relation("PmFileReviewer")
   pmDocsEditing          PmDoc[]                @relation("PmDocEditor")
   pmDocsUpdated          PmDoc[]                @relation("PmDocUpdater")
+  pmSheetsCreated        PmSheet[]              @relation("PmSheetCreator")
+  pmSheetsUpdated        PmSheet[]              @relation("PmSheetUpdater")
+  pmSheetsEditing        PmSheet[]              @relation("PmSheetEditor")
+  pmSheetsDeleted        PmSheet[]              @relation("PmSheetDeleter")
+  pmSheetVersions        PmSheetVersion[]       @relation("PmSheetVersionAuthor")
   pmDocRevisions         PmDocRevision[]        @relation("PmDocRevisionAuthor")
   pmDocSeen              PmDocSeen[]            @relation("PmDocSeenUser")
   pmDocComments          PmDocComment[]         @relation("PmDocCommentAuthor")
@@ -2404,6 +2409,7 @@ model PmProject {
   fileFolders    PmFolder[]
   files          PmFile[]
   fileShares     PmFileShare[]
+  sheets         PmSheet[]
   fileLinks      PmFileLink[]
   fileCategories PmFileCategory[]
   fileEvents     PmFileEvent[]
@@ -2838,6 +2844,72 @@ model PmDoc {
   updatedAt         DateTime  @default(now())
 
   @@index([companyId])
+}
+
+/// A spreadsheet of a project (its Sheets tab; switch project-sheets): backlink lists, content plans, budgets.
+/// Open to everyone in the project; members and project admins write. lib/pm/sheets.ts has the rules.
+model PmSheet {
+  id          String           @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId   String           @default("")
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId   String
+  project     PmProject        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  /// The whole workbook as the editor keeps it: every tab, cell, formula and format (checked by lib/pm/sheets before it is saved).
+  data        Json
+  /// Goes up by one with every save; a save names the one it started from.
+  revision    Int              @default(1)
+  /// For the list: how big it is, how many tabs, how many filled cells.
+  bytes       Int              @default(0)
+  tabs        Int              @default(1)
+  cells       Int              @default(0)
+  /// The words in it, for search and for Metra.
+  textContent String?
+  /// Who is working in it now (one person at a time); stale after 90 seconds without a sign of life.
+  editingById String?
+  editingBy   User?            @relation("PmSheetEditor", fields: [editingById], references: [id])
+  editingAt   DateTime?
+  createdById String
+  createdBy   User             @relation("PmSheetCreator", fields: [createdById], references: [id])
+  updatedById String?
+  updatedBy   User?            @relation("PmSheetUpdater", fields: [updatedById], references: [id])
+  createdAt   DateTime         @default(now())
+  /// When its content or name last changed (set by hand: a sign of life from the writer does not count).
+  updatedAt   DateTime         @default(now())
+  /// In the Trash since (30 days, then removed for good by the nightly clean-up).
+  deletedAt   DateTime?
+  deletedById String?
+  deletedBy   User?            @relation("PmSheetDeleter", fields: [deletedById], references: [id])
+  versions    PmSheetVersion[]
+
+  @@index([companyId])
+  @@index([projectId, deletedAt])
+}
+
+/// An earlier state of a sheet, kept before it was written over (the newest 40 a sheet).
+model PmSheetVersion {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sheetId   String
+  sheet     PmSheet  @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  /// PmSheet.revision at the time.
+  revision  Int
+  data      Json
+  bytes     Int      @default(0)
+  tabs      Int      @default(1)
+  cells     Int      @default(0)
+  label     String?
+  /// Whose work it holds, and when they saved it (not when this copy was made).
+  savedById String?
+  savedBy   User?    @relation("PmSheetVersionAuthor", fields: [savedById], references: [id])
+  savedAt   DateTime
+  createdAt DateTime @default(now())
+
+  @@index([companyId])
+  @@index([sheetId, createdAt])
 }
 
 /// One sitting of one person in a document: the text as they left it. The newest is what the document shows.
@@ -4377,6 +4449,8 @@ model Company {
   pmFileLinkRows           PmFileLink[]
   pmFileCategoryRows       PmFileCategory[]
   pmDocRows                PmDoc[]
+  pmSheetRows              PmSheet[]
+  pmSheetVersionRows       PmSheetVersion[]
   pmDocRevisionRows        PmDocRevision[]
   pmDocSeenRows            PmDocSeen[]
   pmDocCommentRows         PmDocComment[]

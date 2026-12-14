@@ -35,7 +35,7 @@ const TTL = 60_000
 export function forgetAsker(userId?: string): void { if (userId) cache.delete(userId); else cache.clear() }
 
 /** Area switches and feature switches that hide a whole source from a person. */
-const FLAGGED: Record<string, string> = { PM_FILE: 'project-files', LEAD: 'lead-management', LEAD_COMMENT: 'lead-management', LEAD_CALL: 'lead-management', LEAD_TASK: 'lead-management', REPORT_ENTRY: 'daily-report' }
+const FLAGGED: Record<string, string> = { PM_FILE: 'project-files', PM_SHEET: 'project-sheets', LEAD: 'lead-management', LEAD_COMMENT: 'lead-management', LEAD_CALL: 'lead-management', LEAD_TASK: 'lead-management', REPORT_ENTRY: 'daily-report' }
 
 export async function askerOf(userId: string): Promise<Asker> {
   const hit = cache.get(userId)

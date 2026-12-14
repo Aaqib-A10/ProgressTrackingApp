@@ -1,0 +1,10 @@
+/* The spreadsheet editor inside Metriq's page: it fills the room it is given and keeps the app's own font. */
+.sheet-editor {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  font-family: inherit;
+}
+.sheet-editor [data-u-comp='workbench-layout'] {
+  font-family: inherit;
+}

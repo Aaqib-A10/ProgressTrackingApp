@@ -133,7 +133,7 @@ function General({ data, onSaved }: { data: BoardData; onSaved: () => void }) {
           )}
           {data.perms.canDelete && (
             <div className={cn('flex flex-wrap items-center justify-between gap-3', data.perms.canArchive && 'mt-4 border-t border-line pt-4')}>
-              <p className="min-w-0 flex-1 text-body-md text-ink-muted">Deleting removes the project with its tasks, pages, files and chat, for good. It cannot be brought back.</p>
+              <p className="min-w-0 flex-1 text-body-md text-ink-muted">Deleting removes the project with its tasks, pages, files, sheets and chat, for good. It cannot be brought back.</p>
               <Button variant="danger" leadingIcon={<Trash2 size={15} />} onClick={() => setDeleting(true)}>Delete project</Button>
             </div>
           )}
@@ -166,7 +166,7 @@ function DeleteProject({ project, onClose, onDeleted }: { project: { key: string
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="danger" disabled={busy || !matches} onClick={() => void go()}>{busy ? 'Deleting…' : 'Delete for good'}</Button></>}>
       <p className="mb-3 text-body-sm text-ink">
         This deletes <b>{project.name}</b> and everything in it, straight away and for good:{' '}
-        {contents ? `${count(contents.tasks, 'task', 'tasks')}, ${count(contents.pages, 'page', 'pages')}, ${count(contents.files, 'file', 'files')} and ${count(contents.messages, 'message', 'messages')} in its chat, with what is in its Trash` : 'its tasks, pages, files and chat'}.
+        {contents ? `${count(contents.tasks, 'task', 'tasks')}, ${count(contents.pages, 'page', 'pages')}, ${count(contents.files, 'file', 'files')}${contents.sheets ? `, ${count(contents.sheets, 'sheet', 'sheets')}` : ''} and ${count(contents.messages, 'message', 'messages')} in its chat, with what is in its Trash` : 'its tasks, pages, files, sheets and chat'}.
         {' '}Everyone else in the project is told. It cannot be brought back.
       </p>
       <label className="block text-body-sm font-semibold text-ink">Type the project's name to confirm

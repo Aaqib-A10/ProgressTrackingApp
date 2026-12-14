@@ -442,6 +442,43 @@ ${f.textContent}`,
 
 const FILE_STATUS_WORD: Record<string, string> = { DRAFT: 'Draft', PENDING: 'Pending', IN_REVIEW: 'In review', CHANGES: 'Changes needed', APPROVED: 'Approved', LIVE: 'Live', ARCHIVED: 'Archived' }
 
+/**
+ * A project's Sheets tab (switch project-sheets): each spreadsheet, with what its cells say (the headings
+ * and the rows of every tab, lib/pm/sheets.ts, the first 40,000 letters). Who: everyone in the project
+ * (proj:) and Super Admins. Sheets in the Trash are left out.
+ */
+const PM_SHEET: Source = {
+  type: 'PM_SHEET', label: 'Project sheet', area: 'projects',
+  watch: { PmSheet: same },
+  all: (c, t) => page(prisma.pmSheet.findMany({ ...cursorArgs(c, t), where: { deletedAt: null }, select: { id: true } })),
+  async build(ids) {
+    const out = result(ids)
+    const rows = await prisma.pmSheet.findMany({
+      where: { id: { in: ids }, deletedAt: null },
+      select: {
+        id: true, name: true, tabs: true, cells: true, textContent: true, createdAt: true, updatedAt: true, projectId: true,
+        project: { select: { key: true, name: true } }, createdBy: { select: { name: true } }, updatedBy: { select: { name: true } },
+      },
+    })
+    for (const s of rows) {
+      const body = lines(
+        `A spreadsheet in project ${s.project.key} ${s.project.name}, Sheets. ${s.tabs} tab${s.tabs === 1 ? '' : 's'}, ${s.cells} filled cell${s.cells === 1 ? '' : 's'}.`,
+        `Made by ${s.createdBy.name} on ${day(s.createdAt)}${s.updatedBy ? `, last changed by ${s.updatedBy.name} on ${day(s.updatedAt)}` : ''}.`,
+        s.textContent && `What it says:
+${s.textContent}`,
+      )
+      // The day of the last change, not the minute: a sheet is saved every few seconds while someone works in
+      // it, and only the pieces whose words changed should be read again.
+      const changedDay = new Date(Date.UTC(s.updatedAt.getUTCFullYear(), s.updatedAt.getUTCMonth(), s.updatedAt.getUTCDate()))
+      out.set(s.id, chunks(`Project sheet: ${s.name}`, body, {
+        title: `${s.project.key} sheet: ${s.name}`, labels: [`proj:${s.projectId}`, 'sa'], occurredAt: changedDay,
+        link: `/app/projects/${s.project.key}/sheets/${s.id}`, meta: { kind: 'sheet', projectKey: s.project.key },
+      }))
+    }
+    return out
+  },
+}
+
 // ------------------------------------------------------------------ My To-Do
 
 const WORKLOG: Source = {
@@ -800,7 +837,7 @@ export function screenAt(path: string): { label: string; description: string } |
 }
 
 export const SOURCES: Source[] = [
-  DIALER_LEAD, DIALER_NOTE, DIALER_CALL, LEAD, LEAD_COMMENT, LEAD_CALL, LEAD_TASK, CHAT_DAY, CALL_NOTES, MEETING, PM_TASK, PM_FILE,
+  DIALER_LEAD, DIALER_NOTE, DIALER_CALL, LEAD, LEAD_COMMENT, LEAD_CALL, LEAD_TASK, CHAT_DAY, CALL_NOTES, MEETING, PM_TASK, PM_FILE, PM_SHEET,
   WORKLOG, TODO, DAILY_NOTE, REPORT_ENTRY, CUSTOM_RECORD, MKT_TASK, ECOM_TASK, ECOM_NOTE, STOCK_REQUEST, ECOM_ENTRY, INV_ITEM, INV_MOVE,
   FEEDBACK, BID, SAVED_DOC, HOLIDAY, APP_SCREEN,
 ]

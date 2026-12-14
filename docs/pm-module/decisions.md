@@ -56,6 +56,26 @@
   admin; "Delete for good" stays with the project admins. Whoever made the page, the person it is handed to and
   the person asked to approve it are told once, with where to put it back (not for a page behind a lock). An
   uploaded file or a link is as before: only whoever added it and the project admins delete it.
+* **Sheets** (switch `project-sheets`): each project has a Sheets tab with its own spreadsheets (backlink lists,
+  keyword and content plans, budgets). The editor is the open source Univer spreadsheet (Apache 2.0), part of
+  Metriq's own files and loaded only when a sheet is opened, so nothing is fetched from another site and no other
+  page gets heavier. A sheet is kept whole, as one record, and saved by itself a moment after every change; it
+  can be up to 10 MB and 200 tabs, and a project up to 500 sheets. **One person writes in a sheet at a time**:
+  the others read it, see what is saved by itself, and can take over (the first person is then told and their
+  page becomes read only); two people typing in the same sheet at once was left out on purpose, because it needs
+  a live merge of every keystroke and a wrong merge loses work without anyone seeing it. The newest 40 saved
+  versions are kept (at most one every ten minutes while someone works, and one whenever someone's work is about
+  to be written over by another person or by a version put back), and any of them can be looked at and put back. Admins and members of a project
+  add, change, copy, rename and delete sheets; viewers read and download; nothing changes in an archived project.
+  A deleted sheet stays 30 days in the Trash of Sheets and is put back by anyone who can write in the project;
+  "Delete for good" is for whoever made the sheet and the project admins (a project admin can also empty the
+  Trash of an archived project, as in Files). A sheet comes in from an Excel file, a
+  CSV file or a Google Sheet by its link (the sheet must be shared "Anyone with the link"; it is a copy, nothing
+  is sent back to Google), and goes out as an Excel file or, one tab, as CSV. A formula filled over a run of cells
+  is kept once, on the first cell, in the sheet and in an Excel file; each cell's own formula is worked out by the
+  editor's reader of formulas, also for the Excel file (the Excel library's own way changes quoted text). Metra reads the words in a sheet
+  for the people of its project. Not in this version: charts, pivot tables, pictures in cells, printing, and the
+  colour rules and comments of an Excel file that is brought in.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

@@ -46,6 +46,7 @@ const DATA_COLOURS: Record<string, { why: string; hex: string[] }> = {
   'lib/leadsApi.ts': { why: 'the stage colours stored with a new pipeline', hex: ['*'] },
   'pages/app/leads/Tags.tsx': { why: 'colour swatches for lead tags (people pick these), and grey for a tag not on the list', hex: ['*'] },
   'pages/app/projects/ProjectSettings.tsx': { why: 'the starting value of a colour picker', hex: ['#94A3B8'] },
+  'pages/app/projects/sheets/xlsx.ts': { why: 'the standard colour palette of Excel files, to read the cell colours of a file that is brought in', hex: ['*'] },
   'components/ui/Pictures.tsx': { why: 'the stand-in colour of a project with no colour of its own (white initials on it)', hex: ['#64748B'] },
   'pages/app/marketing/SocialPlanner.tsx': { why: "each social network's own brand colour", hex: ['*'] },
   'pages/app/projects/docs/choices.ts': { why: 'the colours a writer picks for words, the highlighter and table cells; they are saved inside the document', hex: ['*'] },

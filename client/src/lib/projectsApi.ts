@@ -66,7 +66,7 @@ export interface BoardColumn {
 export interface Label { id: string; name: string; color: string }
 
 /** How much a project holds (asked before it is deleted). */
-export interface ProjectContents { tasks: number; pages: number; files: number; messages: number; members: number }
+export interface ProjectContents { tasks: number; pages: number; files: number; sheets: number; messages: number; members: number }
 
 /**
  * On a task Metriq made for a file of the project: which file, and why (HOLDER = it was handed to the

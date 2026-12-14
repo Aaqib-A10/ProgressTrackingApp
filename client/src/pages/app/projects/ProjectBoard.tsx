@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, CalendarRange, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, Columns3, FolderOpen, List, ListTodo, MessagesSquare, Plus, Search, Settings2, Target, UserPlus, X, ScrollText } from 'lucide-react'
+import { AlertTriangle, CalendarRange, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, Columns3, FolderOpen, List, ListTodo, MessagesSquare, Plus, Search, Settings2, Table2, Target, UserPlus, X, ScrollText } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
 import { AvatarStack, PRIORITIES, PRIORITY_META, PersonAvatar, fieldCls } from '../../../components/projects/pmUi'
@@ -14,6 +14,7 @@ import { ReviewsView } from './ReviewsView'
 import { CompletedView } from './CompletedView'
 import { FilesView } from './FilesView'
 import { ContentView } from './docs/ContentView'
+import { SheetsView } from './sheets/SheetsView'
 import { flagOn } from '../../../lib/flags'
 import { CreateTaskModal } from './CreateTaskModal'
 import { AddPeople } from '../../../components/projects/AddPeople'
@@ -56,7 +57,7 @@ export default function ProjectBoard() {
   /** Something changed while a refresh was on its way: read once more when it lands (it may have left before the change). */
   const again = useRef(false)
 
-  const view = params.get('view') === 'list' ? 'list' : params.get('view') === 'reviews' ? 'reviews' : params.get('view') === 'completed' ? 'completed' : params.get('view') === 'files' && flagOn('project-files') ? 'files' : params.get('view') === 'content' && flagOn('project-docs') ? 'content' : params.get('view') === 'backlog' && data?.agile ? 'backlog' : 'board'
+  const view = params.get('view') === 'list' ? 'list' : params.get('view') === 'reviews' ? 'reviews' : params.get('view') === 'completed' ? 'completed' : params.get('view') === 'files' && flagOn('project-files') ? 'files' : params.get('view') === 'content' && flagOn('project-docs') ? 'content' : params.get('view') === 'sheets' && flagOn('project-sheets') ? 'sheets' : params.get('view') === 'backlog' && data?.agile ? 'backlog' : 'board'
   const q = params.get('q') ?? ''
   const assignee = params.get('assignee') ?? ''
   const priority = params.get('priority') ?? ''
@@ -242,6 +243,7 @@ export default function ProjectBoard() {
             {agile && <button type="button" role="tab" aria-selected={view === 'backlog'} onClick={() => setParam('view', 'backlog')} title="Plan the work: the running sprint, the planned ones and the backlog" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'backlog' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><ListTodo size={14} /> Backlog</button>}
             {flagOn('project-files') && <button type="button" role="tab" aria-selected={view === 'files'} onClick={() => { const n = new URLSearchParams(params); n.set('view', 'files'); n.delete('folder'); setParams(n, { replace: true }) }} title="This project's folders, files and links" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'files' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><FolderOpen size={14} /> Files</button>}
             {flagOn('project-docs') && <button type="button" role="tab" aria-selected={view === 'content'} onClick={() => setParam('view', 'content')} title="Every page the team writes for this project, with its status" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'content' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><ScrollText size={14} /> Content</button>}
+            {flagOn('project-sheets') && <button type="button" role="tab" aria-selected={view === 'sheets'} onClick={() => setParam('view', 'sheets')} title="This project's spreadsheets: backlinks, plans, anything in rows and columns" className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'sheets' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><Table2 size={14} /> Sheets</button>}
           </div>
           <Button size="sm" variant="secondary" leadingIcon={<MessagesSquare size={15} />} onClick={() => navigate(`/app/chat?project=${project.key}`)}>Chat</Button>
           {perms.canManage && <Button size="sm" variant="secondary" leadingIcon={<Settings2 size={15} />} onClick={() => navigate(`/app/projects/${project.key}/settings`)}>Settings</Button>}
@@ -256,7 +258,7 @@ export default function ProjectBoard() {
       )}
 
       {/* Filters */}
-      <div className={cn('flex flex-wrap items-center gap-2', (view === 'reviews' || view === 'files' || view === 'content') && 'hidden')}>
+      <div className={cn('flex flex-wrap items-center gap-2', (view === 'reviews' || view === 'files' || view === 'content' || view === 'sheets') && 'hidden')}>
         <div className="relative w-full sm:w-56">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
           <input value={q} onChange={(e) => setParam('q', e.target.value || null)} placeholder="Filter by title or code" aria-label="Search tasks" className={cn(fieldCls, 'h-7 pl-8 text-[12.5px]')} />
@@ -290,6 +292,8 @@ export default function ProjectBoard() {
         <FilesView projectKey={project.key} />
       ) : view === 'content' ? (
         <ContentView projectKey={project.key} />
+      ) : view === 'sheets' ? (
+        <SheetsView projectKey={project.key} />
       ) : view === 'reviews' ? (
         <ReviewsView projectKey={project.key} refreshKey={data.tasks.map((t) => t.updatedAt).sort().at(-1) ?? ''} onOpen={(c) => setParam('task', c)} />
       ) : data.tasks.length === 0 && !creating ? (
@@ -344,7 +348,7 @@ export default function ProjectBoard() {
         <ListView projectKey={project.key} tasks={filtered} columns={data.columns} members={data.members} canManage={perms.canManage} onOpen={(c) => setParam('task', c)} onChanged={() => load()} />
       )}
 
-      {view !== 'files' && view !== 'content' && view !== 'reviews' && view !== 'backlog' && (data.hiddenDoneCount > 0 || showOld) ? (
+      {view !== 'files' && view !== 'content' && view !== 'sheets' && view !== 'reviews' && view !== 'backlog' && (data.hiddenDoneCount > 0 || showOld) ? (
         <button type="button" className="text-[12.5px] text-ink-muted hover:text-ink hover:underline" onClick={() => setShowOld((s) => !s)}>
           {showOld ? 'Hide older completed tasks' : `Show ${data.hiddenDoneCount} completed task${data.hiddenDoneCount === 1 ? '' : 's'} older than 14 days`}
         </button>
