@@ -46,6 +46,16 @@
   the task on the board does not change the file. Files handed over or waiting for approval
   before this existed get their task the first time the server starts after the change, without a second
   notification.
+* **Everyone who writes in a project can delete its pages** (asked for 14 Dec 2026; `mayDeleteFile` and `mayRestore`
+  in `pmFilesController.ts`). Before, a page (a document written in Metriq) could be moved to the Trash only by
+  whoever made it and by the project admins, so duplicates and pages nobody needed stayed in the list. Now every
+  project admin and member can move any page they can open to the Trash, from the page's menu on the Content tab or
+  by ticking several and pressing Delete. Viewers cannot, nothing is deleted in an archived project, and a page
+  inside a locked folder is deleted only by the people the lock is open to. It is still the Trash, not gone: 30
+  days, with all its versions. It is put back by whoever deleted it, by whoever made the page, or by a project
+  admin; "Delete for good" stays with the project admins. Whoever made the page, the person it is handed to and
+  the person asked to approve it are told once, with where to put it back (not for a page behind a lock). An
+  uploaded file or a link is as before: only whoever added it and the project admins delete it.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

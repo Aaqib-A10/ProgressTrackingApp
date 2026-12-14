@@ -83,9 +83,9 @@ function SharedRow({ it, highlight, onOpenFolder, onForget }: { it: SharedItem; 
   return (
     <tr ref={ref} className={cn('group hover:bg-slate-50', highlight && 'bg-primary/[0.05]')}>
       <td className="px-4 py-2.5">
-        <button type="button" onClick={openIt} className="flex min-w-0 items-center gap-2.5 text-left">
+        <button type="button" onClick={openIt} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
           <span className="shrink-0">{it.kind === 'FOLDER' ? <Folder size={18} className="fill-yellow-muted text-yellow-vivid" /> : <TypeIcon item={{ kind: it.kind, ext: f?.ext ?? '' }} />}</span>
-          <span className="truncate font-medium text-ink">{it.name}</span>
+          <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={it.name}>{it.name}</span>
           <span className={cn('shrink-0 rounded-full px-2 py-px text-[11px] font-medium', it.canEdit ? 'bg-primary/10 text-primary-ink' : 'bg-slate-100 text-ink-muted')}>{it.canEdit ? 'Can edit' : 'Can view'}</span>
         </button>
         {f && it.kind === 'FILE' && <p className="ml-7 text-body-sm text-ink-muted">{fmtBytes(f.size)}</p>}
@@ -170,9 +170,9 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
               {data.folders.map((f) => (
                 <tr key={f.id} className="hover:bg-slate-50">
                   <td className="px-4 py-2.5" colSpan={3}>
-                    <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <Folder size={18} className="shrink-0 fill-yellow-muted text-yellow-vivid" />
-                      <span className="truncate font-medium text-ink">{f.name}</span>
+                      <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       <span className="shrink-0 text-body-sm text-ink-faint">{f.items} item{f.items === 1 ? '' : 's'}</span>
                     </button>
                   </td>
@@ -181,9 +181,9 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'DOC' ? navigate(`/app/projects/${data.project.key}/docs/${f.id}`) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? navigate(`/app/projects/${data.project.key}/docs/${f.id}`) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
-                      <span className="truncate font-medium text-ink">{f.name}</span>
+                      <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted">v{f.version}</span>}
                     </button>
                     {f.status && <div className="ml-7 mt-1"><StatusPicker file={f} onChanged={load} /></div>}

@@ -188,7 +188,8 @@ export function FilesView({ projectKey }: { projectKey: string }) {
               <tr>
                 <th className="px-4 py-2 font-medium">Name</th>
                 {!inTasks && <th className="hidden w-40 px-3 py-2 font-medium sm:table-cell">Status</th>}
-                <th className="hidden w-44 px-3 py-2 font-medium md:table-cell">{inTasks ? 'Task' : 'Added by'}</th>
+                {/* Below 1500 px of window this column gives its room to the name, and says its piece on a line under it. */}
+                <th className="hidden w-44 px-3 py-2 font-medium min-[1500px]:table-cell">{inTasks ? 'Task' : 'Added by'}</th>
                 <th className="hidden w-32 px-3 py-2 font-medium sm:table-cell">Changed</th>
                 <th className="hidden w-20 px-3 py-2 text-right font-medium sm:table-cell">Size</th>
                 <th className="w-36 px-3 py-2"><span className="sr-only">Actions</span></th>
@@ -209,19 +210,21 @@ export function FilesView({ projectKey }: { projectKey: string }) {
               {data.folders.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 items-center gap-2.5 text-left">
+                    {/* max-w-full: a button is as wide as what is in it, so without it a long name runs over the next columns. */}
+                    <button type="button" onClick={() => openFolder(f.id)} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <span className="relative shrink-0">
                         <Folder size={18} className="fill-yellow-muted text-yellow-vivid" />
                         {f.locked && <Lock size={10} strokeWidth={2.75} className="absolute -bottom-0.5 -right-1 rounded-sm bg-card text-ink" aria-label="Locked" />}
                       </span>
-                      <span className="truncate font-medium text-ink">{f.name}</span>
+                      <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       <span className="shrink-0 text-body-sm text-ink-faint">{f.items} item{f.items === 1 ? '' : 's'}</span>
                       <SharedBadges shares={f.shares} links={f.links} />
                     </button>
                     {f.location !== undefined && <p className="ml-7 truncate text-body-sm text-ink-muted">in {f.location || 'Files'}</p>}
+                    <p className="ml-7 mt-0.5 truncate text-body-sm text-ink-muted min-[1500px]:hidden">Added by {f.createdBy.name}</p>
                   </td>
                   <td className="hidden px-3 py-2.5 sm:table-cell" />
-                  <td className="hidden px-3 py-2.5 md:table-cell"><Who person={f.createdBy} /></td>
+                  <td className="hidden px-3 py-2.5 min-[1500px]:table-cell"><Who person={f.createdBy} /></td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
                   <td className="hidden px-3 py-2.5 sm:table-cell" />
                   <td className="px-3 py-2.5">
@@ -241,9 +244,9 @@ export function FilesView({ projectKey }: { projectKey: string }) {
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'DOC' ? openDoc(f.id) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? openDoc(f.id) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
-                      <span className="truncate font-medium text-ink">{f.name}</span>
+                      <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       <CategoryChip category={f.category} onClick={() => f.category && setFilter('category', f.category.id)} />
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted" title={`Version ${f.version}`}>v{f.version}</span>}
                       <SharedBadges shares={f.shares} links={f.links} />
@@ -257,9 +260,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
                         {f.tags.map((t) => <button key={t} type="button" onClick={() => setQ(t)} className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-medium text-ink-muted hover:text-ink">{t}</button>)}
                       </div>
                     )}
+                    <p className="ml-7 mt-0.5 truncate text-body-sm text-ink-muted min-[1500px]:hidden">{f.task ? <><span className="font-mono">{f.task.code}</span> {f.task.title}</> : `Added by ${f.uploadedBy.name}`}</p>
                   </td>
                   {!inTasks && <td className="hidden px-3 py-2.5 sm:table-cell">{!f.task && <StatusPicker file={f} projectKey={projectKey} onChanged={load} />}</td>}
-                  <td className="hidden px-3 py-2.5 md:table-cell">{f.task ? <span className="truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
+                  <td className="hidden px-3 py-2.5 min-[1500px]:table-cell">{f.task ? <span className="block truncate text-body-sm"><span className="font-mono text-ink-muted">{f.task.code}</span> {f.task.title}</span> : <Who person={f.uploadedBy} />}</td>
                   <td className="hidden px-3 py-2.5 text-body-sm text-ink-muted sm:table-cell" title={fmtDateTime(f.updatedAt)}>{fmtAgo(f.updatedAt)}</td>
                   <td className="hidden px-3 py-2.5 text-right text-body-sm tabular-nums text-ink-muted sm:table-cell">{f.kind === 'LINK' ? 'Link' : f.kind === 'DOC' ? `${(f.doc?.words ?? 0).toLocaleString()} words` : fmtBytes(f.size)}</td>
                   <td className="px-3 py-2.5">

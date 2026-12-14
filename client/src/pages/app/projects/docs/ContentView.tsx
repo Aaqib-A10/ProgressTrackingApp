@@ -40,6 +40,10 @@ export function ContentView({ projectKey }: { projectKey: string }) {
   const [managing, setManaging] = useState(false)
   const [importing, setImporting] = useState(false)
   const [deleting, setDeleting] = useState<ContentPage | null>(null)
+  // Pages ticked to delete together (duplicates, pages nobody needs), and the window that asks first.
+  const [sel, setSel] = useState<Set<string>>(new Set())
+  const [removing, setRemoving] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ anchor: HTMLElement; page: ContentPage; section: ContentSection } | null>(null)
   const drag = useRef<{ id: string; from: string | null } | null>(null)
   const [over, setOver] = useState<string | null>(null)
@@ -106,6 +110,30 @@ export function ContentView({ projectKey }: { projectKey: string }) {
   const canOrder = data.perms.canAdd && !filtering
   const sections = data.sections.filter((s) => s.id !== null || s.pages.length > 0)
   const live = counts.get('LIVE') ?? 0
+  // Tick boxes show when this person may delete at least one page. Only pages that are on screen count as ticked:
+  // a page hidden by the search, by a filter or inside a closed section is never deleted unseen.
+  const ticks = all.some((p) => p.canDelete)
+  const onScreen = sections.flatMap((s) => (closed.has(s.id ?? 'none') && !filtering ? [] : s.pages.filter(shows)))
+  const picked = onScreen.filter((p) => p.canDelete && sel.has(p.id))
+  // A tick never opens the window by itself: it is closed here in case the pages it asked about went away
+  // (deleted by someone else) while it was open, which leaves it waiting behind the list.
+  const tick = (change: (c: Set<string>) => Set<string>) => { setRemoving(false); setSel(change) }
+
+  /** Every ticked page to the Trash, one after the other; says how many went and why the rest did not. */
+  const removePicked = async () => {
+    if (busy) return
+    setBusy(true)
+    let gone = 0
+    let why = ''
+    for (const p of picked) {
+      try { await projectsApi.trashFile(p.id); gone++ } catch (e) { why = errMsg(e) }
+    }
+    const left = picked.length - gone
+    setBusy(false); setRemoving(false); setSel(new Set())
+    if (gone) addToast({ type: left ? 'error' : 'success', message: `${gone} ${gone === 1 ? 'page' : 'pages'} moved to the Trash of the Files tab${left ? `. ${left} could not be deleted: ${why}` : ', where they stay for 30 days.'}` })
+    else addToast({ type: 'error', message: why || 'Nothing was deleted' })
+    await load()
+  }
 
   return (
     <div className="mt-1">
@@ -160,9 +188,17 @@ export function ContentView({ projectKey }: { projectKey: string }) {
         </div>
       ) : (
         <div className="mt-4 space-y-4">
+          {picked.length > 0 && (
+            <div className="sticky top-2 z-10 flex animate-rise-in flex-wrap items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 text-body-sm shadow-raised">
+              <span className="mr-1 inline-flex h-6 items-center rounded-md bg-primary/10 px-2 font-medium tabular-nums text-primary-ink">{picked.length} selected</span>
+              <Button size="sm" variant="danger" leadingIcon={<Trash2 size={14} />} onClick={() => setRemoving(true)}>Delete</Button>
+              <button type="button" className="ml-auto text-ink-muted hover:text-ink" onClick={() => setSel(new Set())}>Clear</button>
+            </div>
+          )}
           {sections.map((s) => {
             const key = s.id ?? 'none'
             const pages = s.pages.filter(shows)
+            const tickable = pages.filter((p) => p.canDelete)
             if (filtering && pages.length === 0) return null
             const shut = closed.has(key) && !filtering
             const tone = CATEGORY_TONES[s.color] ?? CATEGORY_TONES.slate
@@ -184,21 +220,35 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                 </header>
                 {!shut && (pages.length === 0 ? <p className="px-4 py-5 text-body-sm text-ink-muted">No pages in this section yet{canOrder ? ': add one, or drag one here.' : '.'}</p> : (
                   <div className="overflow-x-auto">
-                    {/* The page's name gets what the other columns leave, so the table is never narrower than those
-                        columns plus room for a name: 820 px of them + 170 for the name = 990. (It was 1040 against
-                        1076 px of columns, so on a laptop the name got nothing and "Page" printed on top of
-                        "Status".) The narrow widths are the widest thing each column holds: "Changes needed" (152)
-                        and "Send for approval" (164). From 1800 px of window the columns are the roomy ones. */}
-                    <table className="w-full min-w-[990px] table-fixed text-body-md">
-                      <colgroup>
-                        <col className="w-7" /><col />
-                        <col className="w-[152px] min-[1800px]:w-[230px]" /><col className="w-[120px] min-[1800px]:w-[150px]" /><col className="w-[124px] min-[1800px]:w-[150px]" />
-                        <col className="w-[136px] min-[1800px]:w-[160px]" /><col className="w-[60px] min-[1800px]:w-[72px]" /><col className="w-[164px] min-[1800px]:w-[250px]" /><col className="w-9" />
-                      </colgroup>
+                    {/* By the width of the window, so that a laptop (1280 px, the menu open) shows every page's name,
+                        its next step and its menu without scrolling sideways:
+                        - below 1600 px: Page, Status, Handed to, Next step. Who changed it last, when and how many
+                          words go on a line under the name; who approved it (or who it waits for) under the status.
+                          From 1240 px the next step has room for its two buttons side by side ("Ask for changes"
+                          and "Approve", 234 px of buttons in 256); below that they sit one over the other (164).
+                        - 1600 to 1799 px: all eight columns, each as wide as the widest thing it holds.
+                        - from 1800 px: all eight columns, roomy.
+                        The widths sit on the header cells (a fixed table takes them from its first row), so a column
+                        that is hidden takes its width with it. The name gets what the others leave, and the table is
+                        never narrower than the others plus 170 px for a name. */}
+                    <table className={cn('w-full table-fixed text-body-md', ticks ? 'min-w-[730px] min-[1240px]:min-w-[822px] min-[1600px]:min-w-[1106px]' : 'min-w-[706px] min-[1240px]:min-w-[798px] min-[1600px]:min-w-[1082px]')}>
                       <thead>
                         <tr className="border-b border-line text-left text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-                          <th className="w-7" /><th className="px-2 py-2 font-semibold">Page</th><th className="px-2 py-2 font-semibold">Status</th><th className="px-2 py-2 font-semibold">Last change</th>
-                          <th className="px-2 py-2 font-semibold">Approved by</th><th className="px-2 py-2 font-semibold">Handed to</th><th className="px-2 py-2 text-right font-semibold">Words</th><th className="px-2 py-2 font-semibold">Next step</th><th className="w-9" />
+                          <th className={cn('pl-2', ticks ? 'w-[52px]' : 'w-7')}>
+                            {ticks && tickable.length > 0 && (
+                              <span className="flex items-center gap-1.5"><span className="w-3.5 shrink-0" />
+                                <input type="checkbox" checked={tickable.every((p) => sel.has(p.id))} onChange={() => tick((c) => { const n = new Set(c); const on = tickable.every((p) => n.has(p.id)); for (const p of tickable) { if (on) n.delete(p.id); else n.add(p.id) } return n })} className="h-4 w-4 accent-primary" aria-label={`Select every page in ${s.name}`} title={`Select every page in ${s.name}`} />
+                              </span>
+                            )}
+                          </th>
+                          <th className="px-2 py-2 font-semibold">Page</th>
+                          <th className="w-[172px] px-2 py-2 font-semibold min-[1600px]:w-[152px] min-[1800px]:w-[230px]">Status</th>
+                          <th className="hidden w-[120px] px-2 py-2 font-semibold min-[1600px]:table-cell min-[1800px]:w-[150px]">Last change</th>
+                          <th className="hidden w-[124px] px-2 py-2 font-semibold min-[1600px]:table-cell min-[1800px]:w-[150px]">Approved by</th>
+                          <th className="w-[136px] px-2 py-2 font-semibold min-[1800px]:w-[160px]">Handed to</th>
+                          <th className="hidden w-[60px] px-2 py-2 text-right font-semibold min-[1600px]:table-cell min-[1800px]:w-[72px]">Words</th>
+                          <th className="w-[164px] px-2 py-2 font-semibold min-[1240px]:w-[256px]">Next step</th>
+                          <th className="w-9" />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-line">
@@ -210,20 +260,33 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                             onDragOver={(e) => { if (drag.current && canOrder) { e.preventDefault(); e.stopPropagation(); setOver(p.id) } }}
                             onDrop={(e) => { if (!drag.current || !canOrder) return; e.preventDefault(); e.stopPropagation(); const d = drag.current; drag.current = null; setOver(null); void place(d.id, s.id, p.id) }}
                           >
-                            <td className="pl-2 text-ink-faint">{canOrder && p.canWrite && <GripVertical size={14} className="cursor-grab opacity-0 group-hover:opacity-100" aria-hidden />}</td>
+                            <td className="pl-2 text-ink-faint">
+                              <span className="flex items-center gap-1.5">
+                                {canOrder && p.canWrite ? <GripVertical size={14} className="shrink-0 cursor-grab opacity-0 group-hover:opacity-100" aria-hidden /> : ticks && <span className="w-3.5 shrink-0" />}
+                                {ticks && p.canDelete && <input type="checkbox" checked={sel.has(p.id)} onChange={() => tick((c) => { const n = new Set(c); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n })} className="h-4 w-4 accent-primary" aria-label={`Select ${p.name}`} />}
+                              </span>
+                            </td>
                             <td className="px-2 py-2">
                               <button type="button" onClick={() => open(p)} className="flex max-w-full items-center gap-2 text-left">
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', p.unseen ? 'bg-primary' : 'bg-transparent')} title={p.unseen ? 'New or changed since you last opened it' : undefined} />
-                                <span className="min-w-0 font-medium text-ink hover:text-primary-ink hover:underline max-[1799px]:line-clamp-2 min-[1800px]:truncate" title={p.name}>{p.name}</span>
+                                <span className="min-w-0 font-medium text-ink hover:text-primary-ink hover:underline break-words max-[1599px]:line-clamp-3 min-[1600px]:max-[1799px]:line-clamp-2 min-[1800px]:truncate" title={p.name}>{p.name}</span>
                                 {p.openComments > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-yellow-subtle px-1.5 text-[11px] font-semibold tabular-nums text-yellow-ink" title={`${p.openComments} open comment${p.openComments === 1 ? '' : 's'}`}><MessageSquare size={10} />{p.openComments}</span>}
                               </button>
                               {p.doc?.metaTitle && <p className="ml-4 truncate text-body-sm text-ink-muted" title={`Meta title: ${p.doc.metaTitle}`}>{p.doc.metaTitle}</p>}
+                              {/* Below 1600 px of window: what the Last change and Words columns say. */}
+                              <p className="ml-4 mt-0.5 text-[11.5px] tabular-nums text-ink-faint min-[1600px]:hidden" title={`Last changed ${fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)}`}>{(p.doc?.updatedBy ?? p.uploadedBy).name} · {fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} · {(p.doc?.words ?? 0).toLocaleString()} {p.doc?.words === 1 ? 'word' : 'words'}</p>
                             </td>
-                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge short file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
-                            <td className="px-2 py-2"><Person person={p.doc?.updatedBy ?? p.uploadedBy} sub={fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} title={fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)} /></td>
-                            <td className="px-2 py-2">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : p.status === 'IN_REVIEW' && p.reviewer ? <Person person={p.reviewer} sub="asked to approve" title={`Sent to ${p.reviewer.name} for approval`} /> : <span className="text-ink-faint">—</span>}</td>
+                            <td className="px-2 py-2">
+                              <div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge short file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div>
+                              {/* Below 1600 px of window: what the Approved by column says. */}
+                              {p.approvedBy
+                                ? <p className="mt-1 text-[11.5px] leading-snug text-ink-faint min-[1600px]:hidden" title={p.approvedAt ? `Approved ${fmtDateTime(p.approvedAt)}` : undefined}><CheckCircle2 size={11} className="mr-1 inline align-[-1px] text-green-ink" />Approved by {p.approvedBy.name}</p>
+                                : p.status === 'IN_REVIEW' && p.reviewer && <p className="mt-1 text-[11.5px] leading-snug text-ink-faint min-[1600px]:hidden" title={`Sent to ${p.reviewer.name} for approval`}>Waiting for {p.reviewer.name}</p>}
+                            </td>
+                            <td className="hidden px-2 py-2 min-[1600px]:table-cell"><Person person={p.doc?.updatedBy ?? p.uploadedBy} sub={fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} title={fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)} /></td>
+                            <td className="hidden px-2 py-2 min-[1600px]:table-cell">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : p.status === 'IN_REVIEW' && p.reviewer ? <Person person={p.reviewer} sub="asked to approve" title={`Sent to ${p.reviewer.name} for approval`} /> : <span className="text-ink-faint">—</span>}</td>
                             <td className="px-2 py-2"><HandOver compact file={p} members={data.members as PersonRef[]} onChanged={patch} /></td>
-                            <td className="px-2 py-2 text-right tabular-nums text-ink-muted">{(p.doc?.words ?? 0).toLocaleString()}</td>
+                            <td className="hidden px-2 py-2 text-right tabular-nums text-ink-muted min-[1600px]:table-cell">{(p.doc?.words ?? 0).toLocaleString()}</td>
                             <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><WorkflowButtons file={p} members={data.members as PersonRef[]} onChanged={(f) => { patch(f); void load() }} /></div></td>
                             <td className="pr-2"><button type="button" aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={(e) => setMenu({ anchor: e.currentTarget, page: p, section: s })} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={15} /></button></td>
                           </tr>
@@ -261,8 +324,16 @@ export function ContentView({ projectKey }: { projectKey: string }) {
       {importing && <Suspense fallback={null}><ImportDialog projectKey={projectKey} sections={data.sections} canApprove={data.perms.canApprove} onClose={() => setImporting(false)} onDone={() => void load()} /></Suspense>}
       {managing && <CategoriesDialog projectKey={projectKey} categories={data.sections.filter((s) => s.id).map((s) => ({ id: s.id!, name: s.name, color: s.color, count: s.pages.length, canEdit: s.canEdit }))} onClose={() => setManaging(false)} onChanged={() => void load()} />}
       {deleting && (
-        <Modal open onClose={() => setDeleting(null)} size="sm" title={`Delete "${deleting.name}"?`} footer={<><Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button><Button variant="danger" onClick={async () => { try { await projectsApi.trashFile(deleting.id); setDeleting(null); await load() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Delete</Button></>}>
+        <Modal open onClose={() => setDeleting(null)} size="sm" title={`Delete "${deleting.name}"?`} footer={<><Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button><Button variant="danger" onClick={async () => { try { await projectsApi.trashFile(deleting.id); setDeleting(null); addToast({ type: 'success', message: `"${deleting.name}" moved to the Trash of the Files tab, where it stays for 30 days.` }); await load() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Delete</Button></>}>
           <p className="text-body-md text-ink-muted">It goes to the Trash of the Files tab, where it stays for 30 days and can be brought back with all its versions.</p>
+        </Modal>
+      )}
+      {removing && picked.length > 0 && (
+        <Modal open onClose={() => { if (!busy) setRemoving(false) }} size="sm" title={`Delete ${picked.length} ${picked.length === 1 ? 'page' : 'pages'}?`} footer={<><Button variant="secondary" disabled={busy} onClick={() => setRemoving(false)}>Cancel</Button><Button variant="danger" disabled={busy} onClick={() => void removePicked()}>{busy ? 'Deleting' : `Delete ${picked.length} ${picked.length === 1 ? 'page' : 'pages'}`}</Button></>}>
+          <ul className="max-h-48 space-y-1 overflow-y-auto text-body-md text-ink">
+            {picked.map((p) => <li key={p.id} className="break-words">{p.name}</li>)}
+          </ul>
+          <p className="mt-3 text-body-md text-ink-muted">{picked.length === 1 ? 'It goes' : 'They go'} to the Trash of the Files tab, where {picked.length === 1 ? 'it stays' : 'they stay'} for 30 days and can be brought back with all {picked.length === 1 ? 'its' : 'their'} versions.</p>
         </Modal>
       )}
     </div>

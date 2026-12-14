@@ -126,10 +126,19 @@ export function mayAssign(a: Access, f: PmFile): boolean {
   if (f.deletedAt || !active(a) || !a.ctx) return false
   return mayEditFile(a, f) || (f.kind === 'DOC' && mayWriteDoc(a, f))
 }
-/** To the Trash. Someone a file was shared with deletes only what they added themselves. */
+/**
+ * To the Trash. A page (a document written in Metriq) can be moved there by everyone who may write in the project:
+ * the list of pages is the team's, so a duplicate or a page nobody needs is anyone's to clear away, and the Trash
+ * keeps it for 30 days. An uploaded file or a link stays with whoever added it and the project admins. Someone a
+ * file was shared with deletes only what they added themselves.
+ */
 function mayDeleteFile(a: Access, f: PmFile): boolean {
-  if (memberSees(a, f.folderId) && canChange(a.ctx!, f)) return true
+  if (memberSees(a, f.folderId) && (canChange(a.ctx!, f) || (f.kind === 'DOC' && canAdd(a.ctx!)))) return true
   return active(a) && !!shareOfFile(a, f)?.canEdit && f.uploadedById === a.me.id
+}
+/** Out of the Trash: whoever deleted it, a project admin, and for a page also whoever wrote it (someone else may have deleted it). */
+function mayRestore(a: Access & { ctx: ProjectCtx }, x: { deletedById: string | null }, file: PmFile | null | undefined): boolean {
+  return canRestore(a.ctx, x) || (file?.kind === 'DOC' && a.ctx.canContribute && file.uploadedById === a.me.id)
 }
 const mayMoveFile = (a: Access, f: PmFile) => memberSees(a, f.folderId) && canChange(a.ctx!, f)
 
@@ -981,10 +990,25 @@ export async function listEvents(req: AuthedRequest, res: Response): Promise<voi
 export async function trashFile(req: AuthedRequest, res: Response): Promise<void> {
   const { file, a } = await fileAccess(req)
   if (file.deletedAt) { res.status(204).end(); return }
-  if (!mayDeleteFile(a, file)) throw new HttpError(403, 'Only the person who added this or a project admin can delete it')
+  if (!mayDeleteFile(a, file)) {
+    // A page, for someone in the project: viewers and an archived project. A file or a link, and anything that
+    // was only shared with this person: it stays with whoever added it.
+    throw new HttpError(403, file.kind !== 'DOC' || !a.ctx ? 'Only the person who added this or a project admin can delete it'
+      : a.project.status !== 'ACTIVE' ? 'This project is archived, so nothing in it can be deleted' : 'Viewers of a project cannot delete its pages')
+  }
   await prisma.pmFile.update({ where: { id: file.id }, data: { deletedAt: new Date(), deletedById: a.me.id, trashRoot: file.id } })
   await afterwards('file to the Trash', () => closePageTasks([file.id], null, 'OFF', a.me.id))
   await recordActivity(a.me.id, 'DELETE', 'PmFile', file.id, { before: { summary: `Moved "${file.name}" of ${a.project.key} Files to the Trash` } })
+  // A page somebody else wrote, is working on or was asked to approve: they hear of it, and where it can be put back.
+  // Not for a page behind a lock: its name stays with the people the lock is open to, and they see the Trash.
+  if (file.kind === 'DOC' && a.ctx && !innermostLock(a.tree, file.folderId)) {
+    await pmNotify({
+      userIds: [file.uploadedById, file.assigneeId, file.status === 'IN_REVIEW' ? file.reviewerId : null], actorId: a.me.id, type: 'FILE_CHANGED',
+      title: `${await nameOf(a.me.id)} moved "${trunc(file.name, 60)}" to the Trash`,
+      body: `It stays in the Trash of the project's Files tab for 30 days and can be put back from there. Project ${a.project.key} ${a.project.name}`,
+      link: `/app/projects/${encodeURIComponent(a.project.key)}?view=files`,
+    })
+  }
   res.status(204).end()
 }
 
@@ -1358,7 +1382,7 @@ export async function listTrash(req: AuthedRequest, res: Response): Promise<void
     return {
       id: x.id, kind, name: x.name, deletedAt: x.deletedAt!.toISOString(), deletedBy: x.deletedById ? deleters.get(x.deletedById) ?? null : null,
       daysLeft: daysLeft(x.deletedAt!), inside: inside.get(x.id) ?? 0,
-      canRestore: canRestore(a.ctx, x), canPurge: a.ctx.canManage,
+      canRestore: mayRestore(a, x, r.file), canPurge: a.ctx.canManage,
     }
   }).sort((x, y) => y.deletedAt.localeCompare(x.deletedAt))
   res.json({ items, days: TRASH_DAYS, perms: { canManage: a.ctx.canManage } })
@@ -1378,7 +1402,7 @@ async function trashItem(req: AuthedRequest) {
 /** POST /api/projects/files/trash/:id/restore — back where it was (or to the top if that folder is gone). */
 export async function restoreItem(req: AuthedRequest, res: Response): Promise<void> {
   const { folder, file, x, a } = await trashItem(req)
-  if (!canRestore(a.ctx, x)) throw new HttpError(403, 'Only the person who deleted this or a project admin can put it back')
+  if (!mayRestore(a, x, file)) throw new HttpError(403, file?.kind === 'DOC' ? 'Only the person who deleted this page, the person who wrote it or a project admin can put it back' : 'Only the person who deleted this or a project admin can put it back')
   const back = { deletedAt: null, deletedById: null, trashRoot: null }
   const pid = a.project.id
   if (folder) {

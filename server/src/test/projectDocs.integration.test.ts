@@ -478,3 +478,101 @@ describe('sent to a chosen person for approval', () => {
     expect(await notes(w.itadLead, 'FILE_REVIEW_REQUESTED')).toHaveLength(before + 1)
   })
 })
+
+// Clearing pages away: every member who may write moves a page to the Trash, not only whoever wrote it.
+describe('deleting pages', () => {
+  const T = 'TIDY'
+  const del = (who: Who, id: string) => request(app).delete(`/api/projects/files/${id}`).set(...auth(who))
+  const newPage = async (who: Who, name: string) => (await post(who, `/api/projects/${T}/docs`, { name, content: V1 }).expect(201)).body.file as { id: string; folderId: string }
+  const inContent = async (who: Who, id: string) => ((await get(who, `/api/projects/${T}/content`).expect(200)).body.sections as { pages: { id: string; canDelete: boolean }[] }[]).flatMap((s) => s.pages).find((p) => p.id === id)
+  const inTrash = async (who: Who, id: string) => ((await get(who, `/api/projects/${T}/files/trash`).expect(200)).body.items as { id: string; canRestore: boolean; canPurge: boolean }[]).find((t) => t.id === id)
+
+  beforeAll(async () => {
+    // itadLead = project ADMIN · itadMember and inventoryLead = MEMBER · inventoryMember = VIEWER · leadgenLead = not in it
+    await request(app).post('/api/projects').set(...auth(w.superAdmin)).send({
+      name: 'Tidy site', key: T,
+      members: [{ userId: w.itadLead.id, role: 'ADMIN' }, { userId: w.itadMember.id, role: 'MEMBER' }, { userId: w.inventoryLead.id, role: 'MEMBER' }, { userId: w.inventoryMember.id, role: 'VIEWER' }],
+    }).expect(201)
+  })
+
+  it('a member moves a page someone else wrote to the Trash; a viewer and an outsider do not', async () => {
+    const copy = await newPage(w.itadMember, 'Home page copy (2)')
+    expect((await inContent(w.inventoryLead, copy.id))?.canDelete).toBe(true)
+    expect((await inContent(w.itadLead, copy.id))?.canDelete).toBe(true)
+    expect((await inContent(w.inventoryMember, copy.id))?.canDelete).toBe(false)
+    const viewer = await del(w.inventoryMember, copy.id).expect(403)
+    expect(viewer.body.error).toBe('Viewers of a project cannot delete its pages')
+    await del(w.leadgenLead, copy.id).expect(404)
+
+    const before = (await notes(w.itadMember, 'FILE_CHANGED')).length
+    await del(w.inventoryLead, copy.id).expect(204)
+    expect((await prisma.pmFile.findUniqueOrThrow({ where: { id: copy.id } })).deletedById).toBe(w.inventoryLead.id)
+    expect(await inContent(w.itadMember, copy.id)).toBeUndefined()
+    // Whoever wrote it hears of it, once, and the one who deleted it is not told about their own doing.
+    const told = await notes(w.itadMember, 'FILE_CHANGED')
+    expect(told).toHaveLength(before + 1)
+    expect(told[told.length - 1]).toMatchObject({ actorId: w.inventoryLead.id, link: `/app/projects/${T}?view=files` })
+    expect(told[told.length - 1].title).toContain('moved "Home page copy (2)" to the Trash')
+    expect((await notes(w.inventoryLead, 'FILE_CHANGED')).filter((n) => n.title.includes('Home page copy (2)'))).toHaveLength(0)
+    await del(w.inventoryLead, copy.id).expect(204) // asked twice: nothing more happens
+    expect(await notes(w.itadMember, 'FILE_CHANGED')).toHaveLength(before + 1)
+  })
+
+  it('it comes back by whoever deleted it, whoever wrote it or a project admin; for good stays with the admins', async () => {
+    const page = await newPage(w.itadMember, 'Services')
+    const third = await newPage(w.itadLead, 'About us')
+    await del(w.inventoryLead, page.id).expect(204)
+    await del(w.inventoryLead, third.id).expect(204)
+    expect(await inTrash(w.inventoryLead, page.id)).toMatchObject({ canRestore: true, canPurge: false }) // deleted it
+    expect(await inTrash(w.itadMember, page.id)).toMatchObject({ canRestore: true, canPurge: false }) // wrote it
+    expect(await inTrash(w.itadMember, third.id)).toMatchObject({ canRestore: false, canPurge: false }) // neither
+    expect(await inTrash(w.itadLead, page.id)).toMatchObject({ canRestore: true, canPurge: true })
+    await request(app).delete(`/api/projects/files/trash/${page.id}`).set(...auth(w.inventoryLead)).expect(403)
+    await request(app).delete(`/api/projects/files/trash/${page.id}`).set(...auth(w.itadMember)).expect(403)
+    const no = await post(w.itadMember, `/api/projects/files/trash/${third.id}/restore`).expect(403)
+    expect(no.body.error).toContain('the person who wrote it')
+    await post(w.inventoryMember, `/api/projects/files/trash/${page.id}/restore`).expect(403)
+    await post(w.itadMember, `/api/projects/files/trash/${page.id}/restore`).expect(204)
+    expect((await inContent(w.inventoryLead, page.id))?.canDelete).toBe(true)
+    await post(w.inventoryLead, `/api/projects/files/trash/${third.id}/restore`).expect(204)
+  })
+
+  it('a link or an uploaded file stays with whoever added it and the project admins', async () => {
+    const link = (await post(w.itadMember, `/api/projects/${T}/files/links`, { url: 'https://example.com/brief', name: 'The brief', folderId: null }).expect(201)).body.file
+    const no = await del(w.inventoryLead, link.id).expect(403)
+    expect(no.body.error).toBe('Only the person who added this or a project admin can delete it')
+    await del(w.itadMember, link.id).expect(204)
+  })
+
+  it('a page behind a lock is deleted only by someone the lock is open to, and nobody is sent its name', async () => {
+    const secret = await newPage(w.itadMember, 'Price list 2027')
+    const access = (userIds: string[], locked = true) => request(app).put(`/api/projects/files/folders/${secret.folderId}/access`).set(...auth(w.itadLead)).send({ locked, userIds }).expect(204)
+    await access([w.itadMember.id])
+    await del(w.inventoryLead, secret.id).expect(404)
+    await access([w.itadMember.id, w.inventoryLead.id])
+    const before = (await notes(w.itadMember, 'FILE_CHANGED')).length
+    await del(w.inventoryLead, secret.id).expect(204)
+    expect(await notes(w.itadMember, 'FILE_CHANGED')).toHaveLength(before)
+    await access([], false)
+  })
+
+  it('a page handed to someone: its task leaves the board with it and they are told', async () => {
+    const page = await newPage(w.itadMember, 'Contact page')
+    await post(w.itadMember, `/api/projects/files/${page.id}/assign`, { userId: w.itadLead.id }).expect(200)
+    const task = await prisma.pmTask.findFirstOrThrow({ where: { fileId: page.id } })
+    expect(task.deletedAt).toBeNull()
+    const before = (await notes(w.itadLead, 'FILE_CHANGED')).length
+    await del(w.inventoryLead, page.id).expect(204)
+    expect((await prisma.pmTask.findUniqueOrThrow({ where: { id: task.id } })).deletedAt).not.toBeNull()
+    expect(await notes(w.itadLead, 'FILE_CHANGED')).toHaveLength(before + 1)
+  })
+
+  it('nothing is deleted from an archived project', async () => {
+    const page = await newPage(w.itadMember, 'Blog one')
+    await request(app).post(`/api/projects/${T}/archive`).set(...auth(w.superAdmin)).send({ archived: true }).expect(200)
+    expect((await inContent(w.inventoryLead, page.id))?.canDelete).toBe(false)
+    const no = await del(w.inventoryLead, page.id).expect(403)
+    expect(no.body.error).toBe('This project is archived, so nothing in it can be deleted')
+    await del(w.itadMember, page.id).expect(403)
+  })
+})
