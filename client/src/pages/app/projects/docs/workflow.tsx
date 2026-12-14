@@ -109,7 +109,8 @@ export function WorkflowButtons({ file, members, onChanged, size = 'sm', before 
 }
 
 /** "Changed since approval": the newest text is not the approved one. */
-export function ChangedBadge({ file, onClick }: { file: PmFileItem; onClick?: () => void }) {
+/** `short`: in a table column, where below 1800 px of window there is room for "Changed" only (the rest is in the tooltip). */
+export function ChangedBadge({ file, onClick, short }: { file: PmFileItem; onClick?: () => void; short?: boolean }) {
   const d = file.doc
   if (!d) return null
   const live = file.status === 'LIVE' && d.changedSinceLive
@@ -117,7 +118,8 @@ export function ChangedBadge({ file, onClick }: { file: PmFileItem; onClick?: ()
   if (!live && !approved) return null
   const label = approved ? 'Changed since approval' : 'Changed since it went live'
   const cls = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-yellow-subtle px-2 py-px text-[11.5px] font-medium text-yellow-ink'
-  return onClick ? <button type="button" onClick={onClick} title="See what changed" className={cn(cls, 'hover:bg-yellow-muted')}>{label}</button> : <span className={cls}>{label}</span>
+  const words = short ? <><span className="min-[1800px]:hidden">Changed</span><span className="hidden min-[1800px]:inline">{label}</span></> : label
+  return onClick ? <button type="button" onClick={onClick} title={short ? `${label}. See what changed` : 'See what changed'} className={cn(cls, 'hover:bg-yellow-muted')}>{words}</button> : <span className={cls} title={short ? label : undefined}>{words}</span>
 }
 
 /** Who the file is with, and a menu to hand it to a member of the project. */
@@ -135,13 +137,13 @@ export function HandOver({ file, members, onChanged, compact }: { file: PmFileIt
   }
   const title = who ? `Handed to ${who.name}${file.assignedAt ? `, ${fmtDateTime(file.assignedAt)}` : ''}` : 'Not handed to anyone yet'
   const face = who
-    ? <><PersonAvatar person={who} size={compact ? 18 : 20} /><span className="max-w-[120px] truncate">{who.name}</span></>
+    ? <><PersonAvatar person={who} size={compact ? 18 : 20} /><span className="min-w-0 max-w-[120px] truncate">{who.name}</span></>
     : <><UserRound size={14} className="text-ink-faint" /><span className="text-ink-muted">{compact ? 'Nobody' : 'Hand over'}</span></>
-  if (!file.canAssign) return <span title={title} className="inline-flex items-center gap-1.5 text-[12.5px] text-ink">{face}</span>
+  if (!file.canAssign) return <span title={title} className="inline-flex max-w-full items-center gap-1.5 text-[12.5px] text-ink">{face}</span>
   return (
     <>
-      <button type="button" title={`${title}. Click to hand it over`} aria-haspopup="menu" aria-expanded={!!anchor} onClick={(e) => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget) }} className={cn('inline-flex items-center gap-1.5 rounded-md text-[12.5px] font-medium text-ink hover:bg-slate-100', compact ? 'h-6 px-1' : 'h-7 border border-line bg-card px-2 shadow-xs')}>
-        {face}<ChevronDown size={12} className="text-ink-faint" />
+      <button type="button" title={`${title}. Click to hand it over`} aria-haspopup="menu" aria-expanded={!!anchor} onClick={(e) => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget) }} className={cn('inline-flex max-w-full items-center gap-1.5 rounded-md text-[12.5px] font-medium text-ink hover:bg-slate-100', compact ? 'h-6 px-1' : 'h-7 border border-line bg-card px-2 shadow-xs')}>
+        {face}<ChevronDown size={12} className="shrink-0 text-ink-faint" />
       </button>
       {anchor && (
         <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={230}>

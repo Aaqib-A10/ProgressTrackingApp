@@ -184,8 +184,17 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                 </header>
                 {!shut && (pages.length === 0 ? <p className="px-4 py-5 text-body-sm text-ink-muted">No pages in this section yet{canOrder ? ': add one, or drag one here.' : '.'}</p> : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[1040px] table-fixed text-body-md">
-                      <colgroup><col className="w-7" /><col /><col className="w-[230px]" /><col className="w-[150px]" /><col className="w-[150px]" /><col className="w-[160px]" /><col className="w-[72px]" /><col className="w-[250px]" /><col className="w-9" /></colgroup>
+                    {/* The page's name gets what the other columns leave, so the table is never narrower than those
+                        columns plus room for a name: 820 px of them + 170 for the name = 990. (It was 1040 against
+                        1076 px of columns, so on a laptop the name got nothing and "Page" printed on top of
+                        "Status".) The narrow widths are the widest thing each column holds: "Changes needed" (152)
+                        and "Send for approval" (164). From 1800 px of window the columns are the roomy ones. */}
+                    <table className="w-full min-w-[990px] table-fixed text-body-md">
+                      <colgroup>
+                        <col className="w-7" /><col />
+                        <col className="w-[152px] min-[1800px]:w-[230px]" /><col className="w-[120px] min-[1800px]:w-[150px]" /><col className="w-[124px] min-[1800px]:w-[150px]" />
+                        <col className="w-[136px] min-[1800px]:w-[160px]" /><col className="w-[60px] min-[1800px]:w-[72px]" /><col className="w-[164px] min-[1800px]:w-[250px]" /><col className="w-9" />
+                      </colgroup>
                       <thead>
                         <tr className="border-b border-line text-left text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
                           <th className="w-7" /><th className="px-2 py-2 font-semibold">Page</th><th className="px-2 py-2 font-semibold">Status</th><th className="px-2 py-2 font-semibold">Last change</th>
@@ -205,12 +214,12 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                             <td className="px-2 py-2">
                               <button type="button" onClick={() => open(p)} className="flex max-w-full items-center gap-2 text-left">
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', p.unseen ? 'bg-primary' : 'bg-transparent')} title={p.unseen ? 'New or changed since you last opened it' : undefined} />
-                                <span className="truncate font-medium text-ink hover:text-primary-ink hover:underline">{p.name}</span>
+                                <span className="min-w-0 font-medium text-ink hover:text-primary-ink hover:underline max-[1799px]:line-clamp-2 min-[1800px]:truncate" title={p.name}>{p.name}</span>
                                 {p.openComments > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-yellow-subtle px-1.5 text-[11px] font-semibold tabular-nums text-yellow-ink" title={`${p.openComments} open comment${p.openComments === 1 ? '' : 's'}`}><MessageSquare size={10} />{p.openComments}</span>}
                               </button>
                               {p.doc?.metaTitle && <p className="ml-4 truncate text-body-sm text-ink-muted" title={`Meta title: ${p.doc.metaTitle}`}>{p.doc.metaTitle}</p>}
                             </td>
-                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
+                            <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge short file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div></td>
                             <td className="px-2 py-2"><Person person={p.doc?.updatedBy ?? p.uploadedBy} sub={fmtAgo(p.doc?.updatedAt ?? p.updatedAt)} title={fmtDateTime(p.doc?.updatedAt ?? p.updatedAt)} /></td>
                             <td className="px-2 py-2">{p.approvedBy ? <Person person={p.approvedBy} sub={p.approvedAt ? fmtAgo(p.approvedAt) : ''} title={p.approvedAt ? fmtDateTime(p.approvedAt) : undefined} icon /> : p.status === 'IN_REVIEW' && p.reviewer ? <Person person={p.reviewer} sub="asked to approve" title={`Sent to ${p.reviewer.name} for approval`} /> : <span className="text-ink-faint">—</span>}</td>
                             <td className="px-2 py-2"><HandOver compact file={p} members={data.members as PersonRef[]} onChanged={patch} /></td>
