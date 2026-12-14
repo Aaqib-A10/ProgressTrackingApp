@@ -21,6 +21,10 @@
   project admins. An archived project takes new people from its admins only. The people who were added are told;
   when it was not a project admin who added them, the project admins are told too, each addition is one line in the
   Activity Log, and Settings, Members shows "added by" on each person.
+* **Everyone in a project can see who is in it** (asked for 15 Dec 2026; before, the members' pictures on the board
+  opened Settings for project admins and did nothing for everyone else). A click on the pictures opens a list of
+  the people with their role, for anyone in the project. It shows what the board already had; nothing new is sent.
+  "Add people" is in that window for whoever may add, "Manage members" for the project admins.
 * **A project can be deleted for good** (asked for 14 Dec 2026), from Settings, General, Danger zone, by whoever made
   the project, while they are still a project admin of it, and by Super Admins (a project admin who did not make
   it cannot; `mayDeleteProject` in `projectsController.ts` is the one line to change). It is not a Trash: the project goes with its tasks, comments,

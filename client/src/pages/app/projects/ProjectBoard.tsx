@@ -18,6 +18,7 @@ import { SheetsView } from './sheets/SheetsView'
 import { flagOn } from '../../../lib/flags'
 import { CreateTaskModal } from './CreateTaskModal'
 import { AddPeople } from '../../../components/projects/AddPeople'
+import { ProjectPeople } from '../../../components/projects/ProjectPeople'
 import { CompleteSprint, SprintsView } from './SprintsView'
 import { AgileContext, TASK_TYPES, TYPE_META, TypeIcon, daysLeft, fmtPoints, sprintDates } from '../../../components/projects/agileUi'
 import { ProjectPicture } from '../../../components/ui/Pictures'
@@ -44,6 +45,8 @@ export default function ProjectBoard() {
   const [showOld, setShowOld] = useState(false)
   const [creating, setCreating] = useState(false)
   const [addingPeople, setAddingPeople] = useState(false)
+  // The list of who is in the project, opened from the faces at the top by anyone who is in it.
+  const [seeingPeople, setSeeingPeople] = useState(false)
   const [createInColumn, setCreateInColumn] = useState<string | undefined>(undefined)
   // The sprint a new task starts in when the form is opened from the backlog (undefined = the sprint on screen).
   const [createInSprint, setCreateInSprint] = useState<string | null | undefined>(undefined)
@@ -233,7 +236,7 @@ export default function ProjectBoard() {
           <h1 className="truncate text-[20px] font-semibold leading-tight tracking-[-0.015em] text-ink">{project.name}{project.status === 'ARCHIVED' && <span className="ml-2 align-middle text-body-sm font-medium text-ink-muted">(archived)</span>}</h1>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => perms.canManage && navigate(`/app/projects/${project.key}/settings?tab=members`)} title={`${data.members.length} members`} className={cn('rounded-full', !perms.addRoles?.length && 'mr-1', !perms.canManage && 'cursor-default')}><AvatarStack people={people} max={5} size={24} /></button>
+          <button type="button" onClick={() => setSeeingPeople(true)} title={`See the ${data.members.length} ${data.members.length === 1 ? 'person' : 'people'} in this project`} aria-label={`See the ${data.members.length} ${data.members.length === 1 ? 'person' : 'people'} in this project`} className={cn('rounded-full transition-opacity hover:opacity-80', !perms.addRoles?.length && 'mr-1')}><AvatarStack people={people} max={5} size={24} /></button>
           {!!perms.addRoles?.length && <button type="button" onClick={() => setAddingPeople(true)} title="Add people to this project" aria-label="Add people to this project" className="-ml-1 mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-line-strong text-ink-muted transition-colors hover:border-primary hover:text-primary-ink"><UserPlus size={13} /></button>}
           <div className="inline-flex rounded-lg bg-slate-100 p-0.5 ring-1 ring-inset ring-line/60" role="tablist" aria-label="View">
             <button type="button" role="tab" aria-selected={view === 'board'} onClick={() => setParam('view', null)} className={cn('inline-flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium transition-colors', view === 'board' ? 'bg-card text-ink shadow-[0_1px_2px_rgb(var(--shadow)/0.08),0_0_0_1px_rgb(var(--line-strong)/0.5)]' : 'text-ink-muted hover:text-ink')}><Columns3 size={14} /> Board</button>
@@ -354,6 +357,11 @@ export default function ProjectBoard() {
         </button>
       ) : null}
 
+      {seeingPeople && (
+        <ProjectPeople projectName={project.name} members={data.members} meId={data.me.id} onClose={() => setSeeingPeople(false)}
+          onAdd={perms.addRoles?.length ? () => { setSeeingPeople(false); setAddingPeople(true) } : undefined}
+          onManage={perms.canManage ? () => navigate(`/app/projects/${project.key}/settings?tab=members`) : undefined} />
+      )}
       {addingPeople && <AddPeople projectKey={project.key} existing={data.members.map((m) => m.id)} roles={perms.addRoles ?? []} onClose={() => setAddingPeople(false)} onAdded={() => { setAddingPeople(false); void load(true) }} />}
       {creating && (
         <CreateTaskModal projectKey={project.key} columns={data.columns} members={data.members} labels={data.labels} defaultColumnId={createInColumn}
