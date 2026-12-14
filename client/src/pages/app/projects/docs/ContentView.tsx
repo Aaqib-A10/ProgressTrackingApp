@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderInput, GripVertical, Import, MessageSquare, MoreHorizontal, Plus, ScrollText, Search, Settings2, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderInput, GripVertical, Import, Link2, MessageSquare, MoreHorizontal, Plus, ScrollText, Search, Settings2, Trash2, X } from 'lucide-react'
 import { Button } from '../../../../components/ui/Button'
 import { Modal } from '../../../../components/ui/Modal'
 import { useToast } from '../../../../components/ui/Toast'
@@ -10,6 +10,7 @@ import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem }
 import { docsApi, type ContentMap, type ContentPage, type ContentSection } from '../../../../lib/pmDocsApi'
 import { cn } from '../../../../lib/cn'
 import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, MenuButton, STATUSES } from '../FileStatus'
+import { copyLink, pageUrl } from '../projectLinks'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
 import { PeriodSummary } from './PeriodSummary'
 
@@ -306,6 +307,7 @@ export function ContentView({ projectKey }: { projectKey: string }) {
         <FloatingMenu anchor={menu.anchor} onClose={() => setMenu(null)} width={220}>
           <MenuButton onClick={() => { const p = menu.page; setMenu(null); open(p) }}><ScrollText size={14} className="text-ink-muted" />Open</MenuButton>
           <MenuButton onClick={() => { window.open(`/app/projects/${projectKey}/docs/${menu.page.id}`, '_blank', 'noopener'); setMenu(null) }}><ExternalLink size={14} className="text-ink-muted" />Open in a new tab</MenuButton>
+          <MenuButton onClick={() => { const p = menu.page; setMenu(null); void copyLink(pageUrl(projectKey, p.id), `"${p.name}"`, addToast) }}><Link2 size={14} className="text-ink-muted" />Copy link</MenuButton>
           {canOrder && menu.page.canWrite && (
             <>
               <div className="my-1 border-t border-line" />

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, Check, CloudOff, Copy, Download, Eye, History, Loader2, MoreHorizontal, PenLine, Table2, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, CloudOff, Copy, Download, Eye, FileSymlink, History, Link2, Loader2, MoreHorizontal, PenLine, Table2, Trash2, X } from 'lucide-react'
 import { Button } from '../../../../components/ui/Button'
 import { Modal } from '../../../../components/ui/Modal'
 import { useToast } from '../../../../components/ui/Toast'
@@ -13,6 +13,7 @@ import { refusal } from '../../../../lib/pmDocsApi'
 import { sheetsApi, type SheetItem, type SheetOpen, type SheetVersion, type SheetVersions } from '../../../../lib/sheetsApi'
 import { cn } from '../../../../lib/cn'
 import { FloatingMenu, MenuButton } from '../FileStatus'
+import { LinkPicker, copyLink, nameOfLink, sheetUrl, type LinkTarget } from '../projectLinks'
 import type { SheetHandle } from './SheetEditor'
 import type { WorkbookJson } from './xlsx'
 
@@ -84,6 +85,10 @@ function Sheet({ first }: { first: SheetOpen }) {
   const [deleting, setDeleting] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [ready, setReady] = useState(false)
+  const [linking, setLinking] = useState(false)
+  // While the window that picks a link is open, a newer copy of the sheet waits: it would move the picked cell.
+  const linkingRef = useRef(false)
+  linkingRef.current = linking
 
   const handle = useRef<SheetHandle | null>(null)
   const revision = useRef(first.sheet.revision)
@@ -185,7 +190,7 @@ function Sheet({ first }: { first: SheetOpen }) {
       const o = await sheetsApi.open(id)
       // The editor is not up yet: it would start from what the page opened with, so nothing moves on.
       if (!handle.current) return false
-      if (onlyIfClean && (dirty.current || saving.current || lookingRef.current || handle.current.isTyping())) return false
+      if (onlyIfClean && (dirty.current || saving.current || lookingRef.current || linkingRef.current || handle.current.isTyping())) return false
       window.clearTimeout(timer.current)
       dirty.current = false
       dirtySince.current = 0
@@ -342,6 +347,30 @@ function Sheet({ first }: { first: SheetOpen }) {
     } catch (e) { setDeleting(false); addToast({ type: 'error', message: errMsg(e) }) } finally { setRemoving(false) }
   }
 
+  // A link to a page or another sheet of the project, put into the cell that is picked.
+  const cellBtn = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink'
+  const openLinks = async () => {
+    if (!(await handle.current?.linkStart())) { addToast({ type: 'info', message: 'Click the cell the link should go into first.' }); return }
+    setLinking(true)
+  }
+  const aboutLinks = (count: number): string => {
+    const at = handle.current?.linkPlace(Math.max(1, count))
+    if (!at) return ''
+    if (count <= 1) return at.text ? `${at.cell} keeps its words and gets the link.` : at.taken ? `What ${at.cell} holds now is replaced by the name, as a link that opens the page or sheet.` : `The name goes into ${at.cell}, as a link that opens the page or sheet.`
+    const fit = Math.min(count, at.room)
+    if (fit < 2) return `Only ${at.cell} has room under it: one link goes in.`
+    return `The names go into ${at.cell} and the ${fit - 1} cell${fit === 2 ? '' : 's'} under it, one in each, as links.${at.skipped ? ' Hidden rows and merged cells are stepped over.' : ''}${at.taken ? ` ${at.taken} of those cells hold${at.taken === 1 ? 's' : ''} something now: it is replaced.` : ''}${fit < count ? ` The tab has room for ${fit} only.` : ''}`
+  }
+  const putLinks = async (picked: LinkTarget[]) => {
+    setLinking(false)
+    try {
+      const done = (await handle.current?.putLinks(picked.map((t) => ({ name: t.name, url: t.url })))) ?? 0
+      if (!done) addToast({ type: 'error', message: 'The link could not be put into the sheet' })
+      else if (done < picked.length) addToast({ type: 'info', message: `${done} of ${picked.length} links added. The others had no room, or their cells did not take them.` })
+      else addToast({ type: 'success', message: done === 1 ? `Linked to "${picked[0].name}". Point at the cell and click the address that appears to open it.` : `${done} links added, one under the other` })
+    } catch (e) { addToast({ type: 'error', message: errMsg(e, 'The link could not be put into the sheet') }) }
+  }
+
   // Earlier versions: look at one (nothing is changed), put it back, or go back to the sheet as it is now.
   const look = async (v: SheetVersion) => {
     if (!(await settle())) { addToast({ type: 'error', message: 'The sheet could not be saved first. See the message at the top.' }); return }
@@ -404,6 +433,8 @@ function Sheet({ first }: { first: SheetOpen }) {
             </p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {editable && ready && <button type="button" title="Put a link to a page or another sheet of this project into the picked cell" onClick={() => void openLinks()} className={cellBtn}><FileSymlink size={15} /><span className="hidden md:inline">Link to a page</span></button>}
+            <button type="button" title="Copy the link to this sheet" onClick={() => void copyLink(sheetUrl(projectKey, id), 'this sheet', addToast)} className={cellBtn}><Link2 size={15} /><span className="hidden lg:inline">Copy link</span></button>
             <button type="button" title="Versions" aria-pressed={history} onClick={() => setHistory((h) => !h)} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors', history ? 'bg-primary/10 text-primary-ink' : 'text-ink-muted hover:bg-slate-100 hover:text-ink')}>
               <History size={15} /><span className="hidden lg:inline">Versions</span>
             </button>
@@ -437,7 +468,7 @@ function Sheet({ first }: { first: SheetOpen }) {
       <div className="relative flex" style={{ height: box.height }}>
         <div className="min-w-0 flex-1">
           <Suspense fallback={<div className="flex h-full items-center justify-center gap-2 text-body-md text-ink-muted"><Loader2 size={16} className="animate-spin" />Opening the sheet</div>}>
-            <SheetEditor data={first.data} editable={editable} dark={theme === 'dark'} onChange={onChanged} onTyping={onTyping} handle={handle} onReady={() => setReady(true)} />
+            <SheetEditor data={first.data} editable={editable} dark={theme === 'dark'} onChange={onChanged} onTyping={onTyping} linkName={nameOfLink} handle={handle} onReady={() => setReady(true)} />
           </Suspense>
         </div>
         {history && <VersionsPanel sheetId={id} at={savedAt} looking={looking} onLook={(v) => void look(v)} onClose={() => setHistory(false)} />}
@@ -448,6 +479,8 @@ function Sheet({ first }: { first: SheetOpen }) {
           {ready && <MenuButton onClick={() => void downloadExcel()}><Download size={14} className="text-ink-muted" />Download as Excel (.xlsx)</MenuButton>}
           {ready && <MenuButton onClick={() => void downloadCsv()}><Download size={14} className="text-ink-muted" />Download this tab as CSV</MenuButton>}
           {canWrite && <MenuButton onClick={() => void makeCopy()}><Copy size={14} className="text-ink-muted" />Make a copy</MenuButton>}
+          <MenuButton onClick={() => { setMenu(null); void copyLink(sheetUrl(projectKey, id), 'this sheet', addToast) }}><Link2 size={14} className="text-ink-muted" />Copy the link to this sheet</MenuButton>
+          {editable && ready && <MenuButton onClick={() => { setMenu(null); void openLinks() }}><FileSymlink size={14} className="text-ink-muted" />Link to a page or sheet</MenuButton>}
           <MenuButton onClick={() => { setMenu(null); setHistory(true) }}><History size={14} className="text-ink-muted" />Versions</MenuButton>
           {sheet.canDelete && !writer && (
             <>
@@ -457,6 +490,7 @@ function Sheet({ first }: { first: SheetOpen }) {
           )}
         </FloatingMenu>
       )}
+      {linking && <LinkPicker projectKey={projectKey} not={{ kind: 'sheet', id }} many about={aboutLinks} onPick={(picked) => void putLinks(picked)} onClose={() => setLinking(false)} />}
       <Modal open={deleting} onClose={() => setDeleting(false)} title="Delete this sheet?" size="sm"
         footer={<><Button variant="secondary" onClick={() => setDeleting(false)}>Cancel</Button><Button variant="danger" disabled={removing} onClick={() => void remove()}>Move to the Trash</Button></>}>
         <p className="text-body-md text-ink-muted"><b className="font-semibold text-ink">{sheet.name}</b> goes to the Trash of the project's Sheets, where it stays for 30 days. Anyone who can change sheets in this project can put it back from there.</p>

@@ -47,9 +47,17 @@ export interface SheetHandle {
   isTyping: () => boolean
   /** What is being typed in a cell is put into the cell, as Enter would do. */
   commitTyping: () => Promise<void>
+  /** Where links would go: the picked cell, the words it holds, how many of the `n` cells from it down hold something, and how many rows are left. */
+  /** Hold the picked cell for a link (what is being typed is put into its cell first). False when no cell is picked. */
+  linkStart: () => Promise<boolean>
+  linkPlace: (n: number) => LinkPlace | null
+  /** Links into the picked cell and the cells under it, one each. The words shown are the names; one link put on a cell that holds words keeps those words. */
+  putLinks: (links: { name: string; url: string }[]) => Promise<number>
   undo: () => void
   redo: () => void
 }
+
+export interface LinkPlace { cell: string; text: string; taken: number; room: number; skipped: boolean }
 
 type Shade = '50' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900'
 const SHADES: [Shade, number][] = [['50', 0.94], ['100', 0.88], ['200', 0.76], ['300', 0.6], ['400', 0.3], ['500', 0.12], ['600', 0], ['700', -0.14], ['800', -0.28], ['900', -0.42]]
@@ -72,7 +80,7 @@ let unitCount = 0
 
 const RECALC = /^formula\.mutation\.(set-(formula|array-formula|cell-formula|trigger-formula|query-formula|feature|other|image)|remove-(feature|other)|register-function)/
 
-export default function SheetEditor({ data, editable, dark, onChange, onTyping, handle, onReady }: {
+export default function SheetEditor({ data, editable, dark, onChange, onTyping, linkName, handle, onReady }: {
   data: WorkbookJson
   editable: boolean
   dark: boolean
@@ -80,6 +88,8 @@ export default function SheetEditor({ data, editable, dark, onChange, onTyping, 
   onChange: () => void
   /** Someone started typing in a cell. */
   onTyping?: () => void
+  /** The name of the page or sheet of Metriq an address leads to (null when it is not one): an address pasted into a cell shows as that name. */
+  linkName?: (url: string) => Promise<string | null>
   handle: MutableRefObject<SheetHandle | null>
   /** The grid is on screen and can be read. */
   onReady?: () => void
@@ -89,6 +99,8 @@ export default function SheetEditor({ data, editable, dark, onChange, onTyping, 
   changed.current = onChange
   const typing = useRef(onTyping)
   typing.current = onTyping
+  const nameOf = useRef(linkName)
+  nameOf.current = linkName
   const live = useRef<{ api: ReturnType<typeof createUniver>['univerAPI']; setEditable: (v: boolean) => void } | null>(null)
   const wantEditable = useRef(editable)
   wantEditable.current = editable
@@ -191,6 +203,62 @@ export default function SheetEditor({ data, editable, dark, onChange, onTyping, 
       show(first.current)
 
       const book = () => univerAPI.getActiveWorkbook()
+      // The cell that is picked (the first one, when several are).
+      const place = () => {
+        const sheet = book()?.getActiveSheet()
+        const cell = sheet?.getActiveCell() ?? sheet?.getActiveRange()
+        if (!sheet || !cell) return null
+        const row = cell.getRow()
+        return { sheet, row, col: cell.getColumn(), room: Math.max(0, sheet.getMaxRows() - row) }
+      }
+      // The cell a link is going into is held from the moment the window opens: ending what is being typed
+      // moves the picked cell one down, and a newer copy of the sheet starts again at A1.
+      let pin: { unit: string; tab: string; row: number; col: number } | null = null
+      const pinned = () => {
+        if (!pin || pin.unit !== unitId) return null
+        const sheet = book()?.getSheetBySheetId(pin.tab)
+        return sheet ? { sheet, row: pin.row, col: pin.col } : null
+      }
+      type Pinned = NonNullable<ReturnType<typeof pinned>>
+      // The rows the links go into: the held one, then down the column over what is showing. A row that is
+      // hidden or filtered out, and a cell swallowed by a merged one, is stepped over.
+      const rowsFor = (p: Pinned, n: number) => {
+        const core = p.sheet.getSheet()
+        const max = p.sheet.getMaxRows()
+        const rows = [p.row]
+        let skipped = false
+        for (let r = p.row + 1; r < max && rows.length < n; r++) {
+          const merged = core.getMergedCell(r, p.col)
+          if (!core.getRowVisible(r) || core.isRowFiltered(r) || (merged && (merged.startRow !== r || merged.startColumn !== p.col))) { skipped = true; continue }
+          rows.push(r)
+        }
+        return { rows, skipped }
+      }
+      const holds = (p: Pinned, row: number) => { const c = p.sheet.getRange(row, p.col); return !!c.getFormula() || String(c.getDisplayValue() ?? '') !== '' }
+      const linkPlace = (n: number): LinkPlace | null => {
+        try {
+          const p = pinned()
+          if (!p) return null
+          const { rows, skipped } = rowsFor(p, Math.max(1, n))
+          const first = p.sheet.getRange(p.row, p.col)
+          return { cell: first.getA1Notation(), text: first.getFormula() ? '' : String(first.getDisplayValue() ?? '').trim(), taken: rows.filter((r) => holds(p, r)).length, room: rows.length, skipped }
+        } catch { return null }
+      }
+      // An address of a page or sheet of Metriq pasted into a cell shows as the name of that page or sheet.
+      const stopPasting = univerAPI.addEvent(univerAPI.Event.ClipboardPasted, (e) => {
+        const text = (e.text ?? '').trim()
+        const ask = nameOf.current
+        if (quiet || !wantEditable.current || !ask || !/^https?:\/\/\S+$/i.test(text) || text.length > 400) return
+        const p = place()
+        if (!p) return
+        const mine = unitId
+        void ask(text).then(async (name) => {
+          if (!name || unitId !== mine || !wantEditable.current) return
+          const cell = p.sheet.getRange(p.row, p.col)
+          // Only when that cell still holds the address and nothing else.
+          if (String(cell.getDisplayValue() ?? '').trim() === text) await cell.setHyperLink(text, name)
+        }).catch(() => { /* the address stays as it was pasted */ })
+      })
       // Opening and closing the sheet for writing is the page's doing, not a change to the sheet.
       live.current = { api: univerAPI, setEditable: (v) => { hush(100); book()?.setEditable(v) } }
       handle.current = {
@@ -215,6 +283,41 @@ export default function SheetEditor({ data, editable, dark, onChange, onTyping, 
         },
         isTyping: () => { try { return !!book()?.isCellEditing() } catch { return false } },
         commitTyping: async () => { try { const b = book(); if (b?.isCellEditing()) await b.endEditingAsync(true) } catch { /* nothing was being typed */ } },
+        linkStart: async () => {
+          pin = null
+          try {
+            // Before the typing is ended: ending it moves the picked cell one down.
+            const p = place()
+            if (!p) return false
+            const held = { unit: unitId, tab: p.sheet.getSheetId(), row: p.row, col: p.col }
+            const b = book()
+            if (b?.isCellEditing()) await b.endEditingAsync(true)
+            if (unitId !== held.unit) return false
+            pin = held
+            // Back onto that cell, so the person sees where the link goes.
+            try { p.sheet.getRange(p.row, p.col).activate() } catch { /* the cell stays held all the same */ }
+            return true
+          } catch { return false }
+        },
+        linkPlace,
+        putLinks: async (links) => {
+          const p = pinned()
+          if (!p || !wantEditable.current || !links.length) return 0
+          const { rows } = rowsFor(p, links.length)
+          const first = p.sheet.getRange(p.row, p.col)
+          // One link on a cell that holds words: the words stay and get the link.
+          const keep = links.length === 1 && !first.getFormula() ? String(first.getDisplayValue() ?? '').trim() : ''
+          let done = 0
+          for (let i = 0; i < rows.length; i++) {
+            // A newer copy of the sheet came meanwhile: nothing more is written into it.
+            if (!pinned() || !wantEditable.current) break
+            const cell = p.sheet.getRange(rows[i], p.col)
+            // A formula would stay under the name and come back in the Excel file: it goes first.
+            if (cell.getFormula()) cell.clearContent()
+            if (await cell.setHyperLink(links[i].url, (i === 0 && keep) || links[i].name)) done++
+          }
+          return done
+        },
         undo: () => { void univerAPI.undo() },
         redo: () => { void univerAPI.redo() },
       }
@@ -223,6 +326,7 @@ export default function SheetEditor({ data, editable, dark, onChange, onTyping, 
       return () => {
         stopListening.dispose()
         stopTyping.dispose()
+        stopPasting.dispose()
         try { univer.dispose() } catch { /* already gone */ }
         el.remove()
         // What the editor put on the page itself: its dark marker and its colours.

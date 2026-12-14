@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, ImagePlus, IndentDecrease, IndentIncrease, Italic,
-  Link2, List, ListChecks, ListOrdered, Minus, Plus, Quote, Redo2, RemoveFormatting, Search, Strikethrough, Subscript, Superscript, Table as TableIcon,
+  FileSymlink, Link2, List, ListChecks, ListOrdered, Minus, Plus, Quote, Redo2, RemoveFormatting, Search, Strikethrough, Subscript, Superscript, Table as TableIcon,
   Trash2, Underline, Undo2, UnfoldVertical,
 } from 'lucide-react'
 import { cn } from '../../../../lib/cn'
@@ -75,18 +75,26 @@ function Swatches({ colors, current, onPick, onClear, clearLabel }: { colors: st
   )
 }
 
-/** The address of a link: typed here, applied to the selected words. */
-function LinkBox({ editor, close }: { editor: Editor; close: () => void }) {
+/**
+ * Put a link where the cursor is. Words that are selected (or the link the cursor is on) get the address;
+ * with nothing selected, `words` (or the address itself) is written there as the link, and what is typed
+ * after it is plain text again.
+ */
+export function putLink(editor: Editor, href: string, words?: string): void {
+  const chain = editor.chain().focus()
+  if (editor.state.selection.empty && !editor.isActive('link')) chain.insertContent([{ type: 'text', text: words || href, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run()
+  else chain.extendMarkRange('link').setLink({ href }).run()
+}
+
+/** The address of a link: typed here, applied to the selected words. Or a page or sheet of the project, picked from a list. */
+function LinkBox({ editor, close, onPickOwn }: { editor: Editor; close: () => void; onPickOwn?: () => void }) {
   const had = (editor.getAttributes('link').href as string | undefined) ?? ''
   const [url, setUrl] = useState(had)
   const apply = () => {
     let href = url.trim()
     if (!href) { editor.chain().focus().extendMarkRange('link').unsetLink().run(); close(); return }
     if (!/^(https?:\/\/|mailto:|tel:|#)/i.test(href)) href = `https://${href}`
-    const chain = editor.chain().focus()
-    // Nothing selected and not on a link: the address itself becomes the linked words.
-    if (editor.state.selection.empty && !had) chain.insertContent({ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }).run()
-    else chain.extendMarkRange('link').setLink({ href }).run()
+    putLink(editor, href)
     close()
   }
   return (
@@ -97,6 +105,12 @@ function LinkBox({ editor, close }: { editor: Editor; close: () => void }) {
         {had && <button type="button" onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); close() }} className="h-7 rounded-md px-2 text-[12.5px] font-medium text-danger-ink hover:bg-slate-100">Remove link</button>}
         {had && <a href={had} target="_blank" rel="noopener noreferrer" className="ml-auto text-[12.5px] font-medium text-primary-ink hover:underline">Open</a>}
       </div>
+      {onPickOwn && (
+        <button type="button" onMouseDown={keep} onClick={() => { close(); onPickOwn() }} className="flex w-full items-center gap-2 rounded-md border-t border-line px-1 pb-0.5 pt-2 text-left text-[12.5px] font-medium text-primary-ink hover:underline">
+          <FileSymlink size={14} className="shrink-0" />A page or sheet of this project
+        </button>
+      )}
+      <p className="px-1 text-[11.5px] leading-snug text-ink-muted">{/Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl'} + click on a link in the text opens it.</p>
     </form>
   )
 }
@@ -118,7 +132,7 @@ function TableGrid({ onPick }: { onPick: (rows: number, cols: number) => void })
   )
 }
 
-export function Toolbar({ editor, onPickImage, onFind, busyImage }: { editor: Editor; onPickImage: () => void; onFind: () => void; busyImage?: boolean }) {
+export function Toolbar({ editor, onPickImage, onFind, onPickLink, busyImage }: { editor: Editor; onPickImage: () => void; onFind: () => void; /** Open the list of the project's pages and sheets to link to one. */ onPickLink?: () => void; busyImage?: boolean }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -194,7 +208,7 @@ export function Toolbar({ editor, onPickImage, onFind, busyImage }: { editor: Ed
         </Pop>
         <Sep />
         <Pop title="Link" width={300} on={s.link} label={<Link2 size={15} />}>
-          {(close) => <LinkBox editor={editor} close={close} />}
+          {(close) => <LinkBox editor={editor} close={close} onPickOwn={onPickLink} />}
         </Pop>
         <Btn title="Picture" disabled={busyImage} onClick={onPickImage}><ImagePlus size={15} /></Btn>
         <Pop title="Table" width={188} on={s.inTable} label={<TableIcon size={15} />}>

@@ -76,6 +76,17 @@
   editor's reader of formulas, also for the Excel file (the Excel library's own way changes quoted text). Metra reads the words in a sheet
   for the people of its project. Not in this version: charts, pivot tables, pictures in cells, printing, and the
   colour rules and comments of an Excel file that is brought in.
+* **Links between pages and sheets** are plain addresses of Metriq (`/app/projects/KEY/docs/<id>` and
+  `/app/projects/KEY/sheets/<id>`), kept as an ordinary link in the cell or in the text. Nothing new is stored on
+  the server and there is no table of "what links to what": a link works wherever it is pasted (a sheet, a page, a
+  task, a chat), goes out with the Excel file, and whoever follows it sees the page or sheet only if the project lets
+  them. A sheet has "Link to a page" (pick one or several pages or sheets of the project; the names go into the
+  picked cell and the cells under it, stepping over hidden and filtered-out rows and merged cells; one link put on a cell that holds words keeps those words, a formula is replaced; the cell is held from the moment the window opens, so ending what was being typed or a newer copy of the sheet cannot move it), a page has
+  "A page or sheet of this project" in its link box, both have "Copy link", and an address of a page or sheet that
+  is pasted shows as its name when the person may see it (otherwise it stays the address). The picker lists what
+  the Content and Sheets tabs show that person, so a page inside a locked folder is offered only to the people the
+  lock is open to. A link keeps the name it was given: renaming the page later does not change the words in the
+  cell. Links to another project are pasted, not picked.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

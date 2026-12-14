@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import {
   AlertTriangle, ArrowLeft, CaseSensitive, Check, ChevronDown, ChevronUp, CloudOff, Download, FileText, FileUp, GitCompareArrows, History, Info, Loader2, MessageSquare,
-  MoreHorizontal, PenLine, Printer, Search, X,
+  Link2, MoreHorizontal, PenLine, Printer, Search, X,
 } from 'lucide-react'
 import { useToast } from '../../../../components/ui/Toast'
 import { fmtAgo } from '../../../../components/projects/pmUi'
@@ -17,7 +17,8 @@ import { ZOOMS } from './choices'
 import { exportWebPage, exportWord, printDoc, takeInHtml } from './convert'
 import { countsOf, docExtensions, outlineOf, searchOf } from './editorKit'
 import { ChangesPanel, CommentsPanel, DetailsPanel, HistoryPanel, compareChoices, type CompareFrom } from './panels'
-import { Toolbar } from './Toolbar'
+import { Toolbar, putLink } from './Toolbar'
+import { LinkPicker, copyLink, nameOfLink, ownLink, pageUrl } from '../projectLinks'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
 import { WaitingFor } from '../SendForApproval'
 import './docs.css'
@@ -100,6 +101,7 @@ function DocEditor({ first }: { first: DocOpen }) {
   const [busyImage, setBusyImage] = useState(false)
   const [menu, setMenu] = useState<HTMLElement | null>(null)
   const [working, setWorking] = useState('')
+  const [linking, setLinking] = useState(false)
   // The version this person saw last time: kept as it was when the page opened, for "what changed since".
   const seen = useRef(first.seenRevision).current
   const [seenNote, setSeenNote] = useState(seen !== null && seen < first.doc.revision && first.doc.updatedBy?.id !== user?.id)
@@ -130,6 +132,7 @@ function DocEditor({ first }: { first: DocOpen }) {
   const fileRef = useRef(file)
   fileRef.current = file
   const insertPictures = useRef<(files: File[], pos?: number) => void>(() => {})
+  const pasteOwnLink = useRef<(url: string) => void>(() => {})
   const onChanged = useRef<() => void>(() => {})
 
   const canWrite = !!file.canWrite
@@ -143,8 +146,12 @@ function DocEditor({ first }: { first: DocOpen }) {
       attributes: { class: 'doc-body', spellcheck: 'true', 'aria-label': 'The text of the document' },
       // A picture on the clipboard (a screenshot) goes into the document. Text copied from Word or
       // Google Docs also carries a picture of itself: that one is ignored, the text is what is wanted.
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
         const data = event.clipboardData
+        // The address of a page or sheet of Metriq, pasted where nothing is selected, is written as its name.
+        const text = (data?.getData('text/plain') ?? '').trim()
+        // An address of a page or sheet of Metriq goes in as a link (inside a link that is there, it is pasted as text).
+        if (view.state.selection.empty && !view.state.selection.$from.marks().some((m) => m.type.name === 'link') && ownLink(text)) { event.preventDefault(); pasteOwnLink.current(text); return true }
         const pics = Array.from(data?.files ?? []).filter((f) => PICTURE_TYPES.includes(f.type))
         if (!pics.length || data?.types.includes('text/html')) return false
         event.preventDefault()
@@ -156,6 +163,15 @@ function DocEditor({ first }: { first: DocOpen }) {
         if (moved || !pics.length) return false
         event.preventDefault()
         insertPictures.current(pics, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos)
+        return true
+      },
+      // Ctrl (or Cmd) and a click on a link opens it; a plain click puts the cursor there, as in any editor.
+      handleClick: (view, _pos, event) => {
+        // Someone who only reads follows a link with a plain click, as on any page.
+        if (!view.editable || !(event.ctrlKey || event.metaKey)) return false
+        const href = (event.target as HTMLElement | null)?.closest?.('a[href]')?.getAttribute('href') ?? ''
+        if (!/^(https?:\/\/|mailto:|tel:)/i.test(href)) return false
+        window.open(href, '_blank', 'noopener,noreferrer')
         return true
       },
     },
@@ -333,6 +349,22 @@ function DocEditor({ first }: { first: DocOpen }) {
       } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusyImage(false) }
     })()
   }
+  pasteOwnLink.current = (url) => {
+    if (!editor || !editable) return
+    // The address goes in at once, where the cursor is. Its name takes its place when it is known and the
+    // address still stands there as it was pasted.
+    const at = editor.state.selection.from
+    putLink(editor, url, url)
+    void nameOfLink(url).then((name) => {
+      if (!name || name === url || editor.isDestroyed || !editor.isEditable) return
+      const found: { pos: number; size: number; marks: Parameters<typeof editor.schema.text>[1] }[] = []
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === url && node.marks.some((m) => m.type.name === 'link' && m.attrs.href === url)) found.push({ pos, size: node.nodeSize, marks: node.marks })
+      })
+      const hit = found.sort((a, b) => Math.abs(a.pos - at) - Math.abs(b.pos - at))[0]
+      if (hit) editor.view.dispatch(editor.state.tr.replaceWith(hit.pos, hit.pos + hit.size, editor.schema.text(name, hit.marks)))
+    })
+  }
   const pictureInput = useRef<HTMLInputElement>(null)
   const wordInput = useRef<HTMLInputElement>(null)
   const bringInWord = async (f: File) => {
@@ -427,10 +459,11 @@ function DocEditor({ first }: { first: DocOpen }) {
             {tab('history', 'Versions', <History size={15} />)}
             {tab('comments', 'Comments', <MessageSquare size={15} />, openComments)}
             {tab('details', 'Details', <Info size={15} />)}
+            <button type="button" title="Copy the link to this page" aria-label="Copy the link to this page" onClick={() => void copyLink(pageUrl(projectKey, id), 'this page', addToast)} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink"><Link2 size={15} /><span className="hidden 2xl:inline">Copy link</span></button>
             <button type="button" title="More" aria-label="More" aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => setMenu(menu ? null : e.currentTarget)} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><MoreHorizontal size={16} /></button>
           </div>
         </div>
-        {editor && editable && <Toolbar editor={editor} busyImage={busyImage} onPickImage={() => pictureInput.current?.click()} onFind={() => setFinding(true)} />}
+        {editor && editable && <Toolbar editor={editor} busyImage={busyImage} onPickImage={() => pictureInput.current?.click()} onFind={() => setFinding(true)} onPickLink={first.member ? () => setLinking(true) : undefined} />}
         {editor && finding && <FindBar editor={editor} canReplace={editable} onClose={() => setFinding(false)} />}
         {writer && (
           <Banner tone="amber" icon={<PenLine size={15} />}>
@@ -485,12 +518,15 @@ function DocEditor({ first }: { first: DocOpen }) {
 
       <input ref={pictureInput} type="file" accept={PICTURE_TYPES.join(',')} multiple hidden onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length) insertPictures.current(f) }} />
       <input ref={wordInput} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void bringInWord(f) }} />
+      {linking && editor && <LinkPicker projectKey={projectKey} not={{ kind: 'page', id }} onPick={(picked) => { setLinking(false); if (editable && picked[0]) putLink(editor, picked[0].url, picked[0].name) }} onClose={() => setLinking(false)} />}
       {menu && (
         <FloatingMenu anchor={menu} onClose={() => setMenu(null)} width={230}>
           {editable && <MenuButton onClick={() => { setMenu(null); wordInput.current?.click() }}><FileUp size={14} className="text-ink-muted" />Add a Word file to the text</MenuButton>}
           <MenuButton onClick={() => void takeOut('word')}><Download size={14} className="text-ink-muted" />Download for Word</MenuButton>
           <MenuButton onClick={() => void takeOut('web')}><Download size={14} className="text-ink-muted" />Download as a web page</MenuButton>
           <MenuButton onClick={() => void takeOut('print')}><Printer size={14} className="text-ink-muted" />Print or save as PDF</MenuButton>
+          <div className="my-1 border-t border-line" />
+          <MenuButton onClick={() => { setMenu(null); void copyLink(pageUrl(projectKey, id), 'this page', addToast) }}><Link2 size={14} className="text-ink-muted" />Copy the link to this page</MenuButton>
           <div className="my-1 border-t border-line" />
           <MenuButton onClick={() => { setMenu(null); setFinding(true) }}><Search size={14} className="text-ink-muted" />Find{editable ? ' and replace' : ''}</MenuButton>
         </FloatingMenu>

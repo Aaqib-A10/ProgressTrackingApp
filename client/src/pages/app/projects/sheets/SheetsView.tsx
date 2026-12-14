@@ -10,6 +10,7 @@ import { errMsg } from '../../../../lib/projectsApi'
 import { bytesOf, sheetsApi, type SheetItem, type SheetList, type SheetTrashItem } from '../../../../lib/sheetsApi'
 import { cn } from '../../../../lib/cn'
 import { FloatingMenu, MenuButton } from '../FileStatus'
+import { copyLink, sheetUrl } from '../projectLinks'
 
 /**
  * The Sheets tab of a project: its spreadsheets. A sheet opens in the spreadsheet editor on a page of its
@@ -148,6 +149,7 @@ export function SheetsView({ projectKey }: { projectKey: string }) {
           <MenuButton onClick={() => open(menu.sheet.id)}><Table2 size={14} className="text-ink-muted" />Open</MenuButton>
           {menu.sheet.canWrite && <MenuButton onClick={() => { setRenaming(menu.sheet); setMenu(null) }}><Pencil size={14} className="text-ink-muted" />Rename</MenuButton>}
           {menu.sheet.canWrite && <MenuButton onClick={() => void copy(menu.sheet)}><Copy size={14} className="text-ink-muted" />Make a copy</MenuButton>}
+          <MenuButton onClick={() => { const s = menu.sheet; setMenu(null); void copyLink(sheetUrl(projectKey, s.id), `"${s.name}"`, addToast) }}><Link2 size={14} className="text-ink-muted" />Copy link</MenuButton>
           <MenuButton onClick={() => void download(menu.sheet)}><Download size={14} className="text-ink-muted" />Download as Excel (.xlsx)</MenuButton>
           {menu.sheet.canDelete && (
             <>
