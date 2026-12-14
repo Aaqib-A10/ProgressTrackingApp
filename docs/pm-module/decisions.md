@@ -15,6 +15,12 @@
   named people with `PM_SUPER_ADMIN_OVERDUE_ALERTS`.
 * **Project admins and the creator** of a project are added as project Admins automatically. A project always keeps at
   least one admin.
+* **Everyone in a project can add people to it** (asked for 14 Dec 2026; before, only project admins could), from the
+  button beside the members' pictures on the board. Nobody hands out more than they have: a project admin gives any
+  role, a member "member" or "viewer", a viewer "viewer" only. Changing a role and removing someone stay with the
+  project admins. An archived project takes new people from its admins only. The people who were added are told;
+  when it was not a project admin who added them, the project admins are told too, each addition is one line in the
+  Activity Log, and Settings, Members shows "added by" on each person.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

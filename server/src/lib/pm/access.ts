@@ -44,6 +44,20 @@ export function buildCtx(project: PmProject, me: PmViewer, pmRole: PmProjectRole
   return { project, me, pmRole, isSuperAdmin, canView, canManage, canContribute }
 }
 
+/**
+ * The roles this person may give when they add someone to the project. Everyone who is in a project can add
+ * people to it, and nobody hands out more than they have: a project admin (or Super Admin) any role, a member
+ * "member" or "viewer", a viewer "viewer" only. An archived project takes new people from its admins only.
+ * Changing a role and taking someone out stay with the project admins (canManage).
+ */
+export function addableRoles(ctx: ProjectCtx): PmProjectRole[] {
+  if (ctx.canManage) return ['ADMIN', 'MEMBER', 'VIEWER']
+  if (ctx.project.status !== 'ACTIVE') return []
+  if (ctx.pmRole === 'MEMBER') return ['MEMBER', 'VIEWER']
+  if (ctx.pmRole === 'VIEWER') return ['VIEWER']
+  return []
+}
+
 /** Load a project by key (case insensitive) or id, enforcing visibility. Throws 404 when hidden. */
 export async function loadProjectCtx(keyOrId: string, me: PmViewer): Promise<ProjectCtx> {
   const key = String(keyOrId || '').trim()

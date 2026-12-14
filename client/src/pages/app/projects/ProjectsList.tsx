@@ -117,7 +117,7 @@ export default function ProjectsList() {
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-ink-muted"><FolderKanban size={22} /></span>
           <p className="text-body-md font-medium text-ink">{tab === 'archived' ? 'No archived projects' : q ? 'No project matches that filter' : "You're not in any project yet"}</p>
           {tab === 'active' && !q && (
-            <p className="max-w-sm text-body-sm text-ink-muted">{data.canCreate ? 'Create the first project to give the team a board.' : 'Ask a project admin to add you, and it will show up here.'}</p>
+            <p className="max-w-sm text-body-sm text-ink-muted">{data.canCreate ? 'Create the first project to give the team a board.' : 'Ask someone who is in a project to add you, and it will show up here.'}</p>
           )}
           {tab === 'active' && data.canCreate && !q && <Button size="sm" leadingIcon={<Plus size={15} />} onClick={() => setCreating(true)}>New project</Button>}
         </div>

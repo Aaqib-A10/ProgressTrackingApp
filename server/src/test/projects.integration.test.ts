@@ -562,3 +562,90 @@ describe('My Tasks', () => {
     expect((await request(app).get('/api/projects/me/tasks').query({ doneDays: 9999 }).set(...auth(w.itadLead)).expect(200)).body.doneDays).toBe(90)
   })
 })
+
+describe('adding people: everyone in a project can, with no more than their own role', () => {
+  const add = (who: SeededWorld['superAdmin'], key: string, userIds: string[], role?: string) =>
+    request(app).post(`/api/projects/${key}/members`).set(...auth(who)).send(role ? { userIds, role } : { userIds })
+  const rolesOf = async (who: SeededWorld['superAdmin'], key: string): Promise<string[]> =>
+    (await request(app).get(`/api/projects/${key}/board`).set(...auth(who)).expect(200)).body.perms.addRoles
+  const roleIn = async (key: string, userId: string) =>
+    (await prisma.pmProjectMember.findFirst({ where: { userId, project: { key } }, select: { role: true, addedById: true } }))
+
+  it('a member adds members and viewers, a viewer adds viewers, and only an admin makes an admin', async () => {
+    await request(app).post('/api/projects').set(...auth(w.superAdmin)).send({
+      name: 'Open door', key: 'OPEN',
+      members: [{ userId: w.itadMember.id, role: 'MEMBER' }, { userId: w.inventoryMember.id, role: 'VIEWER' }],
+    }).expect(201)
+    // What the board tells each of them they may give.
+    expect(await rolesOf(w.superAdmin, 'OPEN')).toEqual(['ADMIN', 'MEMBER', 'VIEWER'])
+    expect(await rolesOf(w.itadMember, 'OPEN')).toEqual(['MEMBER', 'VIEWER'])
+    expect(await rolesOf(w.inventoryMember, 'OPEN')).toEqual(['VIEWER'])
+    // The list of people to pick from opens for anyone who is in a project, and stays shut for someone in none.
+    await request(app).get('/api/projects/users').set(...auth(w.inventoryMember)).expect(200)
+    expect(await prisma.pmProjectMember.count({ where: { userId: w.leadgenMember.id } })).toBe(0)
+    await request(app).get('/api/projects/users').set(...auth(w.leadgenMember)).expect(403)
+
+    // Someone who is not in the project does not even see it.
+    await add(w.leadgenLead, 'OPEN', [w.leadgenMember.id], 'VIEWER').expect(404)
+
+    // A member adds a member (the role when none is named), and that person is told and sees the project.
+    const before = await prisma.notification.count({ where: { userId: w.leadgenMember.id, type: 'PROJECT_MEMBER_ADDED' } })
+    const adminTold = () => prisma.notification.findMany({ where: { userId: w.superAdmin.id, type: 'PROJECT_MEMBER_ADDED' }, orderBy: { createdAt: 'asc' }, select: { title: true, link: true } })
+    const toldBefore = (await adminTold()).length
+    // The same person named twice is one person.
+    expect((await add(w.itadMember, 'OPEN', [w.leadgenMember.id, w.leadgenMember.id]).expect(201)).body).toEqual({ added: 1 })
+    expect(await roleIn('OPEN', w.leadgenMember.id)).toEqual({ role: 'MEMBER', addedById: w.itadMember.id })
+    expect(await prisma.notification.count({ where: { userId: w.leadgenMember.id, type: 'PROJECT_MEMBER_ADDED' } })).toBe(before + 1)
+    const openBoard = await request(app).get('/api/projects/OPEN/board').set(...auth(w.leadgenMember)).expect(200)
+    // It was not a project admin who added them, so the project admin is told, once, with who did it; the
+    // addition is in the Activity Log and the members list says who added whom.
+    const names = new Map((await prisma.user.findMany({ where: { id: { in: [w.itadMember.id, w.leadgenMember.id] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
+    const adderName = names.get(w.itadMember.id)!
+    const addedName = names.get(w.leadgenMember.id)!
+    const told = await adminTold()
+    expect(told).toHaveLength(toldBefore + 1)
+    expect(told[told.length - 1].title).toBe(`${adderName} added ${addedName} to Open door`)
+    expect(told[told.length - 1].link).toBe('/app/projects/OPEN/settings?tab=members')
+    // Whoever did the adding is not told about their own doing.
+    expect(await prisma.notification.count({ where: { userId: w.itadMember.id, type: 'PROJECT_MEMBER_ADDED', title: { startsWith: `${adderName} added` } } })).toBe(0)
+    const logged = await prisma.auditLog.findFirst({ where: { userId: w.itadMember.id, entityType: 'PmProjectMember', action: 'CREATE' }, orderBy: { createdAt: 'desc' } })
+    expect((logged?.after as { summary?: string } | null)?.summary).toBe(`Added ${addedName} to project OPEN as member`)
+    const byName = (id: string) => openBoard.body.members.find((m: { id: string }) => m.id === id)?.addedBy
+    expect(byName(w.leadgenMember.id)).toBe(adderName)
+    expect(byName(w.superAdmin.id)).toBeNull()
+    // Adding someone who is already in changes nothing, their role included, and tells nobody.
+    expect((await add(w.itadMember, 'OPEN', [w.inventoryMember.id], 'MEMBER').expect(201)).body).toEqual({ added: 0 })
+    expect((await roleIn('OPEN', w.inventoryMember.id))?.role).toBe('VIEWER')
+    expect(await adminTold()).toHaveLength(toldBefore + 1)
+
+    // Nobody hands out more than they have.
+    expect((await add(w.itadMember, 'OPEN', [w.leadgenLead.id], 'ADMIN').expect(403)).body.error).toBe('Only a project admin can add someone as a project admin')
+    expect((await add(w.inventoryMember, 'OPEN', [w.leadgenLead.id], 'MEMBER').expect(403)).body.error).toBe('A viewer adds people as viewers only')
+    expect((await add(w.inventoryMember, 'OPEN', [w.leadgenLead.id]).expect(403)).body.error).toBe('A viewer adds people as viewers only')
+    expect(await roleIn('OPEN', w.leadgenLead.id)).toBeNull()
+    expect((await add(w.inventoryMember, 'OPEN', [w.leadgenLead.id], 'VIEWER').expect(201)).body).toEqual({ added: 1 })
+    expect((await roleIn('OPEN', w.leadgenLead.id))?.role).toBe('VIEWER')
+    // A project admin still adds an admin, and the admins are not told about what one of them did.
+    const toldNow = (await adminTold()).length
+    await add(w.superAdmin, 'OPEN', [w.inventoryLead.id], 'ADMIN').expect(201)
+    expect((await roleIn('OPEN', w.inventoryLead.id))?.role).toBe('ADMIN')
+    expect(await adminTold()).toHaveLength(toldNow)
+  })
+
+  it('changing a role and taking someone out stay with the project admins; an archived project takes people from its admins only', async () => {
+    await request(app).patch(`/api/projects/OPEN/members/${w.leadgenLead.id}`).set(...auth(w.itadMember)).send({ role: 'MEMBER' }).expect(403)
+    await request(app).patch(`/api/projects/OPEN/members/${w.itadMember.id}`).set(...auth(w.itadMember)).send({ role: 'ADMIN' }).expect(403)
+    await request(app).delete(`/api/projects/OPEN/members/${w.leadgenLead.id}`).set(...auth(w.itadMember)).expect(403)
+    expect((await roleIn('OPEN', w.leadgenLead.id))?.role).toBe('VIEWER')
+    expect((await roleIn('OPEN', w.itadMember.id))?.role).toBe('MEMBER')
+
+    await request(app).delete(`/api/projects/OPEN/members/${w.leadgenLead.id}`).set(...auth(w.inventoryLead)).expect(204)
+    await request(app).post('/api/projects/OPEN/archive').set(...auth(w.superAdmin)).send({ archived: true }).expect(200)
+    const closed = await request(app).post('/api/projects/OPEN/members').set(...auth(w.itadMember)).send({ userIds: [w.leadgenLead.id], role: 'VIEWER' })
+    expect(closed.status).toBe(403)
+    expect(closed.body.error).toBe('This project is archived: only a project admin adds people to it')
+    expect((await request(app).get('/api/projects/OPEN/board').set(...auth(w.itadMember)).expect(200)).body.perms.addRoles).toEqual([])
+    expect(await roleIn('OPEN', w.leadgenLead.id)).toBeNull()
+    await add(w.inventoryLead, 'OPEN', [w.leadgenLead.id], 'VIEWER').expect(201)
+  })
+})

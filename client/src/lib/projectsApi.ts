@@ -47,6 +47,8 @@ export interface ProjectPerms {
   canManage: boolean
   canContribute: boolean
   canArchive: boolean
+  /** The roles this person may give when adding people to the project; empty when they may not add anyone. */
+  addRoles: PmRole[]
 }
 
 export interface BoardColumn {
@@ -111,7 +113,7 @@ export interface Sprint {
 }
 export interface SubtaskRow { id: string; code: string; title: string; type: TaskType; points: number | null; priority: PmPriority; status: string; category: ColumnCategory; assignees: PersonRef[] }
 
-export interface ProjectMember { id: string; name: string; email: string; isActive: boolean; role: PmRole }
+export interface ProjectMember { id: string; name: string; email: string; isActive: boolean; role: PmRole; /** Name of whoever added them; null for the person who made the project. */ addedBy?: string | null }
 
 export interface BoardData {
   project: Project

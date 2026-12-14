@@ -3,11 +3,12 @@ import { z } from 'zod'
 import type { PmColumnCategory } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
-import { HttpError, loadProjectCtx, PROJECT_CREATOR_ROLES, PROJECT_KEY_RE, visibleProjectIds } from '../lib/pm/access'
+import { addableRoles, HttpError, loadProjectCtx, PROJECT_CREATOR_ROLES, PROJECT_KEY_RE, projectAdminIds, visibleProjectIds } from '../lib/pm/access'
 import { parse, viewer } from '../lib/pm/http'
 import { CARD_INCLUDE, createProjectWithDefaults, serializeCard, syncProjectChannel } from '../lib/pm/tasks'
 import { DEFAULT_PREFS, pmNotify } from '../lib/pm/pmNotify'
 import { isOn } from '../lib/flags'
+import { recordActivity } from '../lib/audit'
 import { agileOn, boardSprints } from '../lib/pm/agile'
 
 /**
@@ -132,6 +133,8 @@ function perms(ctx: Awaited<ReturnType<typeof loadProjectCtx>>) {
     canManage: ctx.canManage,
     canContribute: ctx.canContribute,
     canArchive: ctx.isSuperAdmin,
+    // The roles this person may give when adding people; empty when they may not add anyone.
+    addRoles: addableRoles(ctx),
   }
 }
 
@@ -183,6 +186,19 @@ export async function archiveProject(req: AuthedRequest, res: Response): Promise
 
 // ---------- Members ----------
 
+/**
+ * Who added each member, by name: userId of the member -> name of the person who added them. Nothing for someone
+ * who put themselves in (whoever made the project). Since anyone in a project can add people, Settings shows it.
+ */
+async function addedByNames(members: { userId: string; addedById: string | null; user: { id: string; name: string } }[]): Promise<Map<string, string>> {
+  const names = new Map(members.map((m) => [m.user.id, m.user.name]))
+  const missing = [...new Set(members.map((m) => m.addedById).filter((id): id is string => !!id && !names.has(id)))]
+  if (missing.length) for (const u of await prisma.user.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } })) names.set(u.id, u.name)
+  const out = new Map<string, string>()
+  for (const m of members) if (m.addedById && m.addedById !== m.userId && names.has(m.addedById)) out.set(m.userId, names.get(m.addedById)!)
+  return out
+}
+
 export async function listMembers(req: AuthedRequest, res: Response): Promise<void> {
   const ctx = await loadProjectCtx(req.params.key, viewer(req))
   const members = await prisma.pmProjectMember.findMany({
@@ -190,30 +206,52 @@ export async function listMembers(req: AuthedRequest, res: Response): Promise<vo
     include: { user: { select: { id: true, name: true, email: true, isActive: true } } },
     orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
   })
-  res.json({ members: members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, isActive: m.user.isActive, role: m.role })) })
+  const by = await addedByNames(members)
+  res.json({ members: members.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, isActive: m.user.isActive, role: m.role, addedBy: by.get(m.userId) ?? null })) })
 }
 
 const addMembersSchema = z.object({ userIds: z.array(z.string()).min(1).max(200), role: roleEnum.default('MEMBER') })
 
-/** POST /api/projects/:key/members { userIds, role } */
+/** POST /api/projects/:key/members { userIds, role } — anyone in the project, with a role no higher than their own. */
 export async function addMembers(req: AuthedRequest, res: Response): Promise<void> {
   const me = viewer(req)
   const ctx = await loadProjectCtx(req.params.key, me)
-  if (!ctx.canManage) throw new HttpError(403, 'Only project admins can add members')
+  const may = addableRoles(ctx)
+  if (!may.length) throw new HttpError(403, 'This project is archived: only a project admin adds people to it')
   const body = parse(addMembersSchema, req.body)
-  const users = await prisma.user.findMany({ where: { id: { in: body.userIds }, isActive: true, status: 'ACTIVE' }, select: { id: true } })
-  if (users.length !== new Set(body.userIds).size) throw new HttpError(422, 'Some selected users are not active')
-  const existing = await prisma.pmProjectMember.findMany({ where: { projectId: ctx.project.id, userId: { in: body.userIds } }, select: { userId: true } })
+  if (!may.includes(body.role)) throw new HttpError(403, body.role === 'ADMIN' ? 'Only a project admin can add someone as a project admin' : 'A viewer adds people as viewers only')
+  const ids = [...new Set(body.userIds)]
+  const users = await prisma.user.findMany({ where: { id: { in: ids }, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } })
+  if (users.length !== ids.length) throw new HttpError(422, 'Some selected users are not active')
+  const existing = await prisma.pmProjectMember.findMany({ where: { projectId: ctx.project.id, userId: { in: ids } }, select: { userId: true } })
   const already = new Set(existing.map((e) => e.userId))
-  const fresh = body.userIds.filter((id) => !already.has(id))
+  const fresh = ids.filter((id) => !already.has(id))
+  if (!fresh.length) { res.status(201).json({ added: 0 }); return }
   await prisma.pmProjectMember.createMany({ data: fresh.map((userId) => ({ projectId: ctx.project.id, userId, role: body.role, addedById: me.id })), skipDuplicates: true })
   await syncProjectChannel(ctx.project.id)
+  // Anyone in the project can add people, so it is written down, and the project admins are told when it was
+  // not one of them: they are the ones who change a role or take someone out again.
+  const who = fresh.map((id) => users.find((u) => u.id === id)?.name ?? 'someone')
+  const whoText = who.length <= 3 ? who.join(', ') : `${who.slice(0, 3).join(', ')} and ${who.length - 3} more`
+  const roleText = body.role === 'ADMIN' ? 'project admin' : body.role.toLowerCase()
+  await recordActivity(me.id, 'CREATE', 'PmProjectMember', ctx.project.id, { after: { summary: `Added ${who.join(', ')} to project ${ctx.project.key} as ${roleText}` } })
+  if (!ctx.canManage) {
+    const adder = (await prisma.user.findUnique({ where: { id: me.id }, select: { name: true } }))?.name ?? 'Someone'
+    await pmNotify({
+      userIds: await projectAdminIds(ctx.project.id),
+      actorId: me.id,
+      type: 'PROJECT_MEMBER_ADDED',
+      title: `${adder} added ${whoText} to ${ctx.project.name}`,
+      body: `As ${roleText}. You can change the role or take them out in the project's Settings, Members.`,
+      link: `/app/projects/${ctx.project.key}/settings?tab=members`,
+    }).catch(() => undefined)
+  }
   await pmNotify({
     userIds: fresh,
     actorId: me.id,
     type: 'PROJECT_MEMBER_ADDED',
     title: `You were added to ${ctx.project.name}`,
-    body: `Project ${ctx.project.key}, role ${body.role.toLowerCase()}`,
+    body: `Project ${ctx.project.key}, role ${roleText}`,
     link: `/app/projects/${ctx.project.key}`,
   })
   res.status(201).json({ added: fresh.length })
@@ -254,12 +292,13 @@ export async function removeMember(req: AuthedRequest, res: Response): Promise<v
   res.status(204).end()
 }
 
-/** GET /api/projects/users — active users to pick from when adding members (managers only). */
+/** GET /api/projects/users — active users to pick from when adding members (anyone who is in a project or may start one). */
 export async function listPickableUsers(req: AuthedRequest, res: Response): Promise<void> {
   const me = viewer(req)
-  // Anyone who may create a project (Team Leads too) needs the list for their first project.
-  const managesAny = me.role === 'SUPER_ADMIN' || PROJECT_CREATOR_ROLES.includes(me.role) || (await prisma.pmProjectMember.count({ where: { userId: me.id, role: 'ADMIN' } })) > 0
-  if (!managesAny) throw new HttpError(403, 'Forbidden')
+  // Anyone who may create a project (Team Leads too) needs the list for their first project, and anyone who is
+  // in a project needs it to add people to it.
+  const mayPick = me.role === 'SUPER_ADMIN' || PROJECT_CREATOR_ROLES.includes(me.role) || (await prisma.pmProjectMember.count({ where: { userId: me.id } })) > 0
+  if (!mayPick) throw new HttpError(403, 'Forbidden')
   const users = await prisma.user.findMany({
     where: { isActive: true, status: 'ACTIVE' },
     select: { id: true, name: true, email: true, role: true, department: { select: { name: true } } },
@@ -432,13 +471,14 @@ export async function getBoard(req: AuthedRequest, res: Response): Promise<void>
     showOld ? Promise.resolve(0) : prisma.pmTask.count({ where: { projectId: ctx.project.id, deletedAt: null, ...old } }),
     agile ? boardSprints(ctx.project.id) : Promise.resolve(null),
   ])
+  const addedBy = await addedByNames(members)
   res.json({
     project: serializeProject(ctx.project),
     perms: perms(ctx),
     me: { id: ctx.me.id },
     columns: columns.map((c) => ({ id: c.id, name: c.name, category: c.category, position: c.position, color: c.color, wipLimit: c.wipLimit, isDefault: c.isDefault })),
     tasks: tasks.map(serializeCard),
-    members: members.map((m) => ({ id: m.user.id, name: m.user.name, email: m.user.email, isActive: m.user.isActive, role: m.role })),
+    members: members.map((m) => ({ id: m.user.id, name: m.user.name, email: m.user.email, isActive: m.user.isActive, role: m.role, addedBy: addedBy.get(m.userId) ?? null })),
     labels: labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
     hiddenDoneCount: hiddenDone,
     // Types, points, subtasks and sprints are in use here (the project asked and the company switch is on).

@@ -9,7 +9,8 @@ import { Toggle } from '../../../components/ui/Toggle'
 import { useToast } from '../../../components/ui/Toast'
 import { CATEGORY_LABEL, PersonAvatar, ROLE_META, SWATCHES, fieldCls } from '../../../components/projects/pmUi'
 import { LabelChip } from '../../../components/projects/Pickers'
-import { errMsg, projectsApi, type BoardColumn, type BoardData, type ColumnCategory, type PickUser, type PmRole } from '../../../lib/projectsApi'
+import { AddPeople } from '../../../components/projects/AddPeople'
+import { errMsg, projectsApi, type BoardColumn, type BoardData, type ColumnCategory, type PmRole } from '../../../lib/projectsApi'
 import { PictureEditor, ProjectPicture } from '../../../components/ui/Pictures'
 import { cn } from '../../../lib/cn'
 import { Recurrences } from '../../../components/projects/Recurrences'
@@ -139,14 +140,14 @@ function Members({ data, onChanged }: { data: BoardData; onChanged: () => void }
   const key = data.project.key
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); addToast({ type: 'success', message: ok }); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }
   return (
-    <Card title={`${data.members.length} members`} subtitle="Only members see this project. Removing someone also unassigns them from its tasks." action={<Button size="sm" leadingIcon={<UserPlus size={15} />} onClick={() => setAdding(true)}>Add people</Button>}>
+    <Card title={`${data.members.length} members`} subtitle="Only members see this project. Anyone in it can add people from the board; changing a role or removing someone is done here. Removing someone also unassigns them from its tasks." action={<Button size="sm" leadingIcon={<UserPlus size={15} />} onClick={() => setAdding(true)}>Add people</Button>}>
       <ul className="divide-y divide-line">
         {data.members.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center gap-3 py-2.5">
             <PersonAvatar person={m} size={32} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-body-md font-medium text-ink">{m.name}{m.id === data.me.id && <span className="text-ink-muted"> (you)</span>}{!m.isActive && <span className="ml-1 text-body-sm text-danger-ink">inactive</span>}</p>
-              <p className="truncate text-body-sm text-ink-muted">{m.email}</p>
+              <p className="truncate text-body-sm text-ink-muted">{m.email}{m.addedBy ? ` · added by ${m.addedBy}` : ''}</p>
             </div>
             <select value={m.role} onChange={(e) => act(() => projectsApi.setMemberRole(key, m.id, e.target.value as PmRole), 'Role updated')} className="h-8 rounded-btn border border-line bg-card px-2 text-body-sm" aria-label={`Role for ${m.name}`}>
               {(['ADMIN', 'MEMBER', 'VIEWER'] as PmRole[]).map((r) => <option key={r} value={r}>{ROLE_META[r]}</option>)}
@@ -155,39 +156,8 @@ function Members({ data, onChanged }: { data: BoardData; onChanged: () => void }
           </li>
         ))}
       </ul>
-      {adding && <AddPeople projectKey={key} existing={data.members.map((m) => m.id)} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); onChanged() }} />}
+      {adding && <AddPeople projectKey={key} existing={data.members.map((m) => m.id)} roles={data.perms.addRoles ?? ['ADMIN', 'MEMBER', 'VIEWER']} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); onChanged() }} />}
     </Card>
-  )
-}
-
-function AddPeople({ projectKey, existing, onClose, onAdded }: { projectKey: string; existing: string[]; onClose: () => void; onAdded: () => void }) {
-  const { addToast } = useToast()
-  const [users, setUsers] = useState<PickUser[]>([])
-  const [sel, setSel] = useState<string[]>([])
-  const [role, setRole] = useState<PmRole>('MEMBER')
-  const [q, setQ] = useState('')
-  useEffect(() => { projectsApi.pickableUsers().then((r) => setUsers(r.users.filter((u) => !existing.includes(u.id)))).catch(() => undefined) }, [existing])
-  const list = users.filter((u) => !q || u.name.toLowerCase().includes(q.toLowerCase()) || (u.department ?? '').toLowerCase().includes(q.toLowerCase()))
-  return (
-    <Modal open onClose={onClose} title="Add people" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!sel.length} onClick={async () => { try { await projectsApi.addMembers(projectKey, sel, role); addToast({ type: 'success', message: `Added ${sel.length}` }); onAdded() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Add {sel.length || ''}</Button></>}>
-      <div className="space-y-3">
-        <div className="flex gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people or department" className={fieldCls} autoFocus />
-          <select value={role} onChange={(e) => setRole(e.target.value as PmRole)} className={cn(fieldCls, 'w-40')} aria-label="Role">{(['ADMIN', 'MEMBER', 'VIEWER'] as PmRole[]).map((r) => <option key={r} value={r}>{ROLE_META[r]}</option>)}</select>
-        </div>
-        <ul className="max-h-72 divide-y divide-line overflow-y-auto rounded-btn border border-line">
-          {list.map((u) => (
-            <li key={u.id}>
-              <label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-slate-50">
-                <input type="checkbox" checked={sel.includes(u.id)} onChange={() => setSel((s) => (s.includes(u.id) ? s.filter((x) => x !== u.id) : [...s, u.id]))} className="h-4 w-4 accent-primary" />
-                <span className="min-w-0 flex-1"><span className="block truncate text-body-md text-ink">{u.name}</span><span className="block truncate text-body-sm text-ink-muted">{u.department ?? u.email}</span></span>
-              </label>
-            </li>
-          ))}
-          {list.length === 0 && <li className="px-3 py-4 text-body-sm text-ink-muted">Everyone is already in this project.</li>}
-        </ul>
-      </div>
-    </Modal>
   )
 }
 
