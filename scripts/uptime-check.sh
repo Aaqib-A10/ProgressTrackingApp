@@ -3,7 +3,7 @@
 # (it was planned for the office server first; the steps below work on either).
 #
 # What it does each minute:
-#   * Opens https://pulsetrack.online/api/health. A miss is tried again once (after 5 seconds,
+#   * Opens https://metriqofficial.com/api/health. A miss is tried again once (after 5 seconds,
 #     over IPv4); only then it counts. Three misses in a row = the site is down.
 #   * On a miss it also asks the app on this server directly (LOCAL_URL, default
 #     http://127.0.0.1:4000/api/health). That tells "the app stopped" apart from "the app is fine
@@ -19,11 +19,11 @@
 #   2. Copy this file to the office server, then there:
 #        sudo cp uptime-check.sh /usr/local/bin/metriq-uptime && sudo chmod 755 /usr/local/bin/metriq-uptime
 #   3. sudo nano /etc/metriq-uptime.env   and put in:
-#        SITE_URL=https://pulsetrack.online
+#        SITE_URL=https://metriqofficial.com
 #        UPTIME_TOKEN=<the token from step 1>
 #        ALERT_EMAIL=<where the down / back up emails go>
 #        MAILTRAP_API_TOKEN=<the same Mailtrap token the app uses>
-#        MAIL_FROM=noreply@pulsetrack.online
+#        MAIL_FROM=noreply@metriqofficial.com
 #      then:  sudo chmod 600 /etc/metriq-uptime.env
 #      (optional) LOCAL_URL=http://127.0.0.1:4000/api/health   when the app runs on another port
 #   4. Test it:   sudo /usr/local/bin/metriq-uptime --test
@@ -45,7 +45,7 @@ fi
 if [ ! -f "$CONF" ]; then echo "Missing $CONF (see the steps at the top of this file)."; exit 1; fi
 # shellcheck disable=SC1090
 set -a; . "$CONF"; set +a
-SITE_URL="${SITE_URL:-https://pulsetrack.online}"
+SITE_URL="${SITE_URL:-https://metriqofficial.com}"
 SITE_URL="${SITE_URL%/}"
 LOCAL_URL="${LOCAL_URL:-http://127.0.0.1:4000/api/health}"
 if [ -z "${UPTIME_TOKEN:-}" ]; then echo "UPTIME_TOKEN is missing in $CONF."; exit 1; fi
@@ -61,7 +61,7 @@ clean() { printf '%s' "$1" | tr -d '"\\' | tr '\n\r\t' '   ' | cut -c1-200; }
 
 send_mail() { # subject, text
   [ -z "${MAILTRAP_API_TOKEN:-}" ] || [ -z "${ALERT_EMAIL:-}" ] && { log "no email set up: $1"; return 0; }
-  local from="${MAIL_FROM:-noreply@pulsetrack.online}" subject text
+  local from="${MAIL_FROM:-noreply@metriqofficial.com}" subject text
   subject=$(clean "$1"); text=$(clean "$2")
   local code
   code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST https://send.api.mailtrap.io/api/send \

@@ -59,7 +59,7 @@ function emailHtml(heading: string, lines: string[], href: string, cta: string):
   const body = lines.map((l) => `<p style="font-size:14px;line-height:1.5;margin:6px 0">${esc(l)}</p>`).join('')
   return `
   <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;color:#0F172A">
-    <div style="padding:16px 0"><strong style="font-size:18px">PulseTrack Projects</strong></div>
+    <div style="padding:16px 0"><strong style="font-size:18px">Metriq Projects</strong></div>
     <h1 style="font-size:19px;margin:8px 0">${esc(heading)}</h1>
     ${body}
     <a href="${href}" style="display:inline-block;background:#4F46E5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;margin:14px 0">${esc(cta)}</a>

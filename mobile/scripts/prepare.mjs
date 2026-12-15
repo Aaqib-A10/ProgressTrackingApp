@@ -3,6 +3,6 @@
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const site = (process.env.METRIQ_APP_URL || 'https://pulsetrack.online').replace(/\/+$/, '')
+const site = (process.env.METRIQ_APP_URL || 'https://metriqofficial.com').replace(/\/+$/, '')
 writeFileSync(fileURLToPath(new URL('../www/start.js', import.meta.url)), `window.METRIQ_START_URL = ${JSON.stringify(`${site}/app`)}\n`)
 console.log(`Metriq app will open ${site}/app`)

@@ -1,1 +1,1 @@
-window.METRIQ_START_URL = "https://pulsetrack.online/app"
+window.METRIQ_START_URL = "https://metriqofficial.com/app"

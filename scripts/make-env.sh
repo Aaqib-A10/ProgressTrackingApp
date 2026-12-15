@@ -39,7 +39,7 @@ echo "   new password set for '$ROLE'"
 
 echo "== Keys from outside websites (typing is hidden, Enter = skip)"
 read -rsp "Groq API key (console.groq.com, starts with gsk_): " GROQ; echo
-read -rsp "Mailtrap API token (mailtrap.io, Sending Domains > pulsetrack.online > Integration): " MAILTRAP; echo
+read -rsp "Mailtrap API token (mailtrap.io, Sending Domains > metriqofficial.com > Integration): " MAILTRAP; echo
 read -rsp "Cloudflare TURN Token ID: " CF_ID; echo
 read -rsp "Cloudflare TURN API Token: " CF_TOKEN; echo
 
@@ -51,10 +51,10 @@ umask 077
   echo 'PORT=4000'
   echo 'NODE_ENV="production"'
   echo 'APP_TIMEZONE="Asia/Karachi"'
-  echo 'CLIENT_ORIGIN="https://pulsetrack.online"'
-  echo 'APP_URL="https://pulsetrack.online"'
-  echo 'MAIL_FROM="PulseTrack <noreply@pulsetrack.online>"'
-  echo 'MAIL_REPLY_TO="noreply@pulsetrack.online"'
+  echo 'CLIENT_ORIGIN="https://metriqofficial.com"'
+  echo 'APP_URL="https://metriqofficial.com"'
+  echo 'MAIL_FROM="Metriq <noreply@metriqofficial.com>"'
+  echo 'MAIL_REPLY_TO="noreply@metriqofficial.com"'
   [ -n "$MAILTRAP" ] && echo "MAILTRAP_API_TOKEN=\"$MAILTRAP\""
   [ -n "$GROQ" ] && echo "GROQ_API_KEY=\"$GROQ\""
   [ -n "$CF_ID" ] && echo "CF_TURN_KEY_ID=$CF_ID"

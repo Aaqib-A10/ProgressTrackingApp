@@ -136,8 +136,31 @@ sign in at `/.well-known/oauth-…` and `/.well-known/openid-configuration`, whi
 ```bash
 sudo bash ~/pulsetrack/scripts/nginx-oauth.sh
 ```
-`APP_URL` in `server/.env` must be the site's own address (for example `https://pulsetrack.online`): the connector
+`APP_URL` in `server/.env` must be the site's own address (for example `https://metriqofficial.com`): the connector
 address people paste and every sign-in address are made from it.
+
+### Moving to another domain
+Metriq moved from `pulsetrack.online` to `metriqofficial.com` in Dec 2026 as a clean cut: the new address is set up
+beside the old one, people are told (owner console, Settings, "Send a notice"), and then the old address is
+switched off. People sign in once on the new address (the sign-in cookie belongs to the address). The steps, each
+safe to run twice, each refusing when the step before it is not done:
+```bash
+# 1. Any time before (nobody notices): the new domain points at this server through Cloudflare, then
+sudo bash ~/pulsetrack/scripts/nginx-domain.sh add metriqofficial.com      # nginx answers on both names
+# 2. The evening of the move
+bash ~/pulsetrack/scripts/set-address.sh https://metriqofficial.com only   # APP_URL; the old address is forgotten
+bash ~/pulsetrack/scripts/set-mailtrap.sh you@example.com noreply@metriqofficial.com   # emails come from the new domain
+sudo bash ~/pulsetrack/scripts/nginx-domain.sh off metriqofficial.com      # nothing is answered on the old name
+# To undo the last one:  sudo bash ~/pulsetrack/scripts/nginx-domain.sh back
+```
+After the cut, on the old address nothing works any more: links in emails sent before, apps (Claude, ChatGPT)
+connected to `https://<old>/api/mcp` (connect them again on the new address), lead forms on other websites that
+post to it (change their address first), the phone app until it is built again, and pop-ups registered there.
+
+A softer move is also there, for when the old address must keep working for a while: `set-address.sh` without
+`only` keeps it in `APP_URL_FORMER` (server/src/lib/site.ts: apps connected on it keep their connection), and
+`nginx-domain.sh move` instead of `off` sends pages of the old address on to the new one while its API goes on
+answering.
 
 ## 7. Turn on the office-IP restriction
 Log in as the admin → **Admin → Office Networks** → add your office WAN IP(s)

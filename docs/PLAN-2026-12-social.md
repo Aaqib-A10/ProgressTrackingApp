@@ -419,7 +419,7 @@ up yet" and where it is set up; it never reads the keys.
 ### Setting the networks up (once per company)
 
 The address each network sends people back to is `<APP_URL>/api/social/connect/<network>/callback`
-with `meta`, `linkedin` or `youtube` (for live: `https://pulsetrack.online/api/social/connect/meta/callback`).
+with `meta`, `linkedin` or `youtube` (for live: `https://metriqofficial.com/api/social/connect/meta/callback`).
 The setup window in Metriq shows it. The keys are entered in Metriq (above). The server's `.env`
 still takes them for every company at once (names only here; the values never leave that file), and
 then the server is restarted. A network with no keys in either place shows "not set up yet" and
@@ -438,7 +438,7 @@ account has to be a professional account tied to a Facebook Page. Permissions Me
 Business"; `META_GRAPH_VERSION` only to pin another version). With "Facebook Login for Business" the
 permissions are picked in a configuration ("User access token"), and its Configuration ID goes in
 with the keys.
-Meta fetches pictures and videos from `https://pulsetrack.online/api/social/media/...`: Cloudflare
+Meta fetches pictures and videos from `https://metriqofficial.com/api/social/media/...`: Cloudflare
 must let that path through without a bot challenge, or Instagram posts fail with "the media could
 not be fetched".
 

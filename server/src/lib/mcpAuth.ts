@@ -4,6 +4,7 @@ import net from 'node:net'
 import type { Role } from '@prisma/client'
 import { prisma } from './prisma'
 import { appUrl } from './mail'
+import { knownSites } from './site'
 import { captureError } from './health/errors'
 
 /**
@@ -25,6 +26,10 @@ import { captureError } from './health/errors'
  * them). A connection stops at once when the person disconnects it (Connectors page), changes their password, is
  * switched off, or their company is paused. Metriq support signed in as someone (help sign-in) can never connect an
  * app as them. Only hashes of codes and tokens are kept.
+ *
+ * An address Metriq had before (lib/site.ts): an app that connected to https://<former>/api/mcp goes on working
+ * after a move. Its tokens stay good, and what Metriq says about itself on that address (the two documents below,
+ * the 401 header, the "iss" of a sign-in) names that address, because an app refuses an answer that names another.
  */
 
 export const SCOPE = 'metriq'
@@ -36,12 +41,15 @@ const REFRESH_PREFIX = 'mtqr_'
 const CODE_PREFIX = 'mtqc_'
 const CLIENT_PREFIX = 'mtqclient_'
 
-const base = () => appUrl().replace(/\/+$/, '')
+/** `site`: the one of Metriq's addresses the app uses (lib/site.ts); left out, the main address. */
+const base = (site?: string) => (site ?? appUrl()).replace(/\/+$/, '')
 /** The connector's address, the "resource" tokens are for. */
-export const mcpResource = () => `${base()}/api/mcp`
-export const issuer = () => base()
-export const authorizePage = () => `${base()}/app/oauth/authorize`
-export const resourceMetadataUrl = () => `${base()}/.well-known/oauth-protected-resource/api/mcp`
+export const mcpResource = (site?: string) => `${base(site)}/api/mcp`
+export const issuer = (site?: string) => base(site)
+export const authorizePage = (site?: string) => `${base(site)}/app/oauth/authorize`
+export const resourceMetadataUrl = (site?: string) => `${base(site)}/.well-known/oauth-protected-resource/api/mcp`
+/** The one of Metriq's addresses a connector address belongs to (undefined: none of them). */
+const siteOfResource = (resource: string): string | undefined => knownSites().find((s) => mcpResource(s) === resource)
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const secret = (prefix: string) => prefix + crypto.randomBytes(32).toString('base64url')
@@ -50,26 +58,26 @@ const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.fr
 // ------------------------------------------------------------------ what Metriq tells apps about itself
 
 /** RFC 9728: who signs people in for the connector. */
-export function protectedResourceMetadata() {
+export function protectedResourceMetadata(site?: string) {
   return {
-    resource: mcpResource(),
-    authorization_servers: [issuer()],
+    resource: mcpResource(site),
+    authorization_servers: [issuer(site)],
     scopes_supported: [SCOPE],
     bearer_methods_supported: ['header'],
     resource_name: 'Metriq',
-    resource_documentation: `${base()}/app/connectors`,
+    resource_documentation: `${base(site)}/app/connectors`,
   }
 }
 
 /** RFC 8414: how to sign in. */
-export function authorizationServerMetadata() {
+export function authorizationServerMetadata(site?: string) {
   const auth = ['none', 'client_secret_post', 'client_secret_basic']
   return {
-    issuer: issuer(),
-    authorization_endpoint: authorizePage(),
-    token_endpoint: `${base()}/api/oauth/token`,
-    registration_endpoint: `${base()}/api/oauth/register`,
-    revocation_endpoint: `${base()}/api/oauth/revoke`,
+    issuer: issuer(site),
+    authorization_endpoint: authorizePage(site),
+    token_endpoint: `${base(site)}/api/oauth/token`,
+    registration_endpoint: `${base(site)}/api/oauth/register`,
+    revocation_endpoint: `${base(site)}/api/oauth/revoke`,
     scopes_supported: [SCOPE],
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
@@ -82,13 +90,13 @@ export function authorizationServerMetadata() {
     // sends its address is recognised without reading it (KNOWN_DOCUMENTS).
     client_id_metadata_document_supported: false,
     authorization_response_iss_parameter_supported: true,
-    service_documentation: `${base()}/app/connectors`,
+    service_documentation: `${base(site)}/app/connectors`,
   }
 }
 
 /** The WWW-Authenticate header of a 401 from the connector: where to find how to sign in. */
-export function wwwAuthenticate(invalid = false): string {
-  return `Bearer realm="Metriq", resource_metadata="${resourceMetadataUrl()}", scope="${SCOPE}"${invalid ? ', error="invalid_token", error_description="The token is not valid any more. Sign in again."' : ''}`
+export function wwwAuthenticate(invalid = false, site?: string): string {
+  return `Bearer realm="Metriq", resource_metadata="${resourceMetadataUrl(site)}", scope="${SCOPE}"${invalid ? ', error="invalid_token", error_description="The token is not valid any more. Sign in again."' : ''}`
 }
 
 // ------------------------------------------------------------------ apps (clients)
@@ -173,7 +181,7 @@ async function fetchClientDocument(url: string): Promise<{ name: string; redirec
   try { u = new URL(url) } catch { return null }
   if (u.protocol !== 'https:' || u.hash || u.username || u.pathname === '/' || !(await publicHost(u.hostname))) return null
   try {
-    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'Metriq/1.0 (MCP client metadata; +https://pulsetrack.online)' } })
+    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': `Metriq/1.0 (MCP client metadata; +${base()})` } })
     if (!r.ok) { captureError({ source: 'JOB', message: `Could not read the app's metadata at ${u.host}${u.pathname}: HTTP ${r.status}`, route: 'oauth:client-metadata' }); return null }
     const raw = await r.text()
     if (raw.length > 32_768) return null
@@ -223,7 +231,7 @@ export interface AuthorizeAsk {
 
 /** Where an error goes back to the app (the redirect is known good), or an error shown on the page (it is not). */
 type Checked =
-  | { ok: true; client: Client; redirectUri: string; challenge: string; scope: string; resource: string | null; state: string | null }
+  | { ok: true; client: Client; redirectUri: string; challenge: string; scope: string; resource: string | null; state: string | null; iss: string }
   | { ok: false; page: string }
   | { ok: false; redirect: string }
 
@@ -233,12 +241,18 @@ const withParams = (uri: string, p: Record<string, string | null | undefined>) =
   return u.toString()
 }
 
-/** The connector address or one under it (an old link with a key in it). Normalised to the connector's address. */
+/**
+ * The connector address or one under it (an old link with a key in it), on the main address or on one Metriq had
+ * before. Normalised to the connector's address on that same address.
+ */
 function resourceOk(r: string | undefined): string | null | false {
   if (!r) return null
-  const want = mcpResource()
   const clean = r.replace(/\/+$/, '')
-  return clean === want || clean.startsWith(`${want}/`) ? want : false
+  for (const site of knownSites()) {
+    const want = mcpResource(site)
+    if (clean === want || clean.startsWith(`${want}/`)) return want
+  }
+  return false
 }
 
 export async function checkAuthorize(q: AuthorizeAsk): Promise<Checked> {
@@ -252,25 +266,27 @@ export async function checkAuthorize(q: AuthorizeAsk): Promise<Checked> {
   const redirectUri = asked || (client.redirectUris.length === 1 ? client.redirectUris[0] : '')
   if (!redirectUri || !redirectMatches(client.redirectUris, redirectUri)) return { ok: false, page: 'The app asked to be sent back to an address it did not register. Nothing was shared.' }
   const state = text(q.state, 500) || null
-  const fail = (error: string, description: string): Checked => ({ ok: false, redirect: withParams(redirectUri, { error, error_description: description, state, iss: issuer() }) })
+  // The app is answered as the address it connected to (an address Metriq had before names itself, not the new one).
+  const resource = resourceOk(text(q.resource, 500) || undefined)
+  const iss = issuer(resource ? siteOfResource(resource) : undefined)
+  const fail = (error: string, description: string): Checked => ({ ok: false, redirect: withParams(redirectUri, { error, error_description: description, state, iss }) })
   if (q.response_type !== 'code') return fail('unsupported_response_type', 'Only response_type=code is supported.')
   const challenge = text(q.code_challenge, 200)
   if (!challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return fail('invalid_request', 'A code_challenge (PKCE) is required.')
   if ((q.code_challenge_method ?? 'plain') !== 'S256') return fail('invalid_request', 'code_challenge_method must be S256.')
-  const resource = resourceOk(text(q.resource, 500) || undefined)
   if (resource === false) return fail('invalid_target', 'This sign-in is for Metriq\'s connector only.')
   // Scopes: Metriq has one ("metriq": everything the person may do). Others that apps add (offline_access, openid) are ignored.
-  return { ok: true, client, redirectUri, challenge, scope: SCOPE, resource, state }
+  return { ok: true, client, redirectUri, challenge, scope: SCOPE, resource, state, iss }
 }
 
 /** The person pressed Allow (or Cancel): where the browser goes back to. */
 export async function decide(q: AuthorizeAsk, me: { id: string; companyId: string }, allow: boolean): Promise<{ ok: false; page: string } | { ok: false; redirect: string } | { ok: true; redirect: string }> {
   const c = await checkAuthorize(q)
   if (!c.ok) return c
-  if (!allow) return { ok: true, redirect: withParams(c.redirectUri, { error: 'access_denied', error_description: 'The person did not allow it.', state: c.state, iss: issuer() }) }
+  if (!allow) return { ok: true, redirect: withParams(c.redirectUri, { error: 'access_denied', error_description: 'The person did not allow it.', state: c.state, iss: c.iss }) }
   const code = secret(CODE_PREFIX)
   await prisma.oAuthCode.create({ data: { companyId: me.companyId, codeHash: sha(code), clientRef: c.client.id, userId: me.id, redirectUri: c.redirectUri, codeChallenge: c.challenge, scope: c.scope, resource: c.resource, expiresAt: new Date(Date.now() + CODE_TTL_MS) } })
-  return { ok: true, redirect: withParams(c.redirectUri, { code, state: c.state, iss: issuer() }) }
+  return { ok: true, redirect: withParams(c.redirectUri, { code, state: c.state, iss: c.iss }) }
 }
 
 // ------------------------------------------------------------------ tokens
@@ -376,7 +392,8 @@ export async function userForAccessToken(t: string): Promise<{ id: string; role:
   if (!t.startsWith(ACCESS_PREFIX) || t.length > 200) return null
   const row = await prisma.oAuthToken.findUnique({ where: { accessHash: sha(t) }, include: { grant: true } })
   if (!row || row.revokedAt || row.grant.revokedAt || row.accessExpiresAt.getTime() < Date.now()) return null
-  if (row.grant.resource && row.grant.resource !== mcpResource()) return null
+  // A connection made on an address Metriq had before is still good (the same connector, another name).
+  if (row.grant.resource && !siteOfResource(row.grant.resource)) return null
   const person = await personOk(row.grant.userId, row.grant.createdAt)
   if (!person) return null
   if (!row.grant.lastUsedAt || Date.now() - row.grant.lastUsedAt.getTime() > 5 * 60_000) await prisma.oAuthGrant.update({ where: { id: row.grantId }, data: { lastUsedAt: new Date() } }).catch(() => undefined)

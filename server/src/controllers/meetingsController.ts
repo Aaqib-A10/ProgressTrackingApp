@@ -66,7 +66,7 @@ async function activeUsers(ids: string[]) {
   const unique = [...new Set(ids)]
   if (!unique.length) return []
   const users = await prisma.user.findMany({ where: { id: { in: unique }, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } })
-  if (users.length !== unique.length) throw new HttpError(422, 'Some people you picked are not active PulseTrack users')
+  if (users.length !== unique.length) throw new HttpError(422, 'Some people you picked are not active Metriq users')
   return users
 }
 
@@ -353,7 +353,7 @@ export async function cancelMeeting(req: AuthedRequest, res: Response): Promise<
   const label = series && n.count > 1 ? `${n.count} meetings of "${m.title}" from ${when}` : `"${m.title}" on ${when}`
   await pmNotify({
     userIds: m.attendees.map((a) => a.userId), actorId: me.id, type: 'MEETING', title: `Cancelled: ${trunc(m.title, 60)}`, body: series && n.count > 1 ? `All upcoming meetings in this series (${n.count})` : when, link: meetingLink(m.id),
-    email: { pref: 'emailAssigned', subject: `Cancelled: ${m.title}`, heading: `${m.organizer.name} cancelled a meeting`, lines: [label], cta: 'Open PulseTrack' },
+    email: { pref: 'emailAssigned', subject: `Cancelled: ${m.title}`, heading: `${m.organizer.name} cancelled a meeting`, lines: [label], cta: 'Open Metriq' },
   })
   await postToChat(m.conversationId, me.id, `Cancelled ${label}.`)
   res.json({ cancelled: n.count })

@@ -6,6 +6,7 @@ import { ROLE_LABEL, type CurrentUser } from '../../lib/types'
 import { DEPARTMENTS } from '../../lib/departments'
 import { useAuth } from '../../lib/auth'
 import { getNotifications, markNotificationRead, markAllNotificationsRead, saveMutedCategories, type AppNotification } from '../../lib/notificationsApi'
+import { setNotices } from '../../lib/notices'
 import { NOTIFY_CATEGORIES, type NotifyCategory } from '../../lib/notifyCategories'
 import { NotifyTabs } from './NotifyTabs'
 import * as desktop from '../../lib/desktopAlerts'
@@ -83,6 +84,8 @@ export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, onMe
         .then((r) => {
           if (!active) return
           setNotifs((cur) => (JSON.stringify(cur) === JSON.stringify(r.notifications) ? cur : r.notifications))
+          // Notices from Metriq itself: the bar at the top of the app (AppShell) shows them.
+          setNotices(r.notices ?? [])
           const mutedNow = r.muted ?? []
           setMuted((cur) => (cur.join() === mutedNow.join() ? cur : mutedNow))
           // Pop up stored alerts that arrived since the last check (never the ones already there on load).

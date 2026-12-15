@@ -74,6 +74,13 @@ export interface OwnerErrorDetail extends Omit<OwnerErrorRow, 'people'> {
 }
 
 export interface SellerDetails { name: string; address: string | null; taxId: string | null; email: string | null; fromConsole: boolean }
+/** A notice from Metriq: who it can go to, and the last ones sent. */
+export interface OwnerNotice {
+  people: number
+  companies: { id: string; name: string; people: number }[]
+  sent: { id: string; at: string; title: string; body: string; people: number; to: string }[]
+}
+
 export interface OwnerSettings {
   seller: SellerDetails
   payments: { provider: string | null; label: string | null; test: boolean; configured: { stripe: boolean; paddle: boolean } }
@@ -118,6 +125,9 @@ export const ownerApi = {
   setErrorState: (id: string, state: ErrorState) => call<{ ok: true }>('PATCH', `/errors/${id}`, { state }),
   settings: () => call<OwnerSettings>('GET', '/settings'),
   saveSeller: (input: { name: string; address: string; taxId: string; email: string }) => call<{ seller: SellerDetails }>('PUT', '/settings/seller', input),
+  // One notification from Metriq to everyone in one company (companyId), or in every company (null).
+  notice: () => call<OwnerNotice>('GET', '/notice'),
+  sendNotice: (input: { title: string; body: string; companyId: string | null }) => call<OwnerNotice & { reached: number }>('POST', '/notice', input),
 }
 
 export const STATUS_LABEL: Record<TicketStatus, string> = { OPEN: 'New', IN_PROGRESS: 'Working on it', WAITING_ON_COMPANY: 'Waiting for them', RESOLVED: 'Solved' }

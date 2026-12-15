@@ -9,7 +9,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
  *
  * METRIQ_APP_URL (only when building): open another address instead, e.g. a test server.
  */
-const site = (process.env.METRIQ_APP_URL || 'https://pulsetrack.online').replace(/\/+$/, '')
+const site = (process.env.METRIQ_APP_URL || 'https://metriqofficial.com').replace(/\/+$/, '')
 const host = new URL(site).host
 // Push notifications need the push service's settings file in the Android project (see README).
 // A build without it still works; it tells the website so, and the website does not ask for a push token.

@@ -62,7 +62,7 @@ REMOTE
 status=$?
 echo ""
 if [ $status -eq 0 ]; then
-  green "Deploy finished -> https://pulsetrack.online"
+  green "Deploy finished -> https://metriqofficial.com"
 else
   red "Deploy hit an error above (exit $status). Copy the output to Claude."
 fi

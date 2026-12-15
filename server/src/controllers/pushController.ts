@@ -7,6 +7,8 @@ import { HttpError } from '../lib/pm/access'
 import { sendPush, vapidKeys } from '../lib/push'
 import { nativePushConfigured } from '../lib/nativePush'
 import { runAsSystem } from '../lib/tenancy'
+import { formerSites, mainSite, siteOf } from '../lib/site'
+import { parseUserAgent } from '../lib/userAgent'
 
 /** GET /api/push/key — the public key browsers need to subscribe. */
 export async function pushKey(_req: AuthedRequest, res: Response): Promise<void> {
@@ -55,6 +57,7 @@ export async function subscribe(req: AuthedRequest, res: Response): Promise<void
   const me = viewer(req)
   const b = parse(subSchema, req.body)
   const ua = String(req.headers['user-agent'] ?? '').slice(0, 300) || null
+  const site = siteOf(req)
   // The same browser signed in as someone else now: the pop-ups follow the new person. That
   // person can be in another company (one browser, two accounts): the company walls hide the
   // old row, so the upsert below would not find it and would trip on the unique endpoint.
@@ -62,9 +65,22 @@ export async function subscribe(req: AuthedRequest, res: Response): Promise<void
   await runAsSystem(() => prisma.pushSubscription.deleteMany({ where: { endpoint: b.endpoint, NOT: { userId: me.id } } }))
   await prisma.pushSubscription.upsert({
     where: { endpoint: b.endpoint },
-    create: { userId: me.id, endpoint: b.endpoint, p256dh: b.keys.p256dh, auth: b.keys.auth, userAgent: ua },
-    update: { userId: me.id, p256dh: b.keys.p256dh, auth: b.keys.auth, userAgent: ua },
+    create: { userId: me.id, endpoint: b.endpoint, p256dh: b.keys.p256dh, auth: b.keys.auth, userAgent: ua, site },
+    update: { userId: me.id, p256dh: b.keys.p256dh, auth: b.keys.auth, userAgent: ua, site },
   })
+  // After a move to another address (lib/site.ts): a browser's registration belongs to the address, so the same
+  // browser now has one on the new address and still one on the old. Both would show every pop-up. Registering on
+  // the main address forgets my registrations of the same kind of browser (its name and system, the most a server
+  // can tell) made on an old address. My other kinds of browser, and everyone else's, keep theirs on the old address
+  // and go on getting pop-ups. The price: someone with the same browser on two computers gets pop-ups on the
+  // second one again once Metriq is opened and switched on there; the other way round every pop-up came twice.
+  const former = formerSites()
+  const kind = parseUserAgent(ua)
+  if (former.length && site === mainSite() && kind.browser && kind.os) {
+    const old = await prisma.pushSubscription.findMany({ where: { userId: me.id, NOT: { endpoint: b.endpoint }, OR: [{ site: null }, { site: { in: former } }] }, select: { id: true, userAgent: true } })
+    const same = old.filter((o) => { const k = parseUserAgent(o.userAgent); return k.browser === kind.browser && k.os === kind.os }).map((o) => o.id)
+    if (same.length) await prisma.pushSubscription.deleteMany({ where: { id: { in: same } } })
+  }
   // A person has at most 10 devices; the oldest go first.
   const all = await prisma.pushSubscription.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' }, select: { id: true } })
   if (all.length > 10) await prisma.pushSubscription.deleteMany({ where: { id: { in: all.slice(10).map((x) => x.id) } } })
@@ -84,6 +100,6 @@ export async function testPush(req: AuthedRequest, res: Response): Promise<void>
   const me = viewer(req)
   const n = (await prisma.pushSubscription.count({ where: { userId: me.id } })) + (nativePushConfigured() ? await prisma.pushDevice.count({ where: { userId: me.id } }) : 0)
   if (!n) throw new HttpError(422, 'Pop-ups are not turned on for any of your devices yet')
-  const sent = await sendPush([me.id], { kind: 'test', title: 'PulseTrack notifications work', body: 'You will get calls and messages like this, even when PulseTrack is closed.', tag: 'pt-test', url: '/app/chat' }, { evenIfActive: true, ttl: 120 })
+  const sent = await sendPush([me.id], { kind: 'test', title: 'Metriq notifications work', body: 'You will get calls and messages like this, even when Metriq is closed.', tag: 'pt-test', url: '/app/chat' }, { evenIfActive: true, ttl: 120 })
   res.json({ devices: n, sent })
 }

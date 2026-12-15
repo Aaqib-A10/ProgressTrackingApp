@@ -20,8 +20,8 @@ export interface AppNotification {
 }
 
 export function getNotifications() {
-  /** `unread` leaves out muted categories; `muted` = my muted categories. */
-  return api.get<{ notifications: AppNotification[]; unread: number; muted: NotifyCategory[] }>('/notifications')
+  /** `unread` leaves out muted categories; `muted` = my muted categories; `notices` = notices from Metriq I have not closed. */
+  return api.get<{ notifications: AppNotification[]; unread: number; muted: NotifyCategory[]; notices?: { id: string; title: string; body: string }[] }>('/notifications')
 }
 
 export function markNotificationRead(id: string) {

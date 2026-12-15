@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { recordActivity } from '../lib/audit'
-import { appUrl } from '../lib/mail'
+import { knownSites, siteOf } from '../lib/site'
 import {
   authorizationServerMetadata, checkAuthorize, decide, endMyConnection, mcpResource, myConnections, protectedResourceMetadata, registerClient, revoke, token,
   type AuthorizeAsk,
@@ -18,13 +18,13 @@ import {
 const json = (res: Response, r: { status: number; json: Record<string, unknown> }) => res.status(r.status).json(r.json)
 
 /** GET /.well-known/oauth-protected-resource[/api/mcp...] */
-export function protectedResource(_req: Request, res: Response): void {
-  res.set('Cache-Control', 'public, max-age=300').json(protectedResourceMetadata())
+export function protectedResource(req: Request, res: Response): void {
+  res.set('Cache-Control', 'public, max-age=300').json(protectedResourceMetadata(siteOf(req)))
 }
 
 /** GET /.well-known/oauth-authorization-server and /.well-known/openid-configuration (and their path forms). */
-export function authorizationServer(_req: Request, res: Response): void {
-  res.set('Cache-Control', 'public, max-age=300').json(authorizationServerMetadata())
+export function authorizationServer(req: Request, res: Response): void {
+  res.set('Cache-Control', 'public, max-age=300').json(authorizationServerMetadata(siteOf(req)))
 }
 
 /** POST /api/oauth/register (RFC 7591) */
@@ -72,7 +72,7 @@ const askSchema = z.object({
 function fromOurSite(req: Request): boolean {
   const origin = req.headers.origin
   if (!origin) return true // same-origin fetches from older browsers; the cookie is SameSite=Lax anyway
-  const ours = new Set([new URL(appUrl()).origin, ...(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean)])
+  const ours = new Set([...knownSites().map((s) => new URL(s).origin), ...(process.env.CLIENT_ORIGIN ?? 'http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean)])
   return ours.has(origin)
 }
 

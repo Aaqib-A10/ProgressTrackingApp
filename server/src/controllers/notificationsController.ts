@@ -158,7 +158,10 @@ export async function getNotifications(req: AuthedRequest, res: Response): Promi
 
   // Muted categories are still listed, but not counted in the badge.
   const muted = cleanMuted(me.notifyMuted)
-  res.json({ notifications, unread: notifications.filter((n) => !muted.includes(n.category)).length, muted })
+  // Notices from Metriq itself that I have not closed: the bar at the top of the app. Asked for on their own, so
+  // twenty other unread notifications never push one out.
+  const notices = await prisma.notification.findMany({ where: { userId: me.id, readAt: null, type: 'ANNOUNCEMENT' }, orderBy: { createdAt: 'desc' }, take: 3, select: { id: true, title: true, body: true } })
+  res.json({ notifications, unread: notifications.filter((n) => !muted.includes(n.category)).length, muted, notices })
 }
 
 const DEPT_LABEL: Record<string, string> = { ITAD: 'ITAD', LEAD_GEN: 'Lead Generation', MARKETING: 'Marketing', ECOMMERCE: 'Ecommerce', TALKLOOP: 'Talkloop', CSR: 'CSR', INVENTORY: 'Inventory', CMR: 'CMR' }
@@ -223,7 +226,8 @@ export async function markAllNotificationsRead(req: AuthedRequest, res: Response
     res.status(400).json({ error: 'Unknown category' })
     return
   }
-  const typeFilter = category ? { type: { in: typesOf(category) as NotificationType[] } } : {}
+  // A notice from Metriq itself stays until the person closes it (the bar at the top, or opening it in the bell).
+  const typeFilter = category ? { type: { in: typesOf(category).filter((t) => t !== 'ANNOUNCEMENT') as NotificationType[] } } : { type: { not: 'ANNOUNCEMENT' as NotificationType } }
   const r = await prisma.notification.updateMany({ where: { userId: req.user!.id, readAt: null, ...typeFilter }, data: { readAt: new Date() } })
   res.json({ cleared: r.count })
 }

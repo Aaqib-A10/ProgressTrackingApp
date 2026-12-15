@@ -24,13 +24,18 @@ const k = encodeURIComponent
 export const pageUrl = (projectKey: string, id: string): string => `${window.location.origin}/app/projects/${k(projectKey)}/docs/${k(id)}`
 export const sheetUrl = (projectKey: string, id: string): string => `${window.location.origin}/app/projects/${k(projectKey)}/sheets/${k(id)}`
 
+// Metriq's addresses: the one this page is open on, and the ones it has had (it moved from pulsetrack.online to
+// metriqofficial.com in Dec 2026). A link made on one of them is the same page on the other: the old address sends
+// the browser on to the new one, so a link copied before the move still opens and is still shown by its name.
+const OUR_ORIGINS = new Set([window.location.origin, 'https://metriqofficial.com', 'https://www.metriqofficial.com', 'https://pulsetrack.online', 'https://www.pulsetrack.online'])
+
 /** The page or sheet of Metriq an address leads to, when it is one (and nothing else is in the text). */
 export function ownLink(text: string): { key: string; kind: LinkKind; id: string } | null {
   const t = text.trim()
   if (!t || t.length > 400 || /\s/.test(t)) return null
   try {
     const u = new URL(t)
-    if (u.origin !== window.location.origin) return null
+    if (!OUR_ORIGINS.has(u.origin)) return null
     const m = /^\/app\/projects\/([^/]+)\/(docs|sheets)\/([^/]+)\/?$/.exec(u.pathname)
     if (!m) return null
     return { key: decodeURIComponent(m[1]), kind: m[2] === 'docs' ? 'page' : 'sheet', id: decodeURIComponent(m[3]) }

@@ -30,7 +30,7 @@
 <script src="start.js"></script>
 <script>
   // Go back to Metriq as soon as the phone is online again, or when the person asks.
-  var target = window.METRIQ_START_URL || 'https://pulsetrack.online/app';
+  var target = window.METRIQ_START_URL || 'https://metriqofficial.com/app';
   function go() { document.getElementById('note').textContent = 'Opening Metriq…'; location.replace(target); }
   document.getElementById('again').addEventListener('click', go);
   window.addEventListener('online', go);

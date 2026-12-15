@@ -7,7 +7,7 @@ import {
   listCompanies, getCompany, updateCompany,
   listTickets, getTicket, replyTicket, updateTicket, ownerActivity, listFlags, updateFlag, listCompanyFlags, updateCompanyFlag, exportCompany, deleteCompany, helpSignIn,
   ownerErrors, ownerError, ownerErrorState, ownerSettings, ownerSaveSeller,
-  recordPayment, listInvites, createInvite, withdrawInvite,
+  recordPayment, listInvites, createInvite, withdrawInvite, ownerNoticeInfo, ownerSendNotice,
 } from '../controllers/ownerController'
 
 // The owner console's API (erp, step 0). Only the owner's own session opens it.
@@ -43,3 +43,6 @@ ownerRouter.get('/errors/:id', requireOwner, asyncHandler(ownerError))
 ownerRouter.patch('/errors/:id', requireOwner, asyncHandler(ownerErrorState))
 ownerRouter.get('/settings', requireOwner, asyncHandler(ownerSettings))
 ownerRouter.put('/settings/seller', requireOwner, asyncHandler(ownerSaveSeller))
+// One notification from Metriq to everyone in one company, or in every company.
+ownerRouter.get('/notice', requireOwner, asyncHandler(ownerNoticeInfo))
+ownerRouter.post('/notice', requireOwner, asyncHandler(ownerSendNotice))

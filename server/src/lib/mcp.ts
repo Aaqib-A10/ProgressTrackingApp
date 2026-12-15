@@ -19,6 +19,7 @@ import { WORK_TOOLS } from './mcp/workTools'
 import { apiAs } from './mcp/api'
 import { runAsCompany } from './tenancy'
 import { ACCESS_PREFIX, userForAccessToken, wwwAuthenticate } from './mcpAuth'
+import { siteOf } from './site'
 
 /**
  * Metriq as a connector for Claude, ChatGPT and Gemini (Model Context Protocol, "streamable
@@ -750,7 +751,7 @@ export async function mcpEndpoint(req: Request, res: Response): Promise<void> {
   res.setHeader('Cache-Control', 'no-store')
   const { user: u, tried } = await caller(req)
   if (!u) {
-    res.setHeader('WWW-Authenticate', wwwAuthenticate(tried))
+    res.setHeader('WWW-Authenticate', wwwAuthenticate(tried, siteOf(req)))
     res.status(401).json(rpcError(null, -32001, tried ? 'This sign-in or key is not valid any more. Connect Metriq again (sign in), or make a new key in Metriq under Connectors.' : 'Sign in to Metriq to use this connector.'))
     return
   }

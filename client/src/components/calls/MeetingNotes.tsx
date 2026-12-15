@@ -86,7 +86,7 @@ export function NotesContent({ callId }: { callId: string }) {
           <Loader2 size={15} className="animate-spin" /> {d.status === 'recording' ? 'The note taker is still listening. Notes are written when it stops or the call ends.' : d.piecesLeft > 0 ? `Turning the last ${d.piecesLeft} piece${d.piecesLeft === 1 ? '' : 's'} of speech into text, then writing the notes…` : 'Writing the notes…'}
         </div>
       )}
-      {d.status === 'no-ai' && <div className="rounded-btn bg-slate-50 px-3 py-2 text-body-sm text-ink-muted">The AI summary is not switched on for PulseTrack yet, so here is the full transcript. (Admin: add GROQ_API_KEY on the server.)</div>}
+      {d.status === 'no-ai' && <div className="rounded-btn bg-slate-50 px-3 py-2 text-body-sm text-ink-muted">The AI summary is not switched on for Metriq yet, so here is the full transcript. (Admin: add GROQ_API_KEY on the server.)</div>}
       {d.status === 'failed' && <div className="rounded-btn bg-danger/10 px-3 py-2 text-body-sm text-danger-ink">The summary could not be written{d.error ? `: ${d.error}` : ''}.</div>}
       {d.status === 'empty' && <div className="rounded-btn bg-slate-50 px-3 py-2 text-body-sm text-ink-muted">The note taker did not hear anyone speak.</div>}
       {(d.status === 'failed' || d.status === 'no-ai') && d.transcript.length > 0 && (

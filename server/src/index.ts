@@ -28,6 +28,7 @@ import { recoverNotes } from './lib/pm/notes'
 import { captureError, flushErrors } from './lib/health/errors'
 import { fillContactsFromRaw } from './lib/dialerRaw'
 import { fillPageTasksEverywhere } from './lib/pm/pageTasks'
+import { fillPushSites } from './lib/push'
 import { startBreakCutoff } from './lib/breakCutoff'
 import { startBillingReminders } from './lib/billing/cron'
 import { setAuditBaseUrl, startHealthAudit } from './lib/health/audit'
@@ -90,6 +91,8 @@ app.listen(PORT, () => {
   void fillContactsFromRaw().then((n) => { if (n) console.log(`[dialer] filled contact name / website / industry on ${n} leads from their import rows`) }).catch((e: Error) => captureError({ source: 'JOB', message: `Fill lead names from import rows: ${e.message}`, stack: e.stack, route: 'job:dialer-fill-contacts' }))
   // Project files handed to someone, or sent to someone for approval, before those became tasks: they get their task now.
   void fillPageTasksEverywhere().then((n) => { if (n) console.log(`[projects] made ${n} tasks for files that were already handed over or sent for approval`) }).catch((e: Error) => captureError({ source: 'JOB', message: `Tasks for files already handed over: ${e.message}`, stack: e.stack, route: 'job:pm-page-tasks-fill' }))
+  // Pop-up registrations from before each one recorded the address it was made on.
+  void fillPushSites().then((n) => { if (n) console.log(`[push] ${n} pop-up registrations now say which address they were made on`) }).catch((e: Error) => console.error('[push] fill sites', e.message)) // eslint-disable-line no-console
   // When a call with the AI note taker on ends, write its notes.
   setOnCallEnded((c) => { if (c.noteTaker) scheduleNotes(c.callId) })
   // Notes interrupted by a restart or deploy are written now.

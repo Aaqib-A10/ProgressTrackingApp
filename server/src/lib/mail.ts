@@ -6,11 +6,11 @@ import { prisma } from './prisma'
 // Best-effort transactional email through Mailtrap (Email API, transactional stream).
 // Never throws into request flow: if MAILTRAP_API_TOKEN is unset or the send fails, we log
 // and continue. The "from" address must be on the domain verified in Mailtrap
-// (pulsetrack.online).
+// (metriqofficial.com; pulsetrack.online until the move of Dec 2026).
 
 const MAILTRAP_API_TOKEN = process.env.MAILTRAP_API_TOKEN
-const FROM = process.env.MAIL_FROM || 'PulseTrack <noreply@pulsetrack.online>'
-const REPLY_TO = process.env.MAIL_REPLY_TO || 'noreply@pulsetrack.online'
+const FROM = process.env.MAIL_FROM || 'Metriq <noreply@metriqofficial.com>'
+const REPLY_TO = process.env.MAIL_REPLY_TO || 'noreply@metriqofficial.com'
 const APP_URL = process.env.APP_URL || 'http://localhost:5173'
 
 interface SendOpts {
@@ -25,7 +25,7 @@ interface SendOpts {
   replyTo?: string
 }
 
-/** "PulseTrack <noreply@pulsetrack.online>" -> { name, email } */
+/** "Metriq <noreply@metriqofficial.com>" -> { name, email } */
 export function parseAddress(raw: string): { email: string; name?: string } {
   const m = /^\s*(.*?)\s*<\s*([^>\s]+)\s*>\s*$/.exec(raw)
   if (m) return m[1] ? { name: m[1].replace(/^"|"$/g, ''), email: m[2] } : { email: m[2] }
@@ -75,7 +75,7 @@ export async function sendMail({ to, subject, html, text, category, attachments,
         subject,
         text,
         html,
-        category: (category || 'PulseTrack').slice(0, 255),
+        category: (category || 'Metriq').slice(0, 255),
         ...(attachments?.length ? { attachments: attachments.map((a) => ({ filename: a.filename, type: a.type, content: a.content, disposition: 'attachment' })) } : {}),
       }),
     })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, useLocation, useNavigate, useParams, useRoutes } from 'react-router-dom'
-import { Building2, LayoutDashboard, LifeBuoy, ScrollText, LogOut, AlertTriangle, ArrowLeft, Search, ExternalLink, Activity, Menu, ChevronDown, Users, UserCheck, Bug, ToggleRight, Copy, Check, RotateCcw, EyeOff, Settings as SettingsIcon, CreditCard, KeyRound, Receipt } from 'lucide-react'
+import { Building2, LayoutDashboard, LifeBuoy, ScrollText, LogOut, AlertTriangle, ArrowLeft, Search, ExternalLink, Activity, Menu, ChevronDown, Users, UserCheck, Bug, ToggleRight, Copy, Check, RotateCcw, EyeOff, Settings as SettingsIcon, CreditCard, KeyRound, Receipt, Megaphone } from 'lucide-react'
 import { Badge, type BadgeTone } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { useToast } from '../../components/ui/Toast'
@@ -12,7 +12,7 @@ import metriqLogo from '../../assets/metriq-logo.svg'
 import metriqLogoDark from '../../assets/metriq-logo-dark.svg'
 import {
   ownerApi, ownerErr, OwnerApiError, STATUS_LABEL, PRIORITY_LABEL,
-  type OwnerCompany, type OwnerHome, type OwnerSettings, type OwnerErrorRow, type OwnerErrorDetail, type ErrorState, type ErrorSource, type OwnerFlag, type CompanyFlag, type TicketRow, type TicketDetail, type TicketStatus, type TicketPriority, type ActivityRow,
+  type OwnerCompany, type OwnerHome, type OwnerSettings, type OwnerNotice, type OwnerErrorRow, type OwnerErrorDetail, type ErrorState, type ErrorSource, type OwnerFlag, type CompanyFlag, type TicketRow, type TicketDetail, type TicketStatus, type TicketPriority, type ActivityRow,
   type OwnerInvite,
 } from '../../lib/ownerApi'
 
@@ -1272,6 +1272,76 @@ function SettingsPage() {
           </ul>
         </Panel>
       </div>
+      <NoticePanel />
     </>
+  )
+}
+
+/**
+ * One notification from Metriq to everyone in a company, or in every company: in their bell and as a pop-up.
+ * For news people must get (a move to another address, planned work). Nothing is sent before the second "yes".
+ */
+function NoticePanel() {
+  const { addToast } = useToast()
+  const { data, error, setData } = useLoad<OwnerNotice>(() => ownerApi.notice())
+  const [to, setTo] = useState('')
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!data) return <div className="mt-6"><Loading error={error} /></div>
+  const company = data.companies.find((c) => c.id === to)
+  const all = to === 'all'
+  const count = all ? data.people : company?.people ?? 0
+  const who = all ? `everyone in every company (${count} ${count === 1 ? 'person' : 'people'})` : company ? `everyone in ${company.name} (${count} ${count === 1 ? 'person' : 'people'})` : ''
+  const ready = !!who && count > 0 && title.trim().length >= 3 && body.trim().length >= 3
+  async function send(e: FormEvent) {
+    e.preventDefault()
+    if (!ready || busy) return
+    if (!window.confirm(`Send this notice to ${who}?\n\n${title.trim()}\n${body.trim()}\n\nIt shows on top of every page until each person closes it, in their bell, and pops up on their computers and phones. It cannot be taken back.`)) return
+    setBusy(true)
+    try {
+      const r = await ownerApi.sendNotice({ title: title.trim(), body: body.trim(), companyId: all ? null : to })
+      setData(r); setTitle(''); setBody('')
+      addToast({ type: 'success', message: `Sent to ${r.reached} ${r.reached === 1 ? 'person' : 'people'}.` })
+    } catch (err) { addToast({ type: 'error', message: ownerErr(err) }) } finally { setBusy(false) }
+  }
+  return (
+    <div className="mt-6 grid gap-6 xl:grid-cols-2">
+      <Panel>
+        <PanelHead title="Send a notice" />
+        <form onSubmit={send} className="space-y-3.5 px-5 py-4">
+          <p className="flex items-start gap-2 text-body-sm text-ink-muted"><Megaphone size={16} className="mt-0.5 shrink-0 text-primary-ink" /><span>One notification from Metriq: a bar on top of every page until the person presses "Got it", in the bell, and as a pop-up (also for people who muted "System"). For news people must get: a move to another address, planned work.</span></p>
+          <div>
+            <label className="mb-1 block text-body-sm font-semibold text-ink" htmlFor="notice-to">Send to</label>
+            <select id="notice-to" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="">Choose who gets it…</option>
+              {data.companies.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.people} {c.people === 1 ? 'person' : 'people'})</option>)}
+              {data.companies.length > 1 && <option value="all">Every company ({data.people} people)</option>}
+            </select>
+          </div>
+          <TextField label="Title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Metriq is moving to metriqofficial.com" />
+          <div>
+            <label className="mb-1 block text-body-sm font-semibold text-ink" htmlFor="notice-body">Notice</label>
+            <textarea id="notice-body" value={body} onChange={(e) => setBody(e.target.value)} rows={4} maxLength={300} className={cn(inputCls, 'h-auto py-2')} placeholder="What changes, from when, and what people have to do." />
+            <p className="mt-1 text-right text-body-sm tabular-nums text-ink-muted">{body.length} / 300</p>
+          </div>
+          <Button type="submit" disabled={!ready || busy}>{busy ? 'Sending…' : who ? `Send to ${count} ${count === 1 ? 'person' : 'people'}` : 'Send'}</Button>
+        </form>
+      </Panel>
+      <Panel>
+        <PanelHead title="Sent before" />
+        {data.sent.length === 0 ? <p className="px-5 py-4 text-body-sm text-ink-muted">No notice has been sent yet.</p> : (
+          <ul className="divide-y divide-line">
+            {data.sent.map((n) => (
+              <li key={n.id} className="px-5 py-4">
+                <p className="text-body-md font-semibold text-ink">{n.title}</p>
+                <p className="mt-0.5 whitespace-pre-wrap break-words text-body-sm text-ink-muted">{n.body}</p>
+                <p className="mt-1 text-body-sm text-ink-muted">{fmt(n.at)} · {n.to} · {n.people} {n.people === 1 ? 'person' : 'people'}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
   )
 }

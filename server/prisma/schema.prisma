@@ -1291,6 +1291,9 @@ enum NotificationType {
   SOCIAL_REVIEWED
   SOCIAL_POST_UPDATE
   SOCIAL_COMMENT
+  // A notice from Metriq itself to a company or to everyone (the owner console, Settings): a move, planned
+  // work. Cannot be muted.
+  ANNOUNCEMENT
 }
 
 enum BreakType {
@@ -3466,6 +3469,10 @@ model PushSubscription {
   p256dh    String
   auth      String
   userAgent String?
+  /// The one of Metriq's addresses this browser registered on (lib/site.ts). A registration belongs to the address:
+  /// after a move the same browser registers again on the new address, and its registration on the old one is
+  /// forgotten then, or every pop-up would come twice. Null: registered before Dec 2026 (so on pulsetrack.online).
+  site      String?
   createdAt DateTime  @default(now())
   lastOkAt  DateTime?
 

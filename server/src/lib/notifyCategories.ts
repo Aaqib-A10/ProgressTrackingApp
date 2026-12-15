@@ -81,6 +81,8 @@ export const NOTIFY_TYPE_CATEGORY: Record<string, NotifyCategory> = {
   SYSTEM_HEALTH: 'system',
   ATTENDANCE_EDITED: 'system',
   SUPPORT_REPLY: 'system',
+  // A notice from Metriq itself to a company or to everyone (owner console). Under System, never muted (isMuted).
+  ANNOUNCEMENT: 'system',
 }
 
 /** The bell's derived items (not stored rows), by id. */
@@ -114,9 +116,12 @@ export function typesOf(category: NotifyCategory): string[] {
   return Object.keys(NOTIFY_TYPE_CATEGORY).filter((t) => NOTIFY_TYPE_CATEGORY[t] === category)
 }
 
+/** Types that get through a muted category: a notice from Metriq itself has to reach everyone. */
+export const NEVER_MUTED: readonly string[] = ['ANNOUNCEMENT']
+
 /** Is this notification type in a muted category? */
 export function isMuted(type: string, muted: readonly string[] | null | undefined): boolean {
-  return !!muted && muted.includes(categoryOf(type))
+  return !!muted && !NEVER_MUTED.includes(type) && muted.includes(categoryOf(type))
 }
 
 /** Follow-ups by lead value: most valuable first. */

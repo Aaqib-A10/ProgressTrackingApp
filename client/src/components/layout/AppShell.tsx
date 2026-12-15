@@ -23,6 +23,8 @@ import { useDock } from '../../lib/dock'
 import { startLive, stopLive } from '../../lib/live'
 import { refreshFlags } from '../../lib/flags'
 import { warmPages } from '../../lib/staleChunks'
+import { dropNotice, useNotices } from '../../lib/notices'
+import { markNotificationRead } from '../../lib/notificationsApi'
 
 // The selected date range is shared with every dashboard under the shell.
 interface RangeContextValue {
@@ -152,6 +154,7 @@ export function AppShell({ user, children }: AppShellProps) {
           <div className="flex min-w-0 flex-1 flex-col">
             {user.supportSession && <SupportBanner name={user.name} />}
             <PreviewBanner />
+            <NoticeBanner />
             <AccountBanners user={user} />
             <TopBar user={user} range={range} custom={custom} onRangeChange={setRange} onApplyCustom={setCustom} onMenu={toggleSidebar} />
             {/* Phones: room at the bottom for the tab bar (and the home indicator under it). */}
@@ -186,6 +189,25 @@ function PreviewBanner() {
       <span>Previewing <b>{p.departmentName}</b> as a {p.role === 'TEAM_LEAD' ? 'Team Lead' : 'Member'}: this is the menu they get.</span>
       <button type="button" onClick={() => { const id = p.departmentId; endPreview(); navigate(`/app/admin/company/departments/${id}`) }} className="rounded-btn bg-white/15 px-2.5 py-0.5 font-semibold hover:bg-white/25">Back to the studio</button>
       <button type="button" onClick={() => endPreview()} className="rounded-btn bg-white/15 px-2.5 py-0.5 font-semibold hover:bg-white/25">End preview</button>
+    </div>
+  )
+}
+
+/**
+ * A notice from Metriq itself (sent from the owner console to this company or to everyone): on top of every page
+ * until the person presses "Got it". The same notice is in the bell.
+ */
+function NoticeBanner() {
+  const notices = useNotices()
+  if (!notices.length) return null
+  return (
+    <div role="status" aria-live="polite" className="divide-y divide-white/20 bg-primary text-primary-on">
+      {notices.map((n) => (
+        <div key={n.id} className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-center text-body-sm">
+          <span className="min-w-0 break-words"><b>{n.title}</b> {n.body}</span>
+          <button type="button" onClick={() => { dropNotice(n.id); markNotificationRead(n.id).catch(() => undefined) }} className="shrink-0 rounded-btn bg-white/15 px-2.5 py-0.5 font-semibold hover:bg-white/25">Got it</button>
+        </div>
+      ))}
     </div>
   )
 }

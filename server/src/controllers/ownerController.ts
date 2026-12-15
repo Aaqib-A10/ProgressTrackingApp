@@ -587,6 +587,69 @@ export async function ownerSettings(_req: OwnerRequest, res: Response): Promise<
   })
 }
 
+// ------------------------------------------------------------------ a notice from Metriq
+
+const noticeSchema = z.object({
+  title: z.string().trim().min(3, 'Give the notice a title (3 letters or more)').max(120, 'The title is too long (120 letters at most)'),
+  body: z.string().trim().min(3, 'Write the notice (3 letters or more)').max(300, 'The notice is too long (300 letters at most)'),
+  // One company, or nothing for every company.
+  companyId: z.string().trim().min(1).max(60).nullish(),
+})
+/** Everyone who can sign in: active people of companies that are not suspended. */
+const NOTICE_PEOPLE = { isActive: true, status: 'ACTIVE', company: { status: { not: 'SUSPENDED' } } } satisfies Prisma.UserWhereInput
+const NOTICE_AGAIN_MS = 2 * 60_000
+
+async function noticeInfo() {
+  const [people, sent] = await Promise.all([
+    prisma.user.findMany({ where: NOTICE_PEOPLE, select: { companyId: true } }),
+    prisma.ownerAuditLog.findMany({ where: { action: 'NOTICE_SENT' }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, createdAt: true, target: true, detail: true } }),
+  ])
+  const count = new Map<string, number>()
+  for (const p of people) count.set(p.companyId, (count.get(p.companyId) ?? 0) + 1)
+  const names = await prisma.company.findMany({ where: { id: { in: [...count.keys()] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } })
+  return {
+    people: people.length,
+    // The companies a notice can go to, with how many people each has.
+    companies: names.map((c) => ({ id: c.id, name: c.name, people: count.get(c.id) ?? 0 })),
+    sent: sent.map((s) => {
+      const d = (s.detail ?? {}) as { body?: string; people?: number; to?: string }
+      return { id: s.id, at: s.createdAt.toISOString(), title: s.target ?? '', body: d.body ?? '', people: d.people ?? 0, to: d.to ?? 'Every company' }
+    }),
+  }
+}
+
+/** GET /api/owner/notice — who a notice can go to (companies and how many people), and the last five sent. */
+export async function ownerNoticeInfo(_req: OwnerRequest, res: Response): Promise<void> {
+  res.json(await noticeInfo())
+}
+
+/**
+ * POST /api/owner/notice { title, body, companyId? } — one notification from Metriq to every person who can sign
+ * in, of one company or of every company: in the bell, and as a pop-up on their computers and phones (also for
+ * someone who muted "System", and for someone who has Metriq open). For news people must get: a move to another
+ * address, planned work.
+ */
+export async function ownerSendNotice(req: OwnerRequest, res: Response): Promise<void> {
+  const p = noticeSchema.safeParse(req.body)
+  if (!p.success) { res.status(400).json({ error: p.error.issues[0]?.message ?? 'Check the notice' }); return }
+  const companyId = p.data.companyId || null
+  const company = companyId ? await prisma.company.findUnique({ where: { id: companyId }, select: { id: true, name: true } }) : null
+  if (companyId && !company) { res.status(404).json({ error: 'That company is not there any more. Nothing was sent.' }); return }
+  // The button pressed twice, or two windows: the same notice goes out once.
+  const just = await prisma.ownerAuditLog.findFirst({ where: { action: 'NOTICE_SENT', target: p.data.title, companyId, createdAt: { gte: new Date(Date.now() - NOTICE_AGAIN_MS) } }, select: { id: true } })
+  if (just) { res.status(409).json({ error: 'This notice was sent a moment ago. It was not sent again.' }); return }
+  const people = await prisma.user.findMany({ where: { ...NOTICE_PEOPLE, ...(company ? { companyId: company.id } : {}) }, select: { id: true, companyId: true } })
+  if (!people.length) { res.status(409).json({ error: company ? `Nobody in ${company.name} can sign in, so there is nobody to send it to.` : 'There is nobody to send it to.' }); return }
+  // Written down first: it is what stops a second press while the notifications are being made.
+  await audit(req, req.owner!.id, 'NOTICE_SENT', { ...(company ? { companyId: company.id } : {}), target: p.data.title, detail: { body: p.data.body, people: people.length, to: company ? company.name : 'Every company' } })
+  for (let i = 0; i < people.length; i += 500) {
+    await prisma.notification.createMany({
+      data: people.slice(i, i + 500).map((u) => ({ userId: u.id, companyId: u.companyId, type: 'ANNOUNCEMENT' as const, title: p.data.title, body: p.data.body, link: '/app/notifications' })),
+    })
+  }
+  res.json({ ...(await noticeInfo()), reached: people.length })
+}
+
 /** PUT /api/owner/settings/seller { name, address, taxId, email } — printed on every invoice. */
 export async function ownerSaveSeller(req: OwnerRequest, res: Response): Promise<void> {
   const p = sellerSchema.safeParse(req.body)

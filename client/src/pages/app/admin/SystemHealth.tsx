@@ -599,7 +599,7 @@ function ServerTab({ s }: { s: HealthSummary }) {
             </div>
           ) : (
             <div className="space-y-2 text-body-sm text-ink-muted">
-              <p>Not set up yet. It runs on the office server and checks pulsetrack.online every minute, so you hear about it even if the whole app is down.</p>
+              <p>Not set up yet. It runs on the office server and checks {window.location.host} every minute, so you hear about it even if the whole app is down.</p>
               <p>The steps are at the top of <span className="font-mono text-ink">scripts/uptime-check.sh</span>.</p>
             </div>
           )}

@@ -4,6 +4,7 @@ import { inAudit } from './health/auditContext'
 import { sendNativePush } from './nativePush'
 import { whatsappNotify } from './whatsapp'
 import { isMuted } from './notifyCategories'
+import { knownSites, mainSite } from './site'
 
 /**
  * Pop-up notifications that reach people even when PulseTrack is closed (Web Push):
@@ -87,10 +88,14 @@ export async function sendPush(userIds: string[], payload: PushPayload, opts: { 
 
 async function sendWebPush(ids: string[], payload: PushPayload, opts: { ttl?: number; urgency?: 'normal' | 'high' }): Promise<number> {
   try {
-    const subs = await prisma.pushSubscription.findMany({ where: { userId: { in: ids } } })
+    // A browser's registration belongs to the address it was made on (lib/site.ts). One made on an address Metriq
+    // no longer has (after a move, once the old address is switched off) would show a pop-up that opens nothing:
+    // it is left out. It is not deleted here, so going back to that address brings its pop-ups back.
+    const known = new Set(knownSites())
+    const subs = (await prisma.pushSubscription.findMany({ where: { userId: { in: ids } } })).filter((s) => !s.site || known.has(s.site))
     if (!subs.length) return 0
     const k = await vapidKeys()
-    const subject = (process.env.APP_URL || '').startsWith('https://') ? process.env.APP_URL! : 'mailto:admin@pulsetrack.online'
+    const subject = (process.env.APP_URL || '').startsWith('https://') ? process.env.APP_URL! : 'mailto:admin@metriqofficial.com'
     const body = JSON.stringify(payload)
     let sent = 0
     await Promise.all(subs.map(async (s) => {
@@ -206,7 +211,15 @@ onNotificationSaved((rows: NotificationRow[]) => {
     for (const row of unique) {
       if (isMuted(row.type, muted.get(row.userId))) continue
       const tag = `n-${row.entityType ?? row.type}-${row.entityId ?? row.title}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)
-      void sendPush([row.userId], { kind: 'alert', type: row.type, title: row.title.slice(0, 120), body: row.body.slice(0, 200), tag, url: row.link || '/app/notifications', nid: row.id }, { evenIfActive: row.type === 'SYSTEM_HEALTH' }).catch(() => undefined)
+      void sendPush([row.userId], { kind: 'alert', type: row.type, title: row.title.slice(0, 120), body: row.body.slice(0, 200), tag, url: row.link || '/app/notifications', nid: row.id }, { evenIfActive: row.type === 'SYSTEM_HEALTH' || row.type === 'ANNOUNCEMENT' }).catch(() => undefined)
     }
   })().catch(() => undefined)
 })
+
+/**
+ * Registrations made before each one recorded its address (Dec 2026) were all made on the address Metriq had then.
+ * Run once when the server starts: after that none is without an address, so a later move knows which are old.
+ */
+export async function fillPushSites(): Promise<number> {
+  return (await prisma.pushSubscription.updateMany({ where: { site: null }, data: { site: mainSite() } })).count
+}

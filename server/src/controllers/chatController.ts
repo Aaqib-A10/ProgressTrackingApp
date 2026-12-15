@@ -215,7 +215,7 @@ export async function createConversation(req: AuthedRequest, res: Response): Pro
     // "Message yourself" (notes, links and files to keep, like WhatsApp): a direct chat with only me in it.
     const self = body.userId === me.id
     const other = self ? { id: me.id } : await prisma.user.findFirst({ where: { id: body.userId, isActive: true, status: 'ACTIVE' }, select: { id: true } })
-    if (!other) throw new HttpError(422, 'That person is not an active PulseTrack user')
+    if (!other) throw new HttpError(422, 'That person is not an active Metriq user')
     const directKey = self ? selfKey(me.id) : [me.id, other.id].sort().join(':')
     const existing = await prisma.chatConversation.findUnique({ where: { directKey } })
     if (existing) {
@@ -933,7 +933,7 @@ export async function inviteToCall(req: AuthedRequest, res: Response): Promise<v
   if (!call.participants.has(me.id)) throw new HttpError(409, 'Join the call first')
   const { userIds } = parse(inviteSchema, req.body)
   const users = await prisma.user.findMany({ where: { id: { in: userIds.filter((id) => id !== me.id) }, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true } })
-  if (!users.length) throw new HttpError(422, 'Pick people who use PulseTrack')
+  if (!users.length) throw new HttpError(422, 'Pick people who use Metriq')
   const conv = await prisma.chatConversation.findUniqueOrThrow({ where: { id: call.conversationId }, select: { type: true } })
   const members = new Set((await prisma.chatMember.findMany({ where: { conversationId: call.conversationId }, select: { userId: true } })).map((x) => x.userId))
   const myName = await displayName(me.id)

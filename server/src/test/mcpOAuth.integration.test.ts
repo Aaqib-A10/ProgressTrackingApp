@@ -283,3 +283,61 @@ describe('An app that names its own address as its id (client ID metadata docume
     }
   })
 })
+
+// 15 Dec 2026: Metriq moves from pulsetrack.online to metriqofficial.com. Apps that connected on the old address
+// must go on working without anyone signing in again (APP_URL_FORMER, lib/site.ts).
+describe('An address Metriq had before (after a move)', () => {
+  const OLD = 'https://old.example.test'
+  const withFormer = async <T>(run: () => Promise<T>): Promise<T> => {
+    process.env.APP_URL_FORMER = `${OLD}/, not-an-address, ${OLD}`
+    try { return await run() } finally { delete process.env.APP_URL_FORMER }
+  }
+  const askOn = (clientId: string, resource: string) => { const { verifier, challenge } = pkce(); return { verifier, ask: { response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, state: 's1', code_challenge: challenge, code_challenge_method: 'S256', scope: 'metriq', resource } } }
+
+  it('says who it is by the address it was asked on, and only for its own addresses', async () => {
+    await withFormer(async () => {
+      const prm = (await request(app).get('/.well-known/oauth-protected-resource/api/mcp').set('Host', 'old.example.test').expect(200)).body
+      expect(prm).toMatchObject({ resource: `${OLD}/api/mcp`, authorization_servers: [OLD] })
+      const md = (await request(app).get('/.well-known/oauth-authorization-server').set('Host', 'OLD.example.test').expect(200)).body
+      expect(md).toMatchObject({ issuer: OLD, authorization_endpoint: `${OLD}/app/oauth/authorize`, token_endpoint: `${OLD}/api/oauth/token`, registration_endpoint: `${OLD}/api/oauth/register` })
+      const no = await mcp(null).set('Host', 'old.example.test').expect(401)
+      expect(no.headers['www-authenticate']).toContain(`resource_metadata="${OLD}/.well-known/oauth-protected-resource/api/mcp"`)
+      // A name that is not Metriq's is answered as the main address: the Host header never puts a new name into an answer.
+      const other = (await request(app).get('/.well-known/oauth-protected-resource').set('Host', 'evil.example').expect(200)).body
+      expect(other).toMatchObject({ resource: 'http://localhost:5173/api/mcp', authorization_servers: ['http://localhost:5173'] })
+    })
+    // Without the setting the old name is nobody.
+    const off = (await request(app).get('/.well-known/oauth-protected-resource').set('Host', 'old.example.test').expect(200)).body
+    expect(off.resource).toBe('http://localhost:5173/api/mcp')
+  })
+
+  it('an app connected on the old address keeps working, signs in again as the old address, and is refused without the setting', async () => {
+    const c = await registerApp()
+    const t = await withFormer(async () => {
+      const { verifier, ask } = askOn(c.client_id, `${OLD}/api/mcp`)
+      const r = await request(app).post('/api/oauth/authorize').set(...auth(w.itadMember)).send({ ...ask, allow: true }).expect(200)
+      const back = new URL(r.body.redirect)
+      expect(back.searchParams.get('iss')).toBe(OLD)
+      const tok = await request(app).post('/api/oauth/token').type('form').send(form({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, code_verifier: verifier, client_id: c.client_id, redirect_uri: REDIRECT, resource: `${OLD}/api/mcp` })).expect(200)
+      const grant = await prisma.oAuthGrant.findFirstOrThrow({ where: { userId: w.itadMember.id, client: { clientId: c.client_id } } })
+      expect(grant.resource).toBe(`${OLD}/api/mcp`)
+      await mcp(tok.body.access_token).expect(200)
+      // The token is swapped on the old address too.
+      const again = await request(app).post('/api/oauth/token').type('form').send(form({ grant_type: 'refresh_token', refresh_token: tok.body.refresh_token, client_id: c.client_id })).expect(200)
+      await mcp(again.body.access_token).expect(200)
+      // A sign-in for the main address still names the main address.
+      const main = askOn(c.client_id, 'http://localhost:5173/api/mcp')
+      const m = await request(app).post('/api/oauth/authorize').set(...auth(w.itadMember)).send({ ...main.ask, allow: true }).expect(200)
+      expect(new URL(m.body.redirect).searchParams.get('iss')).toBe('http://localhost:5173')
+      // Any other address is refused, and the refusal names the main address.
+      const evil = askOn(c.client_id, 'https://evil.example/api/mcp')
+      const e = await request(app).post('/api/oauth/authorize').set(...auth(w.itadMember)).send({ ...evil.ask, allow: true }).expect(200)
+      expect(new URL(e.body.redirect).searchParams.get('error')).toBe('invalid_target')
+      expect(new URL(e.body.redirect).searchParams.get('iss')).toBe('http://localhost:5173')
+      return again.body.access_token as string
+    })
+    // The address is no longer one of Metriq's: the connection made on it stops.
+    await mcp(t).expect(401)
+    await withFormer(async () => { await mcp(t).expect(200) })
+  })
+})
