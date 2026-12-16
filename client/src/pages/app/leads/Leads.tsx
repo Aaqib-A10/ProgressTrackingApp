@@ -92,7 +92,7 @@ export default function Leads() {
   if (!businesses.length) {
     return (
       <div className="mx-auto max-w-xl py-16">
-        <EmptyState icon={<Inbox />} title="No leads for you yet" hint={meta?.me.admin ? 'Add a business under Lead Settings, then its people.' : 'Ask your manager to add you to a business under Lead Settings.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} />
+        <EmptyState guide icon={<Inbox />} title="No leads for you yet" hint={meta?.me.admin ? 'Add a business under Lead Settings, then its people.' : 'Ask your manager to add you to a business under Lead Settings.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} />
       </div>
     )
   }

@@ -91,7 +91,7 @@ export default function SocialEngagement() {
           {!data.canRead ? (
             <Card><EmptyState icon={<MessagesSquare />} title="Connecting accounts is switched off" hint="Comments are read from accounts that are connected to Metriq. An administrator can switch connecting on for the company." /></Card>
           ) : !linked.length ? (
-            <Card><EmptyState icon={<MessagesSquare />} title={readable.length ? 'No Facebook Page or Instagram account is connected yet' : 'No account whose comments can be read yet'}
+            <Card><EmptyState guide icon={<MessagesSquare />} title={readable.length ? 'No Facebook Page or Instagram account is connected yet' : 'No account whose comments can be read yet'}
               hint={<>Metriq reads the comments of connected Facebook Pages and Instagram accounts. Add and connect them on the <Link to={`/app/social/accounts${slug ? `?project=${encodeURIComponent(slug)}` : ''}`} className="font-medium text-primary-ink hover:underline">Social Accounts</Link> screen.{others.length > 0 && ` The comments of ${others.join(', ')} cannot be read by Metriq yet.`}</>} /></Card>
           ) : (
             <>

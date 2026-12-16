@@ -126,7 +126,7 @@ export function NoProject({ picked }: { picked: Picked }) {
   if (picked.failed) return <Card><EmptyState icon={<FolderKanban />} title="This could not be read" hint="Metriq got no answer. Check the connection, then try again." action={<Button variant="secondary" onClick={picked.retry}>Try again</Button>} /></Card>
   if (!picked.projects) return <div className="space-y-3"><div className="skeleton h-24 w-full" /><div className="skeleton h-64 w-full" /></div>
   if (picked.projects.length) return null
-  return <Card><EmptyState icon={<FolderKanban />} title="No social project yet" hint="Everything here belongs to a social project: its accounts, posts, files and posting times." action={<Link to="/app/social" className="text-body-md font-medium text-primary-ink hover:underline">Open Social Projects</Link>} /></Card>
+  return <Card><EmptyState guide icon={<FolderKanban />} title="No social project yet" hint="Everything here belongs to a social project: its accounts, posts, files and posting times." action={<Link to="/app/social" className="text-body-md font-medium text-primary-ink hover:underline">Open Social Projects</Link>} /></Card>
 }
 
 /** "Create post": in the picked project, or in one picked from a short list. The new post opens when it is made. */

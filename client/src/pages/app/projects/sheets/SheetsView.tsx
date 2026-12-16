@@ -104,7 +104,7 @@ export function SheetsView({ projectKey }: { projectKey: string }) {
 
       {data.sheets.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong bg-card">
-          <EmptyState
+          <EmptyState guide
             icon={<Table2 />} title="No sheets yet"
             hint={canAdd ? 'A sheet is a spreadsheet inside this project: backlinks, keywords, content plans, anything in rows and columns. Start an empty one, or bring in an Excel file, a CSV file or a Google Sheet.' : 'Sheets appear here when the team adds them.'}
             action={canAdd ? <div className="flex flex-wrap justify-center gap-2"><Button size="sm" leadingIcon={<Plus size={16} />} onClick={() => setCreating(true)}>New sheet</Button><Button size="sm" variant="secondary" leadingIcon={<FileUp size={15} />} onClick={() => fileInput.current?.click()}>Bring in a file</Button></div> : undefined}

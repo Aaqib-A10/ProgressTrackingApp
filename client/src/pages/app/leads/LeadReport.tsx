@@ -39,7 +39,7 @@ export default function LeadReport() {
   }, [biz, date, canManage, addToast])
   useEffect(() => { load() }, [load])
 
-  if (!cmrBiz.length) return <div className="mx-auto max-w-xl py-16"><EmptyState icon={<ClipboardPen />} title="No CMR business yet" hint="The daily report belongs to a CMR-kind business. Make one under Lead Settings." /></div>
+  if (!cmrBiz.length) return <div className="mx-auto max-w-xl py-16"><EmptyState guide icon={<ClipboardPen />} title="No CMR business yet" hint="The daily report belongs to a CMR-kind business. Make one under Lead Settings." /></div>
 
   const submit = async () => {
     if (!biz) return

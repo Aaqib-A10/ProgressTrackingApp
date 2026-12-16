@@ -1,0 +1,445 @@
+import { CalendarDays, KanbanSquare, MessagesSquare, ScrollText } from 'lucide-react'
+import type { Guide } from './types'
+
+/** The guides of the shared work tools: projects, what a project holds besides tasks, chat and calls, the calendar. */
+export const GUIDES_WORK: Guide[] = [
+  {
+    id: `projects`,
+    title: `Projects`,
+    icon: KanbanSquare,
+    tone: `indigo`,
+    paths: [`/app/projects`, `/app/projects/dashboard`],
+    summary: `Boards where a team plans its work as tasks, moves them from column to column and logs time.`,
+    what: `A project is a shared board for one piece of work, with its own people, columns and tasks. Each task says who does it, by when and how important it is, and it carries its own checklist, files and comments. It takes the place of task lists kept in chats and spreadsheets. Only the people who are in a project, and Super Admins, can see it.`,
+    who: `Everyone can be in projects. A Super Admin or a Team Lead makes a project, and its Project admins run it. A Member adds and moves tasks. A Viewer reads the board and cannot add or move tasks.`,
+    setup: {
+      title: `Make a project and put people in it`,
+      who: `Super Admins and Team Leads`,
+      text: `A project needs a name, a short key and its people. You become a Project admin of the project you make.`,
+      steps: [
+        `Open Projects and press "New project".`,
+        `Type the "Project name". The "Key" is filled in for you. Task codes use it, and it cannot change once tasks exist.`,
+        `Tick the people who should be in it and pick a role for each: Project admin, Member or Viewer.`,
+        `Press "Create project". The board of the new project opens.`,
+      ],
+      to: `/app/projects`,
+    },
+    sections: [
+      {
+        title: `See who is in a project and add people`,
+        text: `The row of pictures at the top of the board shows who is in the project. Anyone in the project can add people, but nobody can give a higher role than their own. In an archived project only Project admins can add people.`,
+        steps: [
+          `Click the row of pictures. A window lists every person with their email address and role, the Project admins first.`,
+          `Press "Add people" to put someone in. A Member can add Members and Viewers. A Viewer can add Viewers only.`,
+          `A Project admin presses "Manage members" to change a role or to take someone out. Taking someone out also unassigns them from the tasks of the project.`,
+        ],
+        to: `/app/projects`,
+      },
+      {
+        title: `Read the board`,
+        text: `Each column is a step of the work and each card is a task. The tabs at the top show the same tasks in other ways.`,
+        steps: [
+          `Open a project from Projects. "Board" shows the columns.`,
+          `Use "List" for one long list, "Reviews" for the reviews people gave, and "Completed" for every finished task.`,
+          `Narrow the board with the filters above it, or tick "Only my tasks".`,
+          `A card with a red border is overdue.`,
+        ],
+        to: `/app/projects`,
+      },
+      {
+        title: `Add a task`,
+        who: `Project admins and Members`,
+        text: `A task says what must be done, who does it and by when.`,
+        steps: [
+          `Press "Add task" at the top of the board or under a column. You can also press the C key.`,
+          `Fill in the "Title", then "Assign to", the "Start date", the "End date" and the "Priority".`,
+          `Add a checklist and files if you need them. A file can be up to 25 MB.`,
+          `Press "Create task", or "Create and add another" to keep the window open for the next one.`,
+        ],
+      },
+      {
+        title: `Move a task and keep it up to date`,
+        text: `Moving a card tells everyone how far the work is. Moving it into a column of the Done type completes the task and stops its overdue alerts.`,
+        steps: [
+          `Drag the card to another column, or open it and change "Status".`,
+          `Click a card to open the task window. The work is on the left: "Description", "Checklist", "Attachments", reviews and "Comments".`,
+          `The details are on the right: "Assigned to", the dates, "Priority" and "Labels". Each change is saved at once. A Member can change them only on a task they made or are assigned to. A Project admin can change them on every task.`,
+          `Press "Add file" to attach a file, and write a comment at the bottom to ask or answer a question.`,
+          `Press "Copy link" at the top of the window to send the task to someone, or "Share to chat" to post it in a chat.`,
+          `Press "Watch" to follow a task that is not yours.`,
+        ],
+      },
+      {
+        title: `Ask for more time on a task`,
+        text: `Only the person who made a task or a Project admin can move its end date. If the task is assigned to you, you ask for more time.`,
+        steps: [
+          `Open the task and press "Request extension". The button shows only when the task is assigned to you, has an end date and is not done.`,
+          `Pick the new due date and write the reason, then press "Send request".`,
+          `The person who assigned the task or a Project admin approves or rejects it.`,
+        ],
+      },
+      {
+        title: `Track time on a task`,
+        text: `Time tracking shows how long the work was planned to take, how much time people logged and how much is left. Time is typed like 2w 4d 6h 45m: w is weeks, d is days, h is hours and m is minutes. A day is 8 working hours and a week is 5 days. A number alone counts as hours. A Project admin can set the estimate and log time on every task. A Member can do it only on a task they made or are assigned to. Everyone else in the project reads the work log.`,
+        steps: [
+          `Open the task and type the plan into "Original estimate", for example 2d 4h.`,
+          `Click the bar beside "Time tracking". When you point at it, it says "Log time".`,
+          `Fill in "Time spent" and "Date started", say what you did in "Work description", and press "Save".`,
+          `Leave "Time remaining" empty and it goes down by the time you log.`,
+          `Or press "Start timer" and let it count while you work. Press "Stop my timer" when you finish.`,
+          `Read the "Work log" in the same window. It lists every entry with who logged it.`,
+        ],
+      },
+      {
+        title: `Change the columns, labels and alerts`,
+        who: `Project admins`,
+        text: `Settings is where a Project admin shapes the project.`,
+        steps: [
+          `Open the project and press "Settings".`,
+          `"General" holds the name, the description, the picture and the colour.`,
+          `"Members" changes a role or takes someone out.`,
+          `"Columns" renames the columns, sets their type and order, and adds a new one with "Add column".`,
+          `"Labels" makes the tags that tasks can carry. "Alerts" sets the reminders before a due time and how often an overdue alert repeats.`,
+        ],
+      },
+      {
+        title: `Watch the health of your projects`,
+        who: `Project admins and Super Admins`,
+        text: `The Projects Dashboard adds up the projects you run, so you see late work early. If you run no project, the page is called "My progress" and shows your own work.`,
+        steps: [
+          `Open "Projects Dashboard" in the menu.`,
+          `"Task health" shows "Open tasks", "Overdue now" and the "On time rate" for the dates you pick.`,
+          `Look at "By person" and "By project" to see where the work piles up. "CSV" downloads a table.`,
+          `Switch to "Progress" to see what got done in a period.`,
+        ],
+        to: `/app/projects/dashboard`,
+      },
+      {
+        title: `Archive or delete a project`,
+        who: `A Super Admin archives. A Super Admin, or the person who made the project while they are a Project admin of it, deletes.`,
+        text: `Archiving hides a project from everyone's list and stops its deadline alerts. Nothing is deleted and it can be restored. Deleting removes the project with its tasks, pages, files, sheets and chat for good.`,
+        steps: [
+          `Open "Settings", stay on "General" and go down to "Danger zone".`,
+          `Press "Archive project". To bring it back, a Super Admin opens it under "Archived" on the Projects page, opens "Settings" and presses "Restore project" in "Danger zone".`,
+          `To remove a project for good, press "Delete project", type the name of the project and press "Delete for good".`,
+        ],
+      },
+    ],
+    tips: [
+      `The board reads new changes every few seconds, so you see what your teammates move without loading the page again.`,
+      `Finished tasks leave the board after a while to keep it short. They are never deleted: open "Completed".`,
+      `Only the person who made a task can delete it, with "Delete task" at the top of the task window.`,
+      `A time entry can be changed or removed by the person who logged it or by a Project admin.`,
+      `Under "General", the card "Way of working" can turn on task types, story points, subtasks and sprints for one project, if your company has that part switched on. The task window then shows "Subtasks" and the project gets a "Backlog" tab.`,
+    ],
+    faq: [
+      { q: `Why can I not see a project that a colleague talks about?`, a: `Only the people in a project, and Super Admins, see it. Ask someone who is in it to add you.` },
+      { q: `Why can I not change the end date of my task?`, a: `Only the person who made the task or a Project admin can. Press "Request extension" and they decide.` },
+      { q: `My time entry was refused. Why?`, a: `It must match the format, like 1h 30m. Anything else gets the message "Check your entry matches the time format". One entry can be at most a working year.` },
+      { q: `Can a deleted project be brought back?`, a: `No. If you may need it again, archive it. An archived project keeps everything.` },
+    ],
+  },
+  {
+    id: `project-content`,
+    title: `Project pages, sheets and files`,
+    icon: ScrollText,
+    tone: `emerald`,
+    paths: [`/app/projects`],
+    summary: `Write pages, keep spreadsheets and store files inside a project, with approval built in.`,
+    what: `A project has three tabs besides its board. "Content" holds the pages the team writes and shows where each one stands, from draft to approved to live. "Sheets" holds full spreadsheets, and "Files" holds folders, uploads and links. They take the place of loose documents, spreadsheets of links and files sent around in chats.`,
+    who: `Everyone in the project can open them, and what you may change follows your role in the project. A page is approved by the person it was sent to or by a Project admin. Each tab shows only when your company has that part switched on.`,
+    sections: [
+      {
+        title: `Write a page`,
+        text: `A page is a document written inside Metriq. Pages are grouped in sections, such as Home page, Services or Blogs.`,
+        steps: [
+          `Open the project and the "Content" tab.`,
+          `Press "New page", type the "Name of the page", pick a "Section" and press "Create and write".`,
+          `Write in the editor. The toolbar has text styles, lists, tables, pictures and links, and your work is saved by itself.`,
+          `Press "Sections" to make or rename the sections. Drag a page to change the order.`,
+          `Press "Import" to bring in pages from Google Sheets, Google Docs or Word.`,
+        ],
+        to: `/app/projects`,
+      },
+      {
+        title: `Send a page for approval`,
+        text: `When the text is ready, you choose who should approve it. Only that person is told, and the page becomes a task in their "My Tasks".`,
+        steps: [
+          `In the "Content" tab, find the page. Its "Next step" column shows what you can do now.`,
+          `Press "Send for approval".`,
+          `Under "Send to", pick the person. Add a note if you want, and send it.`,
+          `The status of the page now says who it is waiting for.`,
+        ],
+      },
+      {
+        title: `Approve a page or send it back`,
+        who: `The person the page was sent to, and Project admins`,
+        text: `You read the text and say yes, or say what must change.`,
+        steps: [
+          `Open the page from your task or from the "Content" tab and read it.`,
+          `Press "Approve" if it is right. The people who wrote it are told.`,
+          `Press "Ask for changes" if it is not, and write what should change. The page goes back to the writers with your note.`,
+          `Once the approved text is on the website, a Project admin or the person the page was handed to presses "Mark as live". The writers and the person who approved it are told.`,
+        ],
+      },
+      {
+        title: `Hand a page to the person who builds it`,
+        text: `Handing over says who the page is with now. It becomes a task for that person, on the board and in their "My Tasks".`,
+        steps: [
+          `In the "Content" tab, find the page and click in its "Handed to" column.`,
+          `Pick a person of the project.`,
+          `Add a note if you want and press "Hand over".`,
+        ],
+      },
+      {
+        title: `See how much was written in a period`,
+        text: `Above the list, a summary counts the work of the period picked at the top of the page. A Project admin sees everyone, person by person. Everyone else sees their own work.`,
+        steps: [
+          `Pick the period at the top of the page.`,
+          `Read the six numbers: "Words written", "Pages started", "Sent for approval", "Approved", "Sent back" and "Published".`,
+          `Click a number to list the pages behind it, with who wrote each, who sent it and to whom.`,
+          `Click a page in that list to open it.`,
+        ],
+      },
+      {
+        title: `Link to a page or a sheet`,
+        text: `A link is the plain address of a page or sheet. Whoever follows it sees the page only if they are in the project or it was shared with them.`,
+        steps: [
+          `Press "Copy link" on a page, on a sheet, or in the three-dot menu of a row in the lists. Paste it into a task, a chat, a page or a sheet.`,
+          `In a sheet, click a cell and press "Link to a page". Tick a page or another sheet of the project and press "Add the link". The cell shows its name as a link.`,
+          `In a page, press "Link" in the toolbar and pick a page or sheet of the project in place of a web address.`,
+        ],
+      },
+      {
+        title: `Work in a sheet`,
+        text: `A sheet is a full spreadsheet with formulas, formats and several tabs. One person writes at a time, so two people never overwrite each other.`,
+        steps: [
+          `Open the "Sheets" tab and press "New sheet". Give it a name and press "Make the sheet".`,
+          `Or press "Bring in" and choose "An Excel or CSV file" or "A Google Sheet by its link". A Google Sheet must first be shared with anyone who has the link.`,
+          `If someone else is writing in the sheet, you read it. Press "Take over" to write in their place.`,
+          `Press "Versions" to see earlier states of the sheet. Open one and press "Put this version back" to return to it.`,
+          `Press "Excel" to download the sheet as an Excel file.`,
+        ],
+      },
+      {
+        title: `Bring back a deleted sheet or page`,
+        text: `Deleted sheets and pages wait in a Trash for 30 days before they are gone for good.`,
+        steps: [
+          `A deleted sheet goes to "Trash" in the "Sheets" tab. Open it and press "Put back".`,
+          `A deleted page goes to the Trash of the "Files" tab, and comes back with all its versions.`,
+        ],
+      },
+      {
+        title: `Keep files and links in the project`,
+        text: `The "Files" tab is the shared drive of the project: folders, uploaded files and links to things that live elsewhere.`,
+        steps: [
+          `Open the "Files" tab.`,
+          `Press "New folder" to make a folder, "Upload" to add files, or "Add link" to save a web address.`,
+          `Use "Share with colleagues" on a file or folder to share it with chosen people. What was shared with you is under "Shared with me" on the Projects page.`,
+          `A folder with a lock is open only to its maker, the Project admins and the people it was opened to. Others do not see it or what is inside.`,
+        ],
+      },
+    ],
+    tips: [
+      `Pages and sheets are saved by themselves while you work. The top of the page says "Saved".`,
+      `If the text of a page changes after it was approved, the page is marked "Changed since approval" until the changes are approved too.`,
+      `A link keeps the name it was given. Renaming the page later does not change the words of the link.`,
+      `A sheet brought in from Google is a copy. Later changes do not travel between Google and Metriq.`,
+      `The three-dot menu of a page has "Download for Word" and "Print or save as PDF".`,
+    ],
+    faq: [
+      { q: `Who can approve my page?`, a: `The person you sent it to, or a Project admin.` },
+      { q: `I cannot write in a sheet. Why?`, a: `Someone else is writing in it, or you may only read in this project. If someone else is writing, press "Take over".` },
+      { q: `Why do I not see the Content or Sheets tab?`, a: `Each of these tabs is a part of Metriq that is switched on for a company. If a tab is missing, your company does not have that part on.` },
+      { q: `Can a colleague outside the project open my link?`, a: `Only if it was shared with them. A file or folder is shared with "Share with colleagues". A sheet opens only for people in the project.` },
+    ],
+  },
+  {
+    id: `chat`,
+    title: `Chat, calls and meetings`,
+    icon: MessagesSquare,
+    tone: `sky`,
+    paths: [`/app/chat`],
+    summary: `Message one person, a group or a whole project, and start voice and video calls from there.`,
+    what: `Chat keeps the talk about work next to the work. You can write to one person, make a group, or use the channel that every project gets by itself. From a chat you can send files, start a voice or video call, and read the notes of a meeting afterwards. It takes the place of outside chat and meeting apps for talk inside the company.`,
+    who: `Everyone. You see the chats you are in and the channels of your projects.`,
+    sections: [
+      {
+        title: `Find your way around`,
+        text: `The list on the left has three tabs, so a direct message never hides behind project channels.`,
+        steps: [
+          `"Chats" holds direct messages and groups. "Projects" holds the project channels. "Unread" holds every chat with something new.`,
+          `Type in "Find a chat" to search all three by name.`,
+          `Press the magnifier, "Search messages", to search the words of all your messages.`,
+        ],
+        to: `/app/chat`,
+      },
+      {
+        title: `Message a person or start a group`,
+        text: `One person makes a direct message. Several people make a group.`,
+        steps: [
+          `Press the plus button, "New message".`,
+          `Use "Search people" and tick one person for a direct message, or several for a group.`,
+          `For a group you can type a name in "Group name (optional)".`,
+          `Press "Open chat" or "Create group".`,
+          `Pick "Message yourself" to keep notes, links and files that only you see.`,
+        ],
+        to: `/app/chat`,
+      },
+      {
+        title: `Write, answer and send files`,
+        text: `A chat takes words, files and reactions.`,
+        steps: [
+          `Type your message at the bottom and press Enter.`,
+          `Press the paperclip, "Attach a file", or drop files onto the chat.`,
+          `Point at a message for "Reply" and "React". On your own message you also have "Edit".`,
+          `Press "Emoji" to add one to your message.`,
+        ],
+      },
+      {
+        title: `Talk in a project channel`,
+        text: `A channel is made with each project, so talk about a project stays with it.`,
+        steps: [
+          `Open the project and press "Chat" at the top of the board, or pick the channel under "Projects".`,
+          `Press "Open board" in the channel to go back to the tasks.`,
+          `To talk about one task, open the task and press "Share to chat". Chat opens with the task ready to send.`,
+        ],
+      },
+      {
+        title: `Start or join a call`,
+        text: `A call starts from a chat and rings the people in it.`,
+        steps: [
+          `Open the chat and press "Voice call" or "Video call" at the top.`,
+          `To join a call that is running, press "Join" on it in the chat.`,
+          `In the call, press "Minimise" to keep working while it continues, and "Add people" to bring someone in.`,
+          `Press "Leave" to go.`,
+        ],
+      },
+      {
+        title: `Get notes from a call`,
+        text: `The AI note taker writes down what is said and makes a summary, decisions and action items. It is still in testing, so check the notes before you rely on them.`,
+        steps: [
+          `In the call, turn on the "AI note taker".`,
+          `After a call started from a chat, the notes arrive in that chat as a card. Click the card to read them.`,
+          `After a meeting, open the meeting from the Calendar and look under "Notes and recordings".`,
+          `Press "Open notes" to read them.`,
+          `Press "Make all tasks" to turn the action items into tasks of a project.`,
+        ],
+      },
+      {
+        title: `Quiet a chat or leave a group`,
+        text: `Muting stops the alerts of one chat without leaving it.`,
+        steps: [
+          `Open the options of the chat. The button is called "Conversation options".`,
+          `Pick how long, from "Mute for 1 hour" to "Mute until I turn it on". "Unmute" turns the alerts back on.`,
+          `In a group, "Leave group" takes you out of it.`,
+        ],
+      },
+    ],
+    tips: [
+      `A muted chat shows the word muted under its name.`,
+      `The picture of a person shows whether they are online, away, in a call or offline.`,
+      `You can be in one call at a time. Answering a new call ends the one you are in.`,
+      `When a call comes in, you can join with the microphone only.`,
+    ],
+    faq: [
+      { q: `Can I delete a message I sent?`, a: `Yes. Point at your message, press "More" and choose "Delete". The others see that a message was deleted.` },
+      { q: `Where do I find the notes of a meeting?`, a: `On the page of the meeting, under "Notes and recordings". Open the meeting from the Calendar.` },
+      { q: `How do I find something that was said weeks ago?`, a: `Press "Search messages" at the top of the list and type a word. It searches all your chats.` },
+    ],
+  },
+  {
+    id: `calendar`,
+    title: `Calendar`,
+    icon: CalendarDays,
+    tone: `amber`,
+    paths: [`/app/calendar`],
+    summary: `Your meetings by week, month or list: schedule one, invite people and join from here.`,
+    what: `The Calendar shows the meetings you organise and the ones you are invited to. You schedule a meeting and invite colleagues, and they get a notification. Everyone who did not decline gets a reminder 10 minutes before the start. Each meeting has its own page with the agenda, the people, a chat, and the notes and recordings afterwards. It shows meetings only: the due dates of tasks stay on the project boards.`,
+    who: `Everyone. You see your own meetings, not those of other people.`,
+    sections: [
+      {
+        title: `Look at your week or month`,
+        text: `The Calendar opens on the week. You can also see a month, or a list of what comes next.`,
+        steps: [
+          `Open Calendar and switch between the week, the month and the list at the top right.`,
+          `Use the arrows to move, and "Today" to come back.`,
+          `In the month, click a day number to open that week.`,
+          `A meeting takes the colour of its project. A meeting you declined is crossed out.`,
+        ],
+        to: `/app/calendar`,
+      },
+      {
+        title: `Schedule a meeting`,
+        text: `Everyone you invite gets a notification. Everyone who did not decline gets a reminder 10 minutes before the start.`,
+        steps: [
+          `Press "New meeting", or click an empty time in the week.`,
+          `Type the "Title" and use "Search people to invite" to add people.`,
+          `Set the "Date", "Starts" and "Ends". The length buttons set the end for you.`,
+          `Use "Repeat" for a meeting that comes back every day, every weekday or every week.`,
+          `Pick a project under "Project (optional)" if the meeting belongs to one, and write the agenda.`,
+          `Press "Schedule and invite".`,
+        ],
+        to: `/app/calendar`,
+      },
+      {
+        title: `Start a meeting right now`,
+        text: `For a talk that cannot wait, you start the call first and add the people after.`,
+        steps: [
+          `Press "Meet now". A meeting of one hour is made and the call starts.`,
+          `Add the people you need from inside the call.`,
+        ],
+        to: `/app/calendar`,
+      },
+      {
+        title: `Answer an invitation`,
+        text: `Your answer shows beside your name, so the organiser knows who is coming.`,
+        steps: [
+          `Open the meeting from the Calendar.`,
+          `For a repeating meeting, first tick "Answer for all the rest of the series" if your answer is for every date.`,
+          `Under "Are you going?", press "Yes", "Maybe" or "No".`,
+        ],
+      },
+      {
+        title: `Join a meeting`,
+        text: `Each meeting has its own page, and the call starts from there.`,
+        steps: [
+          `Open the meeting and press the main button. It says "Start the meeting", or "Start early" when the time has not come yet. If the meeting is already running, it says how many people are in the call.`,
+          `Press "Copy link" to copy the link of the meeting and paste it in a chat or an email.`,
+          `Press "Add to calendar" to put it into Outlook or Google Calendar.`,
+          `If someone sent you the link and you were not invited, press "Add me to this meeting".`,
+        ],
+      },
+      {
+        title: `Change or cancel a meeting`,
+        who: `The person who made the meeting`,
+        text: `Everyone invited is told when the time changes or the meeting is cancelled. People you add or take out are told too. A change of only the title or the agenda is not announced.`,
+        steps: [
+          `Open the meeting and press "Edit". Change what you need and press "Save and notify".`,
+          `To cancel, press "Cancel meeting". Everyone invited gets a notification and an email.`,
+          `For a repeating meeting, choose "Only this one" or "This and all after it".`,
+        ],
+      },
+      {
+        title: `Read the notes afterwards`,
+        text: `With AI notes on, the note taker starts by itself when the meeting starts. Afterwards everyone gets the summary, the decisions and the action items in the chat of the meeting.`,
+        steps: [
+          `Leave "Take AI notes automatically" ticked when you schedule the meeting.`,
+          `After the meeting, open it and look under "Notes and recordings".`,
+          `Press "Open notes" to read them.`,
+        ],
+      },
+    ],
+    tips: [
+      `A meeting can be at most 12 hours long.`,
+      `A repeating meeting can come back up to 52 times.`,
+      `The list shows the next 60 days.`,
+      `The Calendar reads new meetings by itself every minute.`,
+    ],
+    faq: [
+      { q: `Does the Calendar show the due dates of my tasks?`, a: `No. It shows meetings. Due dates are on the boards of your projects.` },
+      { q: `What do the words beside a person mean?`, a: `"Going", "Maybe", "Declined" and "Not answered" show how each person answered. "Organizer" is the person who made the meeting.` },
+      { q: `Can I join a meeting I was not invited to?`, a: `Yes, if someone sends you its link. Open it and press "Add me to this meeting".` },
+    ],
+  },
+]

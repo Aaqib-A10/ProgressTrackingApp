@@ -1,12 +1,12 @@
 import { api } from '../../lib/api'
-import { createContext, Fragment, useContext, useState, useEffect, useRef, Suspense, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useMemo, useState, useEffect, useRef, Suspense, type ReactNode } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Activity } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import type { CurrentUser } from '../../lib/types'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
-import type { RangeKey, CustomRange } from './RangeSelector'
+import { lastDays, type RangeKey, type CustomRange } from './RangeSelector'
 import { MetraLauncher } from '../metra/MetraLauncher'
 import { CallProvider } from '../calls/CallProvider'
 import { SilentUpdater } from './SilentUpdater'
@@ -32,6 +32,9 @@ interface RangeContextValue {
   setRange: (r: RangeKey) => void
   custom: CustomRange | null
   setCustom: (c: CustomRange) => void
+  /** True once the person picked a period themselves; until then a screen may open on its own (useOpensOnLast30). */
+  picked: boolean
+  openOnLast30: (on: boolean) => void
 }
 const RangeContext = createContext<RangeContextValue | null>(null)
 
@@ -39,6 +42,20 @@ export function useRange(): RangeContextValue {
   const ctx = useContext(RangeContext)
   if (!ctx) throw new Error('useRange must be used within <AppShell>')
   return ctx
+}
+
+/** The name of the period a screen opens on by itself. */
+export const LAST_30 = 'Last 30 days'
+
+/**
+ * For a screen whose numbers say little for one day (followers of a social account): until the person picks a period
+ * themselves, it shows the last 30 days, and the picker at the top says so. A period the person picked is kept, and
+ * every other screen opens as it always did. Gives back true while the screen is on those 30 days.
+ */
+export function useOpensOnLast30(): boolean {
+  const { picked, openOnLast30 } = useRange()
+  useEffect(() => { openOnLast30(true); return () => openOnLast30(false) }, [openOnLast30])
+  return !picked
 }
 
 export interface AppShellProps {
@@ -54,17 +71,27 @@ export function AppShell({ user, children }: AppShellProps) {
   // rolling 3-month "are we improving" window so it always shows data — a Today
   // default is empty at the start of each day/month. Every other screen defaults
   // to Today. After this initial default the range is user-controlled and shared.
-  const [range, setRange] = useState<RangeKey>(() => {
+  const [range, setRangeState] = useState<RangeKey>(() => {
     const path = typeof window !== 'undefined' ? window.location.pathname : ''
     return user.role === 'SUPER_ADMIN' && /\/app\/dashboard\/?$/.test(path) ? 'rolling3m' : 'today'
   })
   const [custom, setCustomState] = useState<CustomRange | null>(null)
+  // Until the person picks a period, a screen that asked for it (useOpensOnLast30) is shown the last 30 days.
+  const [picked, setPicked] = useState(false)
+  const [askers, setAskers] = useState(0)
+  const openOnLast30 = useCallback((on: boolean) => setAskers((n) => Math.max(0, n + (on ? 1 : -1))), [])
+  const setRange = useCallback((r: RangeKey) => { setPicked(true); setRangeState(r) }, [])
   const [navOpen, setNavOpen] = useState(false)
   // Desktop-only: collapse the sidebar to reclaim horizontal space (persisted).
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('pt-sidebar-collapsed') === '1' } catch { return false }
   })
   const location = useLocation()
+  // The social Dashboard asks for the last 30 days; its address says so before the screen itself has loaded.
+  const asking = askers > 0 || /^\/app\/social\/growth\/?$/.test(location.pathname)
+  const today = new Date().toDateString()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const last30 = useMemo(() => (!picked && asking ? lastDays(30) : null), [picked, asking, today])
   // Room under the page for the corner buttons (Quick Log, Ask Metra), so the last rows can scroll clear of them.
   const dock = useDock(location.pathname)
   const dockRoom = dock.any && !dock.tucked && dock.place === 'page'
@@ -100,9 +127,13 @@ export function AppShell({ user, children }: AppShellProps) {
   }, [section])
 
   const setCustom = (c: CustomRange) => {
+    setPicked(true)
     setCustomState(c)
-    setRange('custom')
+    setRangeState('custom')
   }
+  // What the screens and the picker see: the person's period, or the 30 days a screen opened on.
+  const shownRange: RangeKey = last30 ? 'custom' : range
+  const shownCustom = last30 ?? custom
 
   // The hamburger toggles the desktop collapse on lg+, and the drawer below it.
   const toggleSidebar = () => {
@@ -128,7 +159,7 @@ export function AppShell({ user, children }: AppShellProps) {
   }, [navOpen])
 
   return (
-    <RangeContext.Provider value={{ range, setRange, custom, setCustom }}>
+    <RangeContext.Provider value={{ range: shownRange, setRange, custom: shownCustom, setCustom, picked, openOnLast30 }}>
       <CallProvider meId={user.id}>
         <div className="flex h-screen overflow-hidden bg-bg">
           {/* Backdrop (mobile only) */}
@@ -156,7 +187,7 @@ export function AppShell({ user, children }: AppShellProps) {
             <PreviewBanner />
             <NoticeBanner />
             <AccountBanners user={user} />
-            <TopBar user={user} range={range} custom={custom} onRangeChange={setRange} onApplyCustom={setCustom} onMenu={toggleSidebar} />
+            <TopBar user={user} range={shownRange} custom={shownCustom} onRangeChange={setRange} onApplyCustom={setCustom} customName={last30 ? LAST_30 : undefined} onMenu={toggleSidebar} />
             {/* Phones: room at the bottom for the tab bar (and the home indicator under it). */}
             <main ref={mainRef} className={cn('relative flex-1 overflow-y-auto overscroll-contain p-4 sm:px-8 sm:pt-7', dockRoom ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))] sm:pb-36' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-7')}>
               <PullIndicator pull={ptr.pull} busy={ptr.busy} />

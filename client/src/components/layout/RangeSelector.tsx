@@ -19,16 +19,23 @@ const PRESETS: { value: Exclude<RangeKey, 'custom'>; label: string }[] = [
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
+/** The last n days, today included, on this computer's calendar. */
+export function lastDays(n: number, now = new Date()): CustomRange {
+  return { start: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (n - 1))), end: iso(now) }
+}
+
 export interface RangeSelectorProps {
   value: RangeKey
   onChange: (value: Exclude<RangeKey, 'custom'>) => void
   custom: CustomRange | null
   onApplyCustom: (range: CustomRange) => void
+  /** A name for the dates in use when the screen chose them, not the person: "Last 30 days". */
+  customName?: string
   className?: string
 }
 
 /** Today / Week / Month / 3 Months / Custom (with a start–end date picker). */
-export function RangeSelector({ value, onChange, custom, onApplyCustom, className }: RangeSelectorProps) {
+export function RangeSelector({ value, onChange, custom, onApplyCustom, customName, className }: RangeSelectorProps) {
   const [open, setOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -65,8 +72,8 @@ export function RangeSelector({ value, onChange, custom, onApplyCustom, classNam
   }
 
   const customActive = value === 'custom'
-  const customLabel = customActive && custom ? `${custom.start} → ${custom.end}` : 'Custom'
-  const compactLabel = customActive ? 'Custom' : PRESETS.find((p) => p.value === value)?.label ?? 'Range'
+  const customLabel = customActive && custom ? customName ?? `${custom.start} → ${custom.end}` : 'Custom'
+  const compactLabel = customActive ? customName ?? 'Custom' : PRESETS.find((p) => p.value === value)?.label ?? 'Range'
 
   return (
     <div className={cn('relative', className)} ref={ref}>

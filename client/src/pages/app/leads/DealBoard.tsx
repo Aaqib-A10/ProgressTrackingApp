@@ -78,7 +78,7 @@ export default function DealBoard() {
   const currency = d?.currency ?? business?.settings.currency ?? 'USD'
   const hasValues = useMemo(() => cols.some((c) => c.value > 0), [cols])
 
-  if (!business) return <div className="mx-auto max-w-xl py-16"><EmptyState icon={<KanbanSquare />} title="No business to show" hint={meta?.me.admin ? 'Add a business under Lead Settings first.' : 'Ask your manager to add you to a business.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} /></div>
+  if (!business) return <div className="mx-auto max-w-xl py-16"><EmptyState guide icon={<KanbanSquare />} title="No business to show" hint={meta?.me.admin ? 'Add a business under Lead Settings first.' : 'Ask your manager to add you to a business.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} /></div>
 
   return (
     <div className="mx-auto w-full max-w-[1900px] space-y-4">

@@ -111,6 +111,8 @@ async function publicUser(userId: string) {
     // Part C: the blocks the company made itself (name and icon, for menus and links).
     customBlocks: (await prisma.customBlock.findMany({ where: { companyId: user.companyId }, select: { id: true, name: true, icon: true, color: true }, orderBy: { createdAt: 'asc' } })),
     emailCheckPending: user.emailCheckPending,
+    // When the account was made: a new person is shown where the guides are for their first two weeks.
+    joinedAt: user.createdAt,
     // The colour theme this person picked (null: the company's).
     uiTheme: user.uiTheme,
     // "My menu": the sidebar items this person hid for themselves.

@@ -134,6 +134,7 @@ const AdminActivity = lazy(pageModule(() => import('../pages/app/admin/AdminActi
 const SystemHealth = lazy(pageModule(() => import('../pages/app/admin/SystemHealth')))
 const OwnerApp = lazy(pageModule(() => import('../pages/owner/OwnerApp')))
 const HelpPage = lazy(pageModule(() => import('../pages/app/HelpPage')))
+const Guides = lazy(pageModule(() => import('../pages/app/Guides')))
 const ProjectsList = lazy(pageModule(() => import('../pages/app/projects/ProjectsList')))
 const ProjectBoard = lazy(pageModule(() => import('../pages/app/projects/ProjectBoard')))
 const ProjectSettings = lazy(pageModule(() => import('../pages/app/projects/ProjectSettings')))
@@ -231,6 +232,9 @@ export const router = createBrowserRouter([
       { path: 'connectors/:id', element: <Connectors /> },
       { path: 'feedback/:id', element: <FeedbackThread /> },
       { path: 'help', element: <HelpPage /> },
+      // Guides: how each part works (src/guides). For everyone.
+      { path: 'guide', element: <Guides /> },
+      { path: 'guide/:id', element: <Guides /> },
 
       // Quality Assurance
       { path: 'qa/evaluate', element: <RequireRole roles={['QA', 'QA_LEAD', 'SUPER_ADMIN']}><QaEvaluate /></RequireRole> },

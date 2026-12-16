@@ -89,7 +89,7 @@ export default function SocialWebhooks() {
         : (
           <>
             {!hooks.length ? (
-              <Card><EmptyState icon={<Webhook />} title="No webhooks yet" hint="A webhook is a web address of another system (Zapier, Make, n8n, your own server). Metriq posts a short signed message to it when something happens to a post of this project."
+              <Card><EmptyState guide icon={<Webhook />} title="No webhooks yet" hint="A webhook is a web address of another system (Zapier, Make, n8n, your own server). Metriq posts a short signed message to it when something happens to a post of this project."
                 action={<Button variant="secondary" leadingIcon={<Plus size={14} />} onClick={() => setEdit('new')}>New webhook</Button>} /></Card>
             ) : (
               <div className="space-y-2.5">

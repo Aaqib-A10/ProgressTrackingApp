@@ -130,7 +130,7 @@ export default function SocialPosts() {
             {broken ? <EmptyState icon={<Send />} title="The posts could not be read" hint="Metriq got no answer. Check the connection, then try again." action={<Button variant="secondary" onClick={again}>Try again</Button>} />
               : !live || !trash ? <div className="space-y-2 p-4"><div className="skeleton h-12 w-full" /><div className="skeleton h-12 w-full" /><div className="skeleton h-12 w-full" /></div>
               : !shown.length ? (
-                <EmptyState icon={tab === 'trash' ? <Trash2 /> : <Send />} title={q.trim() ? 'No post matches' : tab === 'trash' ? 'The trash is empty' : tab === 'failed' ? 'Nothing failed' : 'No posts here yet'}
+                <EmptyState guide={!q.trim() && tab !== 'trash' && tab !== 'failed'} icon={tab === 'trash' ? <Trash2 /> : <Send />} title={q.trim() ? 'No post matches' : tab === 'trash' ? 'The trash is empty' : tab === 'failed' ? 'Nothing failed' : 'No posts here yet'}
                   hint={q.trim() ? 'Try other words, or another tab.' : tab === 'trash' ? 'Archived posts are kept here and can be brought back.' : tab === 'failed' ? 'A post that Metriq could not put on an account shows here, with the reason on the post.' : 'Press "Create post" to write the first one.'} />
               ) : (
                 <div className="overflow-x-auto">

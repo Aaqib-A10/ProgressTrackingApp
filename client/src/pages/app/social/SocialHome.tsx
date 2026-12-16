@@ -107,7 +107,7 @@ export default function SocialHome() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton h-56" />)}</div>
       )) : !data.projects.length ? (
         <div className="rounded-card border border-dashed border-line-strong bg-card py-16">
-          <EmptyState icon={<FolderKanban />} title={archived ? 'No archived projects' : 'No social projects yet'}
+          <EmptyState guide={!archived} icon={<FolderKanban />} title={archived ? 'No archived projects' : 'No social projects yet'}
             hint={archived ? 'A project that is archived shows here.' : data.me.canCreate ? 'Make one for each brand you post for. Add its accounts and its team, then plan the first post.' : 'You are not in a social project yet. Whoever runs one adds you to its team.'}
             action={!archived && data.me.canCreate ? <Button leadingIcon={<Plus size={16} />} onClick={() => setCreating(true)}>New project</Button> : undefined} />
         </div>

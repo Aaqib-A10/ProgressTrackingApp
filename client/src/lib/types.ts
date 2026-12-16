@@ -38,6 +38,8 @@ export interface CurrentUser {
   /** All departments the user belongs to (empty for admins/QA with no dept). */
   memberships?: Membership[]
   avatarUrl?: string | null
+  /** When their account was made: a new person is shown where the guides are for their first two weeks. */
+  joinedAt?: string
   /** The company (or personal workspace) they are in (Phase 1). */
   company?: { id: string; name: string; slug?: string; kind: 'TEAM' | 'PERSONAL'; plan: string; status: string; timeZone: string; trialEndsAt?: string | null; setupDone?: boolean; paymentsOpen?: boolean; sectionsOff?: string[]; departmentKinds?: string[]; /** Its own name for the department of each kind ("ITAD" kind → "Sales"). */ departmentNames?: Record<string, string>; theme?: string | null; brandColor?: string | null } | null
   /** Signed up on their own and has not confirmed the email yet (step 7). */

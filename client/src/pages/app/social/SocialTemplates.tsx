@@ -80,7 +80,7 @@ export default function SocialTemplates() {
 
           {tab === 'templates' && (!list ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-44 w-full" />)}</div>
             : !list.length ? (
-              <Card><EmptyState icon={<LayoutTemplate />} title="No templates yet" hint={canAdd ? 'A template is a post to start from: its words, hashtags, first comment, link and files. Make one here, or press "Save as template" on any post.' : 'Nobody has kept a template in this project yet.'}
+              <Card><EmptyState guide icon={<LayoutTemplate />} title="No templates yet" hint={canAdd ? 'A template is a post to start from: its words, hashtags, first comment, link and files. Make one here, or press "Save as template" on any post.' : 'Nobody has kept a template in this project yet.'}
                 action={canAdd ? <Button variant="secondary" leadingIcon={<Plus size={14} />} onClick={() => setEdit('new')}>New template</Button> : undefined} /></Card>
             ) : (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

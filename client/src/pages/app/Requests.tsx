@@ -95,7 +95,7 @@ export default function Requests() {
 
       <Card flush>
         {rows === null ? <p className="p-5 text-body-md text-ink-muted">Loading...</p> : rows.length === 0 ? (
-          <EmptyState icon={<ClipboardCheck size={22} />} title={box === 'waiting' ? 'Nothing is waiting on you' : 'No requests yet'} hint={box === 'mine' ? 'Ask for an expense, a purchase or leave with "New request".' : undefined} />
+          <EmptyState guide icon={<ClipboardCheck size={22} />} title={box === 'waiting' ? 'Nothing is waiting on you' : 'No requests yet'} hint={box === 'mine' ? 'Ask for an expense, a purchase or leave with "New request".' : undefined} />
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((r) => (

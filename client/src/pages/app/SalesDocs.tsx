@@ -94,7 +94,7 @@ export default function SalesDocs() {
 
       <Card flush>
         {rows === null ? <p className="p-5 text-body-md text-ink-muted">Loading...</p> : shown.length === 0 ? (
-          <EmptyState icon={<FileText size={22} />} title={`No ${WORD[kind].toLowerCase()}s yet`} hint={kind === 'INVOICE' ? 'Make one here, or open a quote and choose "Make invoice".' : 'Start with "New quote".'} />
+          <EmptyState guide icon={<FileText size={22} />} title={`No ${WORD[kind].toLowerCase()}s yet`} hint={kind === 'INVOICE' ? 'Make one here, or open a quote and choose "Make invoice".' : 'Start with "New quote".'} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-body-md">

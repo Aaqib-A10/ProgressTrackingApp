@@ -25,6 +25,8 @@ export interface TopBarProps {
   custom: CustomRange | null
   onRangeChange: (range: RangeKey) => void
   onApplyCustom: (range: CustomRange) => void
+  /** The name of the dates a screen opened on ("Last 30 days"); nothing when the person picked the period. */
+  customName?: string
   /** Opens the mobile navigation drawer (hamburger). */
   onMenu?: () => void
 }
@@ -49,7 +51,7 @@ const NOTIF_LINK: Record<string, string> = {
 const BELL_TAB_LABEL: Record<NotifyCategory, string> = { tasks: 'Follow ups', imports: 'Imports', ai: 'AI', system: 'System' }
 type BellTab = 'all' | NotifyCategory
 
-export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, onMenu }: TopBarProps) {
+export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, customName, onMenu }: TopBarProps) {
   const { logout } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -240,7 +242,7 @@ export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, onMe
       <div className="min-w-0 md:hidden" />
 
       {/* Jesse's desk (the head of a business who works no leads) has no dates to pick and no attendance. */}
-      {!headDesk && <RangeSelector value={range} onChange={onRangeChange} custom={custom} onApplyCustom={onApplyCustom} />}
+      {!headDesk && <RangeSelector value={range} onChange={onRangeChange} custom={custom} onApplyCustom={onApplyCustom} customName={customName} />}
 
       <div className="ml-auto flex items-center gap-1">
         {/* Department switcher (only for multi-department users) */}

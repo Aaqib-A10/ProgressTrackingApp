@@ -63,7 +63,9 @@ export function AppShellRoute() {
   // screen for another department or role cannot be opened by typing its address.
   if (!canOpen(user, pathname)) return <Navigate to="/app/dashboard" replace />
   // A new company's Super Admin starts in the setup wizard until it is done or skipped (step 7).
-  if (user.company && user.company.setupDone === false && user.permissions?.includes('company.settings') && pathname !== '/app/setup' && !user.supportSession) return <Navigate to="/app/setup" replace />
+  // The guides stay open meanwhile, so "Set up your company" can be read beside the wizard.
+  const reading = pathname === '/app/guide' || pathname.startsWith('/app/guide/')
+  if (user.company && user.company.setupDone === false && user.permissions?.includes('company.settings') && pathname !== '/app/setup' && !reading && !user.supportSession) return <Navigate to="/app/setup" replace />
   return <AppShell user={user} />
 }
 

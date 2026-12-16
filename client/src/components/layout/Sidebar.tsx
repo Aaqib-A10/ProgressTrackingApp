@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { Settings, ChevronRight, SlidersHorizontal, X } from 'lucide-react'
+import { Settings, ChevronRight, SlidersHorizontal, X, BookOpen } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import metriqLogo from '../../assets/metriq-logo.svg'
 import metriqLogoDark from '../../assets/metriq-logo-dark.svg'
@@ -333,6 +333,14 @@ export function Sidebar({ user, onNavigate }: { user: CurrentUser; onNavigate?: 
 
       {/* Footer: settings and who is signed in */}
       <div className="border-t border-line px-2.5 py-2">
+        <NavLink
+          to="/app/guide"
+          onClick={onNavigate}
+          title="Guides: how each part of Metriq works"
+          className={({ isActive }) => cn('flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40', isActive ? 'bg-primary-50 font-medium text-primary-ink' : 'text-ink-muted hover:bg-slate-200/45 hover:text-ink')}
+        >
+          <BookOpen size={16} strokeWidth={1.75} className="text-ink-faint" /> Guides
+        </NavLink>
         <div className="flex items-center gap-1">
           <NavLink
             to="/app/settings"

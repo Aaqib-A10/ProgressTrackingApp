@@ -13,7 +13,7 @@ import { fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
 import { analyticsCsvHref, socialApi, type AccountLine, type AccountStats, type Analytics, type AnalyticsQuery, type PostLine, type ProjectRef, type StatInput, type Sum } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { Chip, Delta, NetworkMark, ProjectMark, Tabs, accountName, day, dayLong, fieldBare, linkBtn, localDay, networkLabel, num, pct, signed, signedPct, usePeriod, when } from './socialUi'
+import { Chip, Delta, NetworkMark, ProjectMark, Tabs, accountName, day, dayLong, fieldBare, linkBtn, localDay, networkLabel, num, pct, signed, signedPct, usePeriodFrom30, when } from './socialUi'
 
 /**
  * How the social accounts did in the period picked at the top of the page: everything together,
@@ -33,11 +33,35 @@ const td = 'px-3 py-2 text-right tabular-nums text-ink-muted'
 const gainCls = (v: number | null | undefined) => ((v ?? 0) > 0 ? 'text-success-ink' : (v ?? 0) < 0 ? 'text-danger-ink' : 'text-ink')
 const rateTitle = (s: Sum) => (s.rateOf === 'views' ? 'Interactions ÷ views (the network gives no reach)' : 'Interactions (likes, comments, shares, saves) ÷ reach')
 
+interface AccountChoice { id: string; platform: string; handle: string | null; project: string; projectId: string }
+
+/**
+ * A short name for each account that tells it from the others on screen. The network is drawn beside it, so the name
+ * is the account's handle; an account without one goes by its project, or by its network when only one project is on
+ * screen. Two that still read the same on one network get the project added, and after that a number.
+ */
+export function tellApart(accounts: AccountChoice[]): Map<string, string> {
+  const several = new Set(accounts.map((a) => a.projectId)).size > 1
+  // Without a handle: the network's name, and with several projects on screen also the project's ("Alpha Brand · Instagram").
+  const base = (a: AccountChoice) => a.handle || (several ? `${a.project} · ${networkLabel(a.platform)}` : networkLabel(a.platform))
+  const count = new Map<string, number>()
+  for (const a of accounts) { const k = `${a.platform}|${base(a).toLowerCase()}`; count.set(k, (count.get(k) ?? 0) + 1) }
+  const seen = new Map<string, number>()
+  return new Map(accounts.map((a) => {
+    const twice = (count.get(`${a.platform}|${base(a).toLowerCase()}`) ?? 0) > 1
+    const name = twice && several && a.handle ? `${a.handle} · ${a.project}` : base(a)
+    const k = `${a.platform}|${name.toLowerCase()}`
+    const nth = (seen.get(k) ?? 0) + 1
+    seen.set(k, nth)
+    return [a.id, nth > 1 ? `${name} (${nth})` : name]
+  }))
+}
+
 export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refresh?: number }) {
   const { addToast } = useToast()
-  const { from, to, label } = usePeriod()
+  const { from, to, label } = usePeriodFrom30()
   const [data, setData] = useState<Analytics | null>(null)
-  const [choices, setChoices] = useState<{ networks: { platform: string; label: string }[]; accounts: { id: string; platform: string; handle: string | null }[] }>({ networks: [], accounts: [] })
+  const [choices, setChoices] = useState<{ networks: { platform: string; label: string }[]; accounts: AccountChoice[] }>({ networks: [], accounts: [] })
   const [loading, setLoading] = useState(true)
   const [tick, setTick] = useState(0)
   const [tab, setTab] = useState<Tab>('overview')
@@ -69,7 +93,7 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
         if (!on) return
         setData(r)
         // What can be picked comes from the whole picture, not from what a filter left.
-        if (!query.network && !query.account) setChoices({ networks: r.networks.map((n) => ({ platform: n.platform, label: n.label })), accounts: r.accounts.map((a) => ({ id: a.id, platform: a.platform, handle: a.handle })) })
+        if (!query.network && !query.account) setChoices({ networks: r.networks.map((n) => ({ platform: n.platform, label: n.label })), accounts: r.accounts.map((a) => ({ id: a.id, platform: a.platform, handle: a.handle, project: a.project.name, projectId: a.project.id })) })
       })
       .catch((e) => { if (on) addToast({ type: 'error', message: errMsg(e, 'Could not load the numbers') }) })
       .finally(() => { if (on) setLoading(false) })
@@ -102,9 +126,10 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
     return starts.length && starts[0] < data.before.to ? starts[0] : null
   }, [data])
   const accountChoices = choices.accounts.filter((a) => !network || a.platform === network)
+  const names = useMemo(() => tellApart(choices.accounts), [choices.accounts])
 
   if (data && !data.accounts.length && !network && !account) {
-    return <Card><EmptyState icon={<TrendingUp />} title="No accounts to follow yet" hint={slug ? 'Add this project\'s Instagram, Facebook, LinkedIn, YouTube or other accounts in Settings and connect them. Metriq then reads their followers and posts, and they show here.' : 'Open a project and add its accounts in Settings. Connect them and Metriq reads their followers and posts; they show here.'} /></Card>
+    return <Card><EmptyState guide icon={<TrendingUp />} title="No accounts to follow yet" hint={slug ? 'Add this project\'s Instagram, Facebook, LinkedIn, YouTube or other accounts in Settings and connect them. Metriq then reads their followers and posts, and they show here.' : 'Open a project and add its accounts in Settings. Connect them and Metriq reads their followers and posts; they show here.'} /></Card>
   }
 
   return (
@@ -124,7 +149,7 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
           )}
           {accountChoices.length > 1 && (
             <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Account" className={cn(fieldBare, 'h-8 w-auto max-w-[220px] px-3 text-[12.5px]')}>
-              <option value="">Every account</option>{accountChoices.map((a) => <option key={a.id} value={a.id}>{accountName(a)}</option>)}
+              <option value="">Every account</option>{accountChoices.map((a) => <option key={a.id} value={a.id}>{(names.get(a.id) ?? '').includes(networkLabel(a.platform)) ? names.get(a.id) : `${networkLabel(a.platform)} · ${names.get(a.id)}`}</option>)}
             </select>
           )}
           {canEnterOne && <Button size="sm" variant="secondary" leadingIcon={<PencilLine size={14} />} onClick={() => setEnter(slug ?? (data!.projects.filter((pr) => pr.canEnter).length === 1 ? canEnterOne.slug : ''))}>Type the counts</Button>}
@@ -158,9 +183,9 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show one account">
               <button type="button" aria-pressed={!account} onClick={() => setAccount('')} className={cn('inline-flex h-8 items-center rounded-full border px-3 text-[12.5px] font-medium', !account ? 'border-primary bg-primary/10 text-primary-ink' : 'border-line bg-card text-ink-muted hover:text-ink')}>All accounts</button>
               {accountChoices.map((a) => (
-                <button key={a.id} type="button" aria-pressed={account === a.id} onClick={() => setAccount(account === a.id ? '' : a.id)} title={`${networkLabel(a.platform)} · ${accountName(a)}`}
+                <button key={a.id} type="button" aria-pressed={account === a.id} onClick={() => setAccount(account === a.id ? '' : a.id)} title={`${accountName(a)} · ${a.project}`}
                   className={cn('inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-full border py-0 pl-1 pr-3 text-[12.5px] font-medium', account === a.id ? 'border-primary bg-primary/10 text-primary-ink' : 'border-line bg-card text-ink-muted hover:text-ink')}>
-                  <NetworkMark platform={a.platform} size={22} className="rounded-full" /><span className="truncate">{accountName(a)}</span>
+                  <NetworkMark platform={a.platform} size={22} className="rounded-full" /><span className="truncate">{names.get(a.id)}</span>
                 </button>
               ))}
             </div>

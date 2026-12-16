@@ -117,7 +117,7 @@ export default function SocialMedia() {
               {broken ? <EmptyState icon={<Images />} title="The library could not be read" hint="Metriq got no answer. Check the connection, then try again." action={<Button variant="secondary" onClick={() => setTick((n) => n + 1)}>Try again</Button>} />
                 : !list ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skeleton aspect-square w-full" />)}</div>
                 : !shown.length ? (
-                  <EmptyState icon={<Images />} title={list.length ? 'Nothing found' : 'The library is empty'}
+                  <EmptyState guide={!list.length} icon={<Images />} title={list.length ? 'Nothing found' : 'The library is empty'}
                     hint={list.length ? 'Try other words or another kind.' : canAdd ? 'Upload the logo, the product shots and the videos of this project, or drop them here. Files up to 25 MB.' : 'Nobody has kept a file here yet.'}
                     action={!list.length && canAdd ? <Button variant="secondary" leadingIcon={<Upload size={14} />} onClick={() => input.current?.click()}>Upload files</Button> : undefined} />
                 ) : (

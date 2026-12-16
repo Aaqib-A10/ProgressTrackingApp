@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { Search, Loader2, User, FolderKanban, ListChecks, MessagesSquare, Paperclip, CalendarDays, LayoutGrid, PhoneCall, CornerDownLeft, ArrowUp, ArrowDown, Sparkles } from 'lucide-react'
+import { Search, Loader2, User, FolderKanban, ListChecks, MessagesSquare, Paperclip, CalendarDays, LayoutGrid, PhoneCall, CornerDownLeft, ArrowUp, ArrowDown, Sparkles, BookOpen } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { cn } from '../../lib/cn'
 import { filterNav } from './navConfig'
 import { flagOn, useFlags } from '../../lib/flags'
 import { metraReady, openMetra, useMetraStatus } from '../../lib/metraApi'
+import { loadGuides } from '../../guides/lookup'
 
 /**
  * The command bar: one box that finds pages, people, projects, tasks, chats, files and
@@ -105,6 +106,16 @@ export function CommandPalette() {
     return () => { alive = false; window.clearTimeout(t) }
   }, [term])
 
+  // The guides (src/guides) are read once something is typed: a guide whose title holds the words is found as a page.
+  const [guides, setGuides] = useState<{ id: string; title: string }[]>([])
+  const typed = term.length >= 2
+  useEffect(() => {
+    if (!typed || !user || guides.length) return
+    let alive = true
+    loadGuides().then((m) => { const menu = m.menuOf(user); if (alive) setGuides(m.GUIDES.filter((g) => m.offered(g, menu)).map((g) => ({ id: g.id, title: g.title }))) }).catch(() => { /* found without guides */ })
+    return () => { alive = false }
+  }, [typed, user, guides.length])
+
   // Pages this person can open: all of them before typing (main ones first), else the matches.
   const pages: Hit[] = useMemo(() => {
     if (!user) return []
@@ -117,8 +128,12 @@ export function CommandPalette() {
         if (!t || i.label.toLowerCase().includes(t) || where.toLowerCase().includes(t)) out.push({ id: i.to, title: i.label, sub: where || undefined, link: i.to, icon: <Icon size={15} /> })
       }
     }
-    return t ? out.slice(0, 6) : out.filter((h) => !h.sub).slice(0, 9)
-  }, [user, term])
+    if (!t) return out.filter((h) => !h.sub).slice(0, 9)
+    const found = out.slice(0, 6)
+    if (t.length >= 2 && ('guides'.startsWith(t) || 'help'.startsWith(t))) found.push({ id: '/app/guide', title: 'Guides', sub: 'How each part of Metriq works', link: '/app/guide', icon: <BookOpen size={15} /> })
+    for (const g of guides) if (found.length < 9 && g.title.toLowerCase().includes(t)) found.push({ id: `guide:${g.id}`, title: `Guide: ${g.title}`, sub: 'Guides', link: `/app/guide/${g.id}`, icon: <BookOpen size={15} /> })
+    return found
+  }, [user, term, guides])
 
   // Metra (switch `metra`): ask the typed words as a question.
   useFlags()

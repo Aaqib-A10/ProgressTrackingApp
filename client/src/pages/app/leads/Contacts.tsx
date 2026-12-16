@@ -34,7 +34,7 @@ export default function Contacts() {
   const canExport = !!meta?.me.admin || businesses.some((b) => b.myRole)
   const open = (r: ContactRow) => nav(`/app/leads/${r.leadId}`)
 
-  if (!businesses.length) return <div className="mx-auto max-w-xl py-16"><EmptyState icon={<Users />} title="No contacts for you yet" hint={meta?.me.admin ? 'Add a business under Lead Settings, then its leads.' : 'Ask your manager to add you to a business.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} /></div>
+  if (!businesses.length) return <div className="mx-auto max-w-xl py-16"><EmptyState guide icon={<Users />} title="No contacts for you yet" hint={meta?.me.admin ? 'Add a business under Lead Settings, then its leads.' : 'Ask your manager to add you to a business.'} action={meta?.me.admin ? <Link to="/app/leads/settings"><Button size="sm">Lead Settings</Button></Link> : undefined} /></div>
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4">

@@ -172,7 +172,7 @@ export default function SocialProject() {
           {!posts ? <div className="flex gap-3 overflow-hidden">{Array.from({ length: 5 }, (_, i) => <div key={i} className="skeleton h-64 w-[264px] shrink-0" />)}</div>
             : !posts.length && showing === 'current' ? (
               <div className="rounded-card border border-dashed border-line-strong bg-card">
-                <EmptyState icon={<KanbanSquare />} title="No posts yet" hint={works ? 'Start the first one: write what it is about, hand it to the designer, then send it for approval.' : 'When the team starts a post, it shows here.'}
+                <EmptyState guide icon={<KanbanSquare />} title="No posts yet" hint={works ? 'Start the first one: write what it is about, hand it to the designer, then send it for approval.' : 'When the team starts a post, it shows here.'}
                   action={works ? <Button size="sm" leadingIcon={<Plus size={15} />} onClick={() => setCreating({ day: null })}>New post</Button> : undefined} />
               </div>
             )

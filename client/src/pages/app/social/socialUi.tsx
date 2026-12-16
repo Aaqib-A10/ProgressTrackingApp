@@ -1,6 +1,7 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
-import { useRange } from '../../../components/layout/AppShell'
+import { LAST_30, useOpensOnLast30, useRange } from '../../../components/layout/AppShell'
+import { lastDays } from '../../../components/layout/RangeSelector'
 import { periodDates } from '../projects/docs/PeriodSummary'
 import type { Format, Pillar, ProjectRef, Stage, Step } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
@@ -137,6 +138,22 @@ export const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() +
 export function usePeriod(): { from: string; to: string; label: string } {
   const { range, custom } = useRange()
   return useMemo(() => periodDates(range, custom), [range, custom])
+}
+
+/**
+ * The period of a screen of follower numbers: the one picked at the top of the page, and the last 30 days until the
+ * person picks one (one day of followers says little). The dates are right from the first paint, so nothing is asked twice.
+ */
+export function usePeriodFrom30(): { from: string; to: string; label: string } {
+  const on30 = useOpensOnLast30()
+  const picked = usePeriod()
+  const today = new Date().toDateString()
+  return useMemo(() => {
+    if (!on30) return picked
+    const d = lastDays(30)
+    return { from: d.start, to: d.end, label: LAST_30 }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on30, picked, today])
 }
 
 /** Up or down against the period before: an arrow and the difference. Nothing when it cannot be compared. */
