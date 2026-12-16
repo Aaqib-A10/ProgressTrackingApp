@@ -374,6 +374,54 @@ describe('start / end dates, attachments and reviews', () => {
     expect(d.body.task.attachments[0].originalName).toBe('brief.pdf')
   })
 
+  it('a comment carries files (a pasted screenshot, a PDF): its own, once; a picture opens in the page', async () => {
+    const t = await request(app).post('/api/projects/RTI/tasks').set(...auth(w.itadMember)).send({ title: 'Comment with a screenshot' }).expect(201)
+    const code = t.body.task.code
+    const up = async (who: typeof w.itadMember, name: string, type: string, bytes: Buffer) =>
+      (await request(app).post(`/api/projects/tasks/${code}/attachments?name=${name}`).set(...auth(who)).set('Content-Type', type).send(bytes).expect(201)).body.attachment.id as string
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+    const shot = await up(w.itadMember, 'screenshot-20261216.png', 'image/png', png)
+    const pdf = await up(w.itadMember, 'notes.pdf', 'application/pdf', Buffer.from('%PDF-1.4 test'))
+    const text = await up(w.itadMember, 'notes.txt', 'text/plain', Buffer.from('plain words'))
+    const comment = (body: Record<string, unknown>, who = w.itadMember) => request(app).post(`/api/projects/tasks/${code}/comments`).set(...auth(who)).send(body)
+
+    await comment({ body: '   ' }).expect(400)
+    await comment({ body: 'Mine now', fileIds: [shot] }, w.itadLead).expect(409) // someone else's file
+    await comment({ body: 'Two', fileIds: [shot, 'not-a-file'] }).expect(409)
+    const sent = (await comment({ body: '', fileIds: [shot, pdf] }).expect(201)).body.comment
+    await comment({ body: 'Again', fileIds: [shot] }).expect(409) // it went out with the first comment
+
+    const d = (await request(app).get(`/api/projects/tasks/${code}`).set(...auth(w.itadLead)).expect(200)).body.task
+    expect(d.comments.find((c: { id: string }) => c.id === sent.id).body).toBe('')
+    const withIt = d.attachments.filter((a: { commentId: string | null }) => a.commentId === sent.id).map((a: { originalName: string }) => a.originalName)
+    expect(withIt.sort()).toEqual(['notes.pdf', 'screenshot-20261216.png'])
+    expect(d.attachments).toHaveLength(3) // they are files of the task too
+
+    const look = await request(app).get(`/api/projects/attachments/${shot}/download?inline=1`).set(...auth(w.itadLead)).expect(200)
+    expect(look.headers['content-type']).toBe('image/png')
+    expect(look.headers['content-disposition']).toMatch(/^inline/)
+    expect(look.headers['content-security-policy']).toContain("default-src 'none'")
+    const saved = await request(app).get(`/api/projects/attachments/${shot}/download`).set(...auth(w.itadLead)).expect(200)
+    expect(saved.headers['content-type']).toBe('application/octet-stream')
+    expect(saved.headers['content-disposition']).toMatch(/^attachment/)
+    const txt = await request(app).get(`/api/projects/attachments/${text}/download?inline=1`).set(...auth(w.itadLead)).expect(200)
+    expect(txt.headers['content-type']).toBe('application/octet-stream') // only pictures, videos and PDFs open in the page
+
+    // The words of a comment with files may go; a comment of only words may not become empty.
+    await request(app).patch(`/api/projects/comments/${sent.id}`).set(...auth(w.itadMember)).send({ body: 'Here they are' }).expect(200)
+    await request(app).patch(`/api/projects/comments/${sent.id}`).set(...auth(w.itadMember)).send({ body: '' }).expect(200)
+    const words = (await comment({ body: 'Only words' }).expect(201)).body.comment
+    await request(app).patch(`/api/projects/comments/${words.id}`).set(...auth(w.itadMember)).send({ body: ' ' }).expect(400)
+
+    // A comment of only files goes when its last file is taken off the task; one with words stays.
+    await request(app).delete(`/api/projects/attachments/${shot}`).set(...auth(w.itadMember)).expect(204)
+    let after = (await request(app).get(`/api/projects/tasks/${code}`).set(...auth(w.itadMember)).expect(200)).body.task
+    expect(after.comments.map((c: { id: string }) => c.id)).toContain(sent.id)
+    await request(app).delete(`/api/projects/attachments/${pdf}`).set(...auth(w.itadMember)).expect(204)
+    after = (await request(app).get(`/api/projects/tasks/${code}`).set(...auth(w.itadMember)).expect(200)).body.task
+    expect(after.comments.map((c: { id: string }) => c.id)).toEqual([words.id])
+  })
+
   it('a review shows who reviewed which task, notifies the team and appears in the project list', async () => {
     const t = await request(app).post('/api/projects/RTI/tasks').set(...auth(w.itadLead)).send({ title: 'Review me', assigneeIds: [w.itadMember.id] }).expect(201)
     const code = t.body.task.code

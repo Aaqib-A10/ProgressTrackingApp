@@ -2695,6 +2695,7 @@ model PmComment {
   author    User      @relation("PmCommentAuthor", fields: [authorId], references: [id])
   body      String
   mentions  String[]
+  files     PmAttachment[]
   editedAt  DateTime?
   deletedAt DateTime?
   createdAt DateTime  @default(now())
@@ -3160,9 +3161,13 @@ model PmAttachment {
   originalName String
   mimeType     String
   size         Int
+  /// A file sent with a comment (a pasted screenshot, a dropped file): shown under that comment and with the task's files.
+  commentId    String?
+  comment      PmComment? @relation(fields: [commentId], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now())
 
   @@index([taskId])
+  @@index([commentId])
   @@index([companyId])
 }
 

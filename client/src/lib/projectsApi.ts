@@ -158,7 +158,7 @@ export type ReviewVerdict = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENT'
 export interface TaskReview { id: string; verdict: ReviewVerdict; rating: number | null; body: string; reviewer: PersonRef; createdAt: string }
 export interface ProjectReview extends TaskReview { task: { code: string; title: string; status: string; category: ColumnCategory; assignees: PersonRef[] } }
 export interface TaskComment { id: string; body: string; mentions: string[]; author: PersonRef; createdAt: string; editedAt: string | null }
-export interface TaskAttachment { id: string; originalName: string; mimeType: string; size: number; uploadedBy: PersonRef; createdAt: string; downloadUrl: string }
+export interface TaskAttachment { id: string; originalName: string; mimeType: string; size: number; uploadedBy: PersonRef; createdAt: string; downloadUrl: string; /** Sent with this comment. */ commentId?: string | null }
 export interface ChecklistItem { id: string; text: string; isDone: boolean; position: number }
 
 // ---------- Files tab (folders, files and links of one project) ----------
@@ -385,7 +385,7 @@ export const projectsApi = {
   taskBrief: (code: string) => api.get<{ text: string }>(`/projects/tasks/${k(code)}/brief`),
   activity: (code: string) => api.get<{ activity: ActivityRow[] }>(`/projects/tasks/${k(code)}/activity`),
   watch: (code: string, on: boolean) => (on ? api.post(`/projects/tasks/${k(code)}/watch`) : api.del(`/projects/tasks/${k(code)}/watch`)),
-  addComment: (code: string, body: string, mentions: string[]) => api.post<{ comment: TaskComment }>(`/projects/tasks/${k(code)}/comments`, { body, mentions }),
+  addComment: (code: string, body: string, mentions: string[], fileIds: string[] = []) => api.post<{ comment: TaskComment }>(`/projects/tasks/${k(code)}/comments`, { body, mentions, ...(fileIds.length ? { fileIds } : {}) }),
   editComment: (id: string, body: string) => api.patch<{ comment: TaskComment }>(`/projects/comments/${id}`, { body }),
   deleteComment: (id: string) => api.del(`/projects/comments/${id}`),
   addReview: (code: string, body: { verdict: ReviewVerdict; rating?: number | null; body: string }) => api.post<{ review: TaskReview }>(`/projects/tasks/${k(code)}/reviews`, body),
@@ -394,7 +394,7 @@ export const projectsApi = {
   addChecklist: (code: string, text: string) => api.post<{ item: ChecklistItem }>(`/projects/tasks/${k(code)}/checklist`, { text }),
   updateChecklist: (id: string, body: Partial<{ text: string; isDone: boolean }>) => api.patch<{ item: ChecklistItem }>(`/projects/checklist/${id}`, body),
   deleteChecklist: (id: string) => api.del(`/projects/checklist/${id}`),
-  uploadAttachment: (code: string, file: File) => api.postRaw<{ attachment: TaskAttachment }>(`/projects/tasks/${k(code)}/attachments?name=${encodeURIComponent(file.name)}`, file, file.type || 'application/octet-stream'),
+  uploadAttachment: (code: string, file: File, name = file.name) => api.postRaw<{ attachment: TaskAttachment }>(`/projects/tasks/${k(code)}/attachments?name=${encodeURIComponent(name)}`, file, file.type || 'application/octet-stream'),
   deleteAttachment: (id: string) => api.del(`/projects/attachments/${id}`),
   files: (key: string, opts: { folder?: string | null; q?: string; status?: string | null; category?: string | null } = {}) => {
     const p = new URLSearchParams()

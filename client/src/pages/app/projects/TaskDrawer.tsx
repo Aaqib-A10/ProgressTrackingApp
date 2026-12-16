@@ -5,7 +5,8 @@ import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, C
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
-import { MentionBox, highlightMentions } from '../../../components/MentionBox'
+import { highlightMentions } from '../../../components/MentionBox'
+import { AttachmentName, CommentFileList, TaskCommentBox } from './TaskCommentFiles'
 import { LabelPicker, PeoplePicker } from '../../../components/projects/Pickers'
 import { ReviewForm, ReviewItem } from '../../../components/projects/Reviews'
 import { TaskExtras } from '../../../components/projects/TaskExtras'
@@ -318,7 +319,7 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
               {task.attachments.map((a) => (
                 <li key={a.id} className="flex items-center gap-2.5 px-3 py-2 text-body-sm hover:bg-slate-50">
                   <Paperclip size={14} className="text-ink-muted" />
-                  <span className="min-w-0 flex-1 truncate font-medium text-ink" title={a.originalName}>{a.originalName}</span>
+                  <AttachmentName file={a} />
                   <span className="tabular-nums text-ink-faint">{fmtBytes(a.size)}</span>
                   <a href={(import.meta.env.VITE_API_URL ?? '/api') + a.downloadUrl.replace(/^\/api/, '')} className="text-ink-muted hover:text-primary-ink" aria-label={`Download ${a.originalName}`}><Download size={14} /></a>
                   {(a.uploadedBy.id === meId || perms.canManage) && <button type="button" onClick={() => projectsApi.deleteAttachment(a.id).then(load).then(() => projectsApi.task(code).then((r) => onChanged(r.task))).catch((e) => addToast({ type: 'error', message: errMsg(e) }))} aria-label="Remove file"><Trash2 size={14} className="text-ink-muted hover:text-danger-ink" /></button>}
@@ -370,12 +371,10 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
               {task.comments.length === 0 && <p className="py-2 text-body-sm text-ink-muted">No comments yet. Start the discussion below.</p>}
               <ul className="mb-4 space-y-4">
                 {task.comments.map((c) => (
-                  <Comment key={c.id} comment={c} members={people} mine={c.author.id === meId} canDelete={c.author.id === meId || !!perms.canManage} onChanged={load} />
+                  <Comment key={c.id} comment={c} files={task.attachments.filter((a) => a.commentId === c.id)} members={people} mine={c.author.id === meId} canDelete={c.author.id === meId || !!perms.canManage} onChanged={load} />
                 ))}
               </ul>
-              <MentionBox members={people} allowAll onSubmit={async (b, mentions, reset) => {
-                try { await projectsApi.addComment(code, b, mentions); reset(); await load(); const r = await projectsApi.task(code); onChanged(r.task) } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not post') }) }
-              }} />
+              <TaskCommentBox key={code} code={code} members={people} canAttach={!!perms.canMove} onPosted={async () => { await load(); const r = await projectsApi.task(code); onChanged(r.task) }} />
             </div>
           ) : (
             <ActivityList rows={activity} columns={columns} people={people} labels={labels} />
@@ -566,7 +565,7 @@ function linkify(text: string): React.ReactNode[] {
   return parts.map((p, i) => (/^https?:\/\//.test(p) ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="text-primary-ink underline">{p}</a> : p))
 }
 
-function Comment({ comment, members, mine, canDelete, onChanged }: { comment: TaskDetail['comments'][number]; members: { id: string; name: string }[]; mine: boolean; canDelete: boolean; onChanged: () => void }) {
+function Comment({ comment, files, members, mine, canDelete, onChanged }: { comment: TaskDetail['comments'][number]; files: TaskDetail['attachments']; members: { id: string; name: string }[]; mine: boolean; canDelete: boolean; onChanged: () => void }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(comment.body)
   const { addToast } = useToast()
@@ -590,7 +589,8 @@ function Comment({ comment, members, mine, canDelete, onChanged }: { comment: Ta
               <Button size="sm" leadingIcon={<Check size={14} />} onClick={async () => { try { await projectsApi.editComment(comment.id, text); setEditing(false); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Save</Button>
             </div>
           </div>
-        ) : <p className="mt-0.5 whitespace-pre-wrap break-words text-body-md leading-relaxed text-ink">{highlightMentions(comment.body, comment.mentions, members)}</p>}
+        ) : comment.body ? <p className="mt-0.5 whitespace-pre-wrap break-words text-body-md leading-relaxed text-ink">{highlightMentions(comment.body, comment.mentions, members)}</p> : null}
+        {!editing && <CommentFileList files={files} />}
       </div>
     </li>
   )

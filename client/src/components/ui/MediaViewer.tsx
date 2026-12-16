@@ -20,12 +20,13 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
   const [zoom, setZoom] = useState(false)
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
+    // Escape closes the viewer only, not the window it was opened from (a task, a post, a chat): it is taken first and kept here.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', onKey, true)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
-      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       document.body.style.overflow = prev
     }
   }, [onClose])

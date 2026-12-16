@@ -228,7 +228,7 @@ export async function getTask(req: AuthedRequest, res: Response): Promise<void> 
       checklist: full.checklist.map((c) => ({ id: c.id, text: c.text, isDone: c.isDone, position: c.position })),
       comments: full.comments.map((c) => ({ id: c.id, body: c.body, mentions: c.mentions, author: c.author, createdAt: c.createdAt.toISOString(), editedAt: iso(c.editedAt) })),
       reviews: full.reviews.map(serializeReview),
-      attachments: full.attachments.map((a) => ({ id: a.id, originalName: a.originalName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), downloadUrl: `/api/projects/attachments/${a.id}/download` })),
+      attachments: full.attachments.map((a) => ({ id: a.id, originalName: a.originalName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), downloadUrl: `/api/projects/attachments/${a.id}/download`, commentId: a.commentId })),
       extensionRequests: full.extensionRequests.map((e) => ({
         id: e.id,
         status: e.status,
@@ -506,12 +506,16 @@ export async function unwatchTask(req: AuthedRequest, res: Response): Promise<vo
 
 // ---------- Comments ----------
 
-const commentSchema = z.object({ body: z.string().trim().min(1).max(5000), mentions: z.array(z.string()).max(30).optional() })
+// A comment may be only files (a screenshot pasted with nothing written): the files were uploaded to the task first.
+const commentSchema = z.object({ body: z.string().trim().max(5000), mentions: z.array(z.string()).max(30).optional(), fileIds: z.array(z.string().min(1).max(40)).max(10).optional() })
 
 /** POST /api/projects/tasks/:code/comments — any project member (viewers too). */
 export async function addComment(req: AuthedRequest, res: Response): Promise<void> {
   const { task, ctx } = await loadTaskCtx(req)
   const body = parse(commentSchema, req.body)
+  const fileIds = [...new Set(body.fileIds ?? [])]
+  if (!body.body && !fileIds.length) throw new HttpError(400, 'Write something or attach a file')
+  const said = body.body || (fileIds.length === 1 ? 'Attached a file' : `Attached ${fileIds.length} files`)
   const members = await projectMemberIds(ctx.project.id)
   // "@all" (or "@everyone") mentions every member of the project except the author.
   const mentions = /(^|\s)@(all|everyone)\b/i.test(body.body)
@@ -519,6 +523,11 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
     : [...new Set(body.mentions ?? [])].filter((id) => members.has(id))
   const c = await prisma.$transaction(async (tx) => {
     const row = await tx.pmComment.create({ data: { taskId: task.id, authorId: ctx.me.id, body: body.body, mentions }, include: { author: { select: { id: true, name: true } } } })
+    if (fileIds.length) {
+      // Only this person's own files of this task that no other comment took.
+      const n = await tx.pmAttachment.updateMany({ where: { id: { in: fileIds }, taskId: task.id, uploadedById: ctx.me.id, commentId: null }, data: { commentId: row.id } })
+      if (n.count !== fileIds.length) throw new HttpError(409, 'A file of this comment was taken off the task meanwhile: attach it again')
+    }
     await tx.pmTaskWatcher.createMany({ data: [{ taskId: task.id, userId: ctx.me.id }], skipDuplicates: true })
     await logActivity(task.id, ctx.me.id, 'comment_added', { commentId: row.id }, tx)
     await tx.pmTask.update({ where: { id: task.id }, data: { updatedAt: new Date() } })
@@ -531,10 +540,10 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
     actorId: ctx.me.id,
     type: 'MENTION',
     title: `${actorName} mentioned you on ${task.code}`,
-    body: trunc(body.body, 100),
+    body: trunc(said, 100),
     link,
     taskId: task.id,
-    email: { pref: 'emailMention', subject: `${actorName} mentioned you on ${task.code}`, heading: `You were mentioned on ${task.code}`, lines: [`${actorName} wrote on "${task.title}":`, `"${trunc(body.body, 400)}"`], cta: 'Reply on the task' },
+    email: { pref: 'emailMention', subject: `${actorName} mentioned you on ${task.code}`, heading: `You were mentioned on ${task.code}`, lines: [`${actorName} wrote on "${task.title}":`, `"${trunc(said, 400)}"`], cta: 'Reply on the task' },
   })
   const watchers = (await prisma.pmTaskWatcher.findMany({ where: { taskId: task.id }, select: { userId: true } })).map((w) => w.userId).filter((id) => !mentions.includes(id))
   await pmNotify({
@@ -542,10 +551,10 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
     actorId: ctx.me.id,
     type: 'TASK_COMMENT',
     title: `${actorName} commented on ${task.code}`,
-    body: trunc(body.body, 100),
+    body: trunc(said, 100),
     link,
     taskId: task.id,
-    email: { pref: 'emailComment', subject: `New comment on ${task.code}`, heading: `New comment on ${task.code}`, lines: [`${actorName} commented on "${task.title}":`, `"${trunc(body.body, 400)}"`], cta: 'Open the task' },
+    email: { pref: 'emailComment', subject: `New comment on ${task.code}`, heading: `New comment on ${task.code}`, lines: [`${actorName} commented on "${task.title}":`, `"${trunc(said, 400)}"`], cta: 'Open the task' },
   })
   res.status(201).json({ comment: { id: c.id, body: c.body, mentions: c.mentions, author: c.author, createdAt: c.createdAt.toISOString(), editedAt: null } })
 }
@@ -560,7 +569,9 @@ async function loadComment(req: AuthedRequest) {
 export async function editComment(req: AuthedRequest, res: Response): Promise<void> {
   const { c, ctx } = await loadComment(req)
   if (c.authorId !== ctx.me.id) throw new HttpError(403, 'You can only edit your own comments')
-  const body = parse(commentSchema, req.body)
+  const body = parse(z.object({ body: z.string().trim().max(5000) }), req.body)
+  // The words of a comment that carries files may be taken away; a comment of nothing may not.
+  if (!body.body && !(await prisma.pmAttachment.count({ where: { commentId: c.id } }))) throw new HttpError(400, 'A comment cannot be empty')
   const row = await prisma.pmComment.update({ where: { id: c.id }, data: { body: body.body, editedAt: new Date() }, include: { author: { select: { id: true, name: true } } } })
   res.json({ comment: { id: row.id, body: row.body, mentions: row.mentions, author: row.author, createdAt: row.createdAt.toISOString(), editedAt: iso(row.editedAt) } })
 }
@@ -630,7 +641,7 @@ export async function uploadAttachment(req: AuthedRequest, res: Response): Promi
     include: { uploadedBy: { select: { id: true, name: true } } },
   })
   await logActivity(task.id, ctx.me.id, 'attachment_added', { name: originalName })
-  res.status(201).json({ attachment: { id: a.id, originalName: a.originalName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), downloadUrl: `/api/projects/attachments/${a.id}/download` } })
+  res.status(201).json({ attachment: { id: a.id, originalName: a.originalName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), downloadUrl: `/api/projects/attachments/${a.id}/download`, commentId: null } })
 }
 
 async function loadAttachment(req: AuthedRequest) {
@@ -640,14 +651,27 @@ async function loadAttachment(req: AuthedRequest) {
   return { a, ctx }
 }
 
+/** What may be looked at in the page (?inline=1): pictures, videos and PDFs, sent as what they are. Never a page or a script. */
+const LOOK_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
+
+/** GET /api/projects/attachments/:id/download[?inline=1] */
 export async function downloadAttachment(req: AuthedRequest, res: Response): Promise<void> {
   const { a } = await loadAttachment(req)
   const filePath = path.join(UPLOAD_DIR, a.storedName)
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
-  // Always download (never render inline) so an uploaded file can't run as a page on our origin.
-  res.setHeader('Content-Type', 'application/octet-stream')
+  const look = req.query.inline === '1' ? LOOK_TYPES[path.extname(a.originalName).replace('.', '').toLowerCase()] : undefined
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  res.setHeader('Content-Disposition', contentDisposition('attachment', a.originalName))
+  // A picture looked at in a comment may be kept a few minutes (the task window is opened again and again); a download is not kept.
+  res.setHeader('Cache-Control', look ? 'private, max-age=300' : 'private, no-store')
+  if (look) {
+    res.setHeader('Content-Type', look)
+    if (look.startsWith('image/')) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
+    res.setHeader('Content-Disposition', contentDisposition('inline', a.originalName))
+  } else {
+    // Download (never render) so an uploaded file can't run as a page on our origin.
+    res.setHeader('Content-Type', 'application/octet-stream')
+    res.setHeader('Content-Disposition', contentDisposition('attachment', a.originalName))
+  }
   res.sendFile(filePath)
 }
 
@@ -656,6 +680,8 @@ export async function deleteAttachment(req: AuthedRequest, res: Response): Promi
   if (a.uploadedById !== ctx.me.id && !ctx.canManage) throw new HttpError(403, 'You can only remove files you uploaded')
   await prisma.pmAttachment.delete({ where: { id: a.id } })
   await fs.rm(path.join(UPLOAD_DIR, a.storedName), { force: true }).catch(() => undefined)
+  // A comment that was only files, and has none left, has nothing to say any more: it goes too.
+  if (a.commentId) await prisma.pmComment.updateMany({ where: { id: a.commentId, body: '', deletedAt: null, files: { none: {} } }, data: { deletedAt: new Date() } })
   await logActivity(a.taskId, ctx.me.id, 'attachment_removed', { name: a.originalName })
   res.status(204).end()
 }

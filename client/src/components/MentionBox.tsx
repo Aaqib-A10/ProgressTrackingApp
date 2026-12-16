@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Send } from 'lucide-react'
+import { Paperclip, Send } from 'lucide-react'
 import { Button } from './ui/Button'
+import { cn } from '../lib/cn'
 
 export type Member = { id: string; name: string }
 
@@ -50,12 +51,22 @@ export function highlightMentions(body: string, mentionIds: string[], members: M
  */
 const ALL_ID = '__all__'
 
-export function MentionBox({ members, onSubmit, allowAll = false }: { members: Member[]; onSubmit: (body: string, mentions: string[], reset: () => void) => void | Promise<void>; /** Offer "@all" (the server must expand it). */ allowAll?: boolean }) {
+/**
+ * Files with a comment, when the screen takes them: a screenshot pasted into the box, files dropped on it or
+ * picked with the paperclip go to onAdd; what is attached is drawn by the screen (below). A comment of only
+ * files may be sent once they are attached (ready), and nothing is sent while one is still going up (busy).
+ */
+export interface MentionBoxFiles { onAdd: (files: File[]) => void; ready: boolean; busy: boolean; below?: ReactNode }
+
+export function MentionBox({ members, onSubmit, allowAll = false, files }: { members: Member[]; onSubmit: (body: string, mentions: string[], reset: () => void) => void | Promise<void>; /** Offer "@all" (the server must expand it). */ allowAll?: boolean; files?: MentionBoxFiles }) {
   const [text, setText] = useState('')
   const [mentionIds, setMentionIds] = useState<string[]>([])
   const [suggest, setSuggest] = useState<Member[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const canSend = !!text.trim() || !!files?.ready
 
   function refreshSuggest(v: string, pos: number) {
     const m = v.slice(0, pos).match(/(?:^|\s)@([\w-]{0,30})$/)
@@ -83,7 +94,7 @@ export function MentionBox({ members, onSubmit, allowAll = false }: { members: M
   }
   async function submit() {
     const body = text.trim()
-    if (!body || busy) return
+    if (!canSend || busy || files?.busy) return
     // Only send mentions whose "@Name" still appears in the final text.
     const kept = mentionIds.filter((id) => { const mm = members.find((x) => x.id === id); return mm && body.includes('@' + mm.name) })
     setBusy(true)
@@ -91,16 +102,25 @@ export function MentionBox({ members, onSubmit, allowAll = false }: { members: M
     setBusy(false)
   }
   return (
-    <div className="relative mt-3">
+    <div className="relative mt-3"
+      onDragOver={files ? (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } } : undefined}
+      onDragLeave={files ? () => setOver(false) : undefined}
+      onDrop={files ? (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); setOver(false); files.onAdd(Array.from(e.dataTransfer.files)) } } : undefined}>
       <textarea
         ref={ref}
         value={text}
         onChange={(e) => { setText(e.target.value); refreshSuggest(e.target.value, e.target.selectionStart ?? e.target.value.length) }}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
+        onPaste={files ? (e) => {
+          // Words copied from a document often come with a picture of themselves: then the words are what was meant.
+          const fs = Array.from(e.clipboardData.files)
+          if (fs.length && !e.clipboardData.getData('text/plain')) { e.preventDefault(); files.onAdd(fs) }
+        } : undefined}
         rows={2}
-        placeholder="Write a comment… use @ to mention"
-        className="w-full rounded-btn border border-line bg-bg p-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10"
+        placeholder={files ? 'Write a comment… use @ to mention. Paste a screenshot or drop a file to attach it' : 'Write a comment… use @ to mention'}
+        className={cn('w-full rounded-btn border bg-bg p-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10', over ? 'border-primary bg-primary/5' : 'border-line')}
       />
+      {files?.below}
       {suggest && suggest.length > 0 && (
         <ul className="absolute bottom-full z-10 mb-1 w-56 overflow-hidden rounded-btn border border-line bg-card shadow-overlay">
           {suggest.map((m) => (
@@ -119,8 +139,17 @@ export function MentionBox({ members, onSubmit, allowAll = false }: { members: M
           ))}
         </ul>
       )}
-      <div className="mt-2 flex justify-end">
-        <Button size="sm" leadingIcon={<Send size={14} />} onClick={submit} disabled={busy || !text.trim()}>{busy ? 'Posting…' : 'Comment'}</Button>
+      <div className="mt-2 flex items-center justify-end gap-2">
+        {files && (
+          <>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { files.onAdd(Array.from(e.target.files ?? [])); e.target.value = '' }} />
+            <button type="button" onClick={() => picker.current?.click()} title="Attach a screenshot, a picture, a PDF or any file (25 MB each)"
+              className="mr-auto inline-flex h-8 items-center gap-1.5 rounded-btn px-2 text-body-sm font-medium text-ink-muted hover:bg-slate-100 hover:text-ink">
+              <Paperclip size={14} /> Attach
+            </button>
+          </>
+        )}
+        <Button size="sm" leadingIcon={<Send size={14} />} onClick={submit} disabled={busy || !canSend || !!files?.busy}>{busy ? 'Posting…' : 'Comment'}</Button>
       </div>
     </div>
   )
