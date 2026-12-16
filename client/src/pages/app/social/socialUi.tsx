@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
 import { useRange } from '../../../components/layout/AppShell'
 import { periodDates } from '../projects/docs/PeriodSummary'
@@ -194,4 +194,17 @@ export function eventText(e: { type: string; subject: { name: string } | null; n
     case 'MOVED': return 'took it back to draft'
     default: return e.type.toLowerCase()
   }
+}
+
+/**
+ * A file let go beside a drop zone is not opened by the browser in place of Metriq (which would throw away
+ * whatever was being written). The zones themselves take their files before this is asked.
+ */
+export function useNoStrayDrop() {
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
+  }, [])
 }

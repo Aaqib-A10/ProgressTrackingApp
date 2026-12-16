@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { NETWORKS } from './out'
 import type { TargetOptions } from './net/types'
+import { expand, unknownVars } from './suite'
 
 /**
  * What each network takes, in one place: the kinds of post an account can get, the shapes a picture can be cut
@@ -85,7 +86,11 @@ export function readOptions(raw: unknown): TargetOptions {
 // ---------- the check ----------
 
 export interface RuleFile { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; durationMs: number | null }
-export interface RulePost { title: string; format: string; caption: string; hashtags: string; link: string | null; files: RuleFile[]; cover: RuleFile | null }
+export interface RulePost {
+  title: string; format: string; caption: string; hashtags: string; link: string | null; files: RuleFile[]; cover: RuleFile | null
+  /** The project's variables: a caption names one as {{name}} and goes out with its value (lib/social/suite.ts). */
+  vars?: Record<string, string>
+}
 export interface RuleTarget { accountId: string; platform: string; caption: string | null; options: TargetOptions; connected: boolean; auto: boolean }
 
 export interface Problem {
@@ -115,10 +120,10 @@ const shapeName = (r: number): string => {
 }
 const length = (s: string): number => [...s].length
 
-/** The words that go out to an account: its own caption or the post's, then the hashtags. */
-export function textFor(post: Pick<RulePost, 'caption' | 'hashtags'>, t: Pick<RuleTarget, 'caption'>): string {
-  const caption = (t.caption ?? post.caption ?? '').trim()
-  const tags = (post.hashtags ?? '').trim()
+/** The words that go out to an account: its own caption or the post's, then the hashtags, with the project's variables filled in. */
+export function textFor(post: Pick<RulePost, 'caption' | 'hashtags' | 'vars'>, t: Pick<RuleTarget, 'caption'>): string {
+  const caption = expand(t.caption ?? post.caption ?? '', post.vars).trim()
+  const tags = expand(post.hashtags ?? '', post.vars).trim()
   return [caption, tags].filter(Boolean).join('\n\n')
 }
 
@@ -145,6 +150,8 @@ export function checkTarget(post: RulePost, t: RuleTarget): Problem[] {
   if (t.auto && t.connected && !canAuto(t.platform, kind)) out.push({ accountId: t.accountId, platform: t.platform, field: 'kind', message: `${label} does not let Metriq post a ${kindsFor(t.platform).find((k) => k.key === kind)?.label.toLowerCase() ?? 'post of this kind'}: post it yourself, Metriq reminds you at the time`, stops: true })
 
   const text = textFor(post, t)
+  const unknown = unknownVars(text, post.vars)
+  if (unknown.length) note('caption', `The caption names ${unknown.map((n) => `{{${n}}}`).join(', ')}, which ${unknown.length === 1 ? 'is not a variable' : 'are not variables'} of this project: it would go out as typed`)
   const limit = NETWORKS[t.platform]?.caption ?? null
   if (limit && length(text) > limit) say('caption', `${label} takes ${limit.toLocaleString('en')} characters; this is ${length(text).toLocaleString('en')}`)
 

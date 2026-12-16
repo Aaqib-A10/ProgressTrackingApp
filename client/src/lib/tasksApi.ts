@@ -1,12 +1,13 @@
 import { api } from './api'
 
-export type TaskSource = 'ecommerce' | 'marketing' | 'project'
+/** social: a social post that waits on me (to approve, to design, or to change). */
+export type TaskSource = 'ecommerce' | 'marketing' | 'project' | 'social'
 
 export interface PendingTask {
   id: string
   source: TaskSource
   title: string
-  /** Project tasks: code (RTI-12) + project name. */
+  /** Project tasks: code (RTI-12) + project name. Social posts: the social project's name. */
   code?: string
   projectName?: string
   status: string

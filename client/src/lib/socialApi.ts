@@ -164,7 +164,9 @@ export interface PostAsset {
   crop: string | null
   cropped: boolean
 }
-export interface PostComment { id: string; author: Person; body: string; mentions: string[]; createdAt: string }
+/** A file sent with a comment (a screenshot, a document). */
+export interface CommentFile { id: string; name: string; mimeType: string | null; size: number; width: number | null; height: number | null }
+export interface PostComment { id: string; author: Person; body: string; mentions: string[]; createdAt: string; files: CommentFile[]; /** Files of the creative the comment points at. */ assetIds: string[] }
 export interface PostEvent { id: string; type: string; actor: Person; subject: Person | null; note: string | null; at: string }
 
 export interface PostDetail extends PostCard {
@@ -182,6 +184,10 @@ export interface PostDetail extends PostCard {
   history: PostEvent[]
   problems: Problem[]
   shapes: Shape[]
+  /** The project's variables by name (lower case): {{name}} in a caption goes out as its text. */
+  vars: Record<string, string>
+  estimateMinutes: number | null
+  remainingMinutes: number | null
 }
 
 export interface ProjectCard extends ProjectRef {
@@ -417,6 +423,52 @@ export interface StepInput {
 }
 export interface StatInput { accountId: string; followers: number; reach?: number | null; views?: number | null; engagements?: number | null; clicks?: number | null; note?: string | null }
 
+// ---------- the media library, templates, posting times, snippets, webhooks, engagement ----------
+
+export type MediaKind = 'image' | 'video' | 'document'
+export interface MediaItem {
+  id: string; name: string; mimeType: string | null; kind: MediaKind; size: number; width: number | null; height: number | null; durationMs: number | null
+  source: 'UPLOAD' | 'STOCK'; credit: string | null; creditUrl: string | null; uploadedBy: Person; createdAt: string
+  /** How many templates carry it. */
+  templates: number
+  canChange: boolean
+}
+export interface StockPhoto { id: number; width: number; height: number; thumb: string | null; preview: string | null; credit: string; creditUrl: string; page: string; alt: string }
+export interface Template {
+  id: string; name: string; format: Format; caption: string | null; hashtags: string | null; firstComment: string | null; link: string | null
+  media: MediaItem[]; createdBy: Person; createdAt: string; updatedAt: string; canChange: boolean
+}
+export interface TemplateInput { name?: string; format?: Format; caption?: string | null; hashtags?: string | null; firstComment?: string | null; link?: string | null; mediaIds?: string[] }
+export interface Slot { id: string; /** 1 Monday … 7 Sunday. */ weekday: number; /** Minutes after midnight, on the company's clock. */ minute: number }
+export interface Schedule {
+  timezone: string; timezoneLabel: string; slots: Slot[]
+  /** The next two weeks: each posting time and what sits on it, and the posts scheduled at a time of their own. */
+  queue: { at: string; slot: boolean; post: { id: string; title: string } | null }[]
+  /** The first free posting time. */
+  next: string | null
+  canEdit: boolean
+}
+export interface Snippet { id: string; kind: 'HASHTAGS' | 'VARIABLE'; name: string; body: string; updatedAt: string }
+export interface Hook { id: string; name: string; url: string; events: string[]; active: boolean; failCount: number; lastStatus: number | null; lastAt: string | null; createdAt: string }
+export interface HookResult { ok: boolean; status: number | null; error: string | null }
+export interface HookDelivery { id: string; event: string; ok: boolean; status: number | null; error: string | null; durationMs: number | null; createdAt: string; body: string | null; canResend: boolean }
+export interface NetComment {
+  id: string; project: ProjectRef; account: { id: string; platform: string; handle: string | null; name: string | null }
+  post: { externalId: string; url: string | null; text: string | null }
+  /** The comment this one answers. */
+  parent: { id: string; authorName: string | null; text: string } | null
+  author: string | null; mine: boolean; text: string; postedAt: string; likes: number | null
+  state: 'OPEN' | 'DONE'; doneAt: string | null; doneBy: string | null
+  reply: { text: string; at: string | null; by: string | null } | null
+  canAnswer: boolean
+}
+export interface Engagement {
+  comments: NetComment[]; counts: { open: number; done: number }; more: boolean
+  accounts: { id: string; platform: string; handle: string | null; project: { slug: string; name: string }; connected: boolean; /** Metriq can read this network's comments. */ reads: boolean; readAt: string | null }[]
+  /** Connecting accounts is switched on for the company. */
+  canRead: boolean
+}
+
 const qs = (o: Record<string, string | number | boolean | null | undefined>) => {
   const p = new URLSearchParams()
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '' && v !== false) p.set(k, v === true ? '1' : String(v))
@@ -483,13 +535,69 @@ export const socialApi = {
   addLink: (id: string, url: string, name?: string) => api.post<P>(`/social/posts/${e(id)}/links`, { url, name: name || null }),
   removeAsset: (id: string) => api.del<P>(`/social/assets/${e(id)}`),
   orderAssets: (id: string, ids: string[]) => api.put<P>(`/social/posts/${e(id)}/assets/order`, { ids }),
-  addComment: (id: string, body: string, mentions: string[]) => api.post<P>(`/social/posts/${e(id)}/comments`, { body, mentions }),
+  addComment: (id: string, body: string, mentions: string[], more: { fileIds?: string[]; assetIds?: string[] } = {}) => api.post<P>(`/social/posts/${e(id)}/comments`, { body, mentions, ...more }),
+  /** A file for the comment being written: it is sent with the comment by its id. */
+  uploadCommentFile: (id: string, file: Blob, name: string) => api.postRaw<{ file: CommentFile }>(`/social/posts/${e(id)}/comment-files${qs({ name })}`, file, file.type || 'application/octet-stream'),
+  dropCommentFile: (id: string) => api.del<unknown>(`/social/comment-files/${e(id)}`),
+  bulk: (ids: string[], action: 'archive' | 'restore') => api.post<{ done: string[]; skipped: { id: string; title: string; why: string }[] }>('/social/posts/bulk', { ids, action }),
+
+  // The media library of a project, and free stock photos
+  media: (slug: string, q: { q?: string; kind?: MediaKind | null } = {}) => api.get<{ media: MediaItem[]; canAdd: boolean; stock: boolean }>(`/social/projects/${e(slug)}/media${qs(q)}`),
+  uploadMedia: (slug: string, file: Blob, name: string, more: { width?: number; height?: number; durationMs?: number } = {}) => api.postRaw<{ item: MediaItem }>(`/social/projects/${e(slug)}/media${qs({ name, ...more })}`, file, file.type || 'application/octet-stream'),
+  renameMedia: (id: string, name: string) => api.patch<{ item: MediaItem }>(`/social/library/${e(id)}`, { name }),
+  dropMedia: (id: string) => api.del<unknown>(`/social/library/${e(id)}`),
+  fromLibrary: (postId: string, mediaIds: string[]) => api.post<P>(`/social/posts/${e(postId)}/assets/library`, { mediaIds }),
+  toLibrary: (assetId: string) => api.post<{ item: MediaItem }>(`/social/assets/${e(assetId)}/library`),
+  stock: (q: string, page = 1) => api.get<{ on: boolean; photos: StockPhoto[]; more: boolean }>(`/social/stock${qs({ q, page })}`),
+  saveStock: (slug: string, id: number) => api.post<{ item: MediaItem }>(`/social/projects/${e(slug)}/media/stock`, { id }),
+
+  // Templates
+  templates: (slug: string) => api.get<{ templates: Template[]; canAdd: boolean }>(`/social/projects/${e(slug)}/templates`),
+  createTemplate: (slug: string, body: TemplateInput & { name: string }) => api.post<{ template: Template }>(`/social/projects/${e(slug)}/templates`, body),
+  updateTemplate: (id: string, body: TemplateInput) => api.patch<{ template: Template }>(`/social/templates/${e(id)}`, body),
+  dropTemplate: (id: string) => api.del<unknown>(`/social/templates/${e(id)}`),
+  useTemplate: (id: string, title?: string) => api.post<P>(`/social/templates/${e(id)}/use`, title ? { title } : {}),
+  saveAsTemplate: (postId: string, name: string) => api.post<{ template: Template }>(`/social/posts/${e(postId)}/template`, { name }),
+
+  // Posting times and the queue
+  schedule: (slug: string) => api.get<Schedule>(`/social/projects/${e(slug)}/schedule`),
+  saveSchedule: (slug: string, slots: { weekday: number; minute: number }[]) => api.put<Schedule>(`/social/projects/${e(slug)}/schedule`, { slots }),
+  queuePost: (postId: string) => api.post<P>(`/social/posts/${e(postId)}/queue`),
+
+  // Hashtag groups and variables
+  snippets: (slug: string) => api.get<{ hashtags: Snippet[]; variables: Snippet[]; canEdit: boolean }>(`/social/projects/${e(slug)}/snippets`),
+  createSnippet: (slug: string, body: { kind: Snippet['kind']; name: string; body: string }) => api.post<{ snippet: Snippet; held: number }>(`/social/projects/${e(slug)}/snippets`, body),
+  updateSnippet: (id: string, body: { name?: string; body?: string }) => api.patch<{ snippet: Snippet; held: number }>(`/social/snippets/${e(id)}`, body),
+  dropSnippet: (id: string) => api.del<{ held: number }>(`/social/snippets/${e(id)}`),
+
+  // Webhooks of a project
+  hooks: (slug: string) => api.get<{ webhooks: Hook[]; events: { key: string; label: string }[]; max: number }>(`/social/projects/${e(slug)}/webhooks`),
+  createHook: (slug: string, body: { name: string; url: string; events: string[] }) => api.post<{ webhook: Hook; secret: string }>(`/social/projects/${e(slug)}/webhooks`, body),
+  updateHook: (id: string, body: { name?: string; url?: string; events?: string[]; active?: boolean }) => api.patch<{ webhook: Hook }>(`/social/webhooks/${e(id)}`, body),
+  dropHook: (id: string) => api.del<unknown>(`/social/webhooks/${e(id)}`),
+  newHookSecret: (id: string) => api.post<{ webhook: Hook; secret: string }>(`/social/webhooks/${e(id)}/secret`),
+  testHook: (id: string) => api.post<HookResult>(`/social/webhooks/${e(id)}/test`),
+  hookDeliveries: (id: string, state?: 'ok' | 'failed' | null) => api.get<{ deliveries: HookDelivery[] }>(`/social/webhooks/${e(id)}/deliveries${qs({ state })}`),
+  resendDelivery: (id: string) => api.post<HookResult>(`/social/webhook-deliveries/${e(id)}/resend`),
+
+  // Engagement: the comments people leave on the accounts
+  engagement: (q: { project?: string | null; state?: 'open' | 'done' | 'all'; account?: string | null; q?: string }) => api.get<Engagement>(`/social/engagement${qs(q)}`),
+  refreshEngagement: (project?: string | null) => api.post<{ read: number; later: number; errors: { account: string; error: string }[] }>('/social/engagement/refresh', project ? { project } : {}),
+  replyComment: (id: string, text: string, done = true) => api.post<{ ok: true }>(`/social/engagement/${e(id)}/reply`, { text, done }),
+  setCommentState: (id: string, state: 'OPEN' | 'DONE') => api.post<{ ok: true }>(`/social/engagement/${e(id)}/state`, { state }),
+  allCommentsDone: (q: { project?: string | null; account?: string | null }) => api.post<{ done: number }>('/social/engagement/done', { ...(q.project ? { project: q.project } : {}), ...(q.account ? { account: q.account } : {}) }),
   removeComment: (id: string) => api.del<P>(`/social/comments/${e(id)}`),
   saveTarget: (id: string, body: { publishedUrl?: string | null; reach?: number | null; views?: number | null; likes?: number | null; comments?: number | null; shares?: number | null; saves?: number | null; clicks?: number | null }) => api.put<P>(`/social/targets/${e(id)}`, body),
 }
 
 /** The address of a creative that is a file: it downloads as it is, and shows as a picture with `?inline=1` after it. */
 export const assetHref = (id: string) => `${apiBase()}/social/assets/${e(id)}/file`
+/** A file sent with a comment, and a file of a project's library: the same two forms. */
+export const commentFileHref = (id: string) => `${apiBase()}/social/comment-files/${e(id)}/file`
+export const mediaHref = (id: string) => `${apiBase()}/social/library/${e(id)}/file`
+/** What the browser can show in place: a picture, a video, a PDF. */
+export const showsAs = (f: { name: string; mimeType?: string | null }): 'image' | 'video' | 'pdf' | null =>
+  /\.(png|jpe?g|gif|webp)$/i.test(f.name) ? 'image' : /^video\//.test(f.mimeType ?? '') || /\.(mp4|mov|m4v|webm)$/i.test(f.name) ? 'video' : /\.pdf$/i.test(f.name) ? 'pdf' : null
 /** The analytics as a file: one of its three tables. */
 export const analyticsCsvHref = (q: AnalyticsQuery, table: 'accounts' | 'networks' | 'posts') => `${apiBase()}/social/analytics${qs({ ...q, csv: table })}`
 export const isVideoFile = (a: { name: string; mimeType: string | null }) => /^video\//.test(a.mimeType ?? '') || /\.(mp4|mov|m4v|webm)$/i.test(a.name)

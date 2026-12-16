@@ -114,9 +114,16 @@ export const BLOCKS: Block[] = [
   { key: 'inv-team', label: 'Team', group: 'inventory', kinds: ['INVENTORY'], leadOnly: true, description: 'Who has what.', app: ['/app/inventory/team'] },
   // Marketing
   // The Social workspace. No api here: the server checks project by project who is in (a designer of another department is a member).
+  { key: 'social-growth', label: 'Social Dashboard', group: 'marketing', kinds: ['MARKETING'], description: 'The social accounts together: followers, growth, posts that went out and what needs attention.', app: ['/app/social/growth'] },
   { key: 'social-projects', label: 'Social Projects', group: 'marketing', kinds: ['MARKETING'], description: 'Social projects: posts from the writer to the designer to the approver and out.', app: ['/app/social'] },
+  { key: 'social-engagement', label: 'Engagement', group: 'marketing', kinds: ['MARKETING'], description: 'The comments people leave under the posts, answered from one inbox.', app: ['/app/social/engagement'] },
+  { key: 'social-posts', label: 'Posts', group: 'marketing', kinds: ['MARKETING'], description: 'Every post as a list: drafts, waiting for approval, scheduled, published, failed and the trash.', app: ['/app/social/posts'] },
   { key: 'social-calendar', label: 'Social Calendar', group: 'marketing', kinds: ['MARKETING'], description: 'Every planned and published post, by day.', app: ['/app/social/calendar'] },
-  { key: 'social-growth', label: 'Growth', group: 'marketing', kinds: ['MARKETING'], description: 'How much each social account grew in any period.', app: ['/app/social/growth'] },
+  { key: 'social-media', label: 'Media Library', group: 'marketing', kinds: ['MARKETING'], description: 'The pictures and videos a social project uses again and again, and free stock photos.', app: ['/app/social/media'] },
+  { key: 'social-templates', label: 'Templates', group: 'marketing', kinds: ['MARKETING'], description: 'Posts to start from, hashtag groups and variables.', app: ['/app/social/templates'] },
+  { key: 'social-accounts', label: 'Social Accounts', group: 'marketing', kinds: ['MARKETING'], description: 'The accounts of a social project, and which of them are connected.', app: ['/app/social/accounts'] },
+  { key: 'social-schedule', label: 'Posting Schedule', group: 'marketing', kinds: ['MARKETING'], description: 'The times posts go out, and the queue of the next two weeks.', app: ['/app/social/schedule'] },
+  { key: 'social-webhooks', label: 'Webhooks', group: 'marketing', kinds: ['MARKETING'], description: 'Tell another system when a post is scheduled, goes out or fails.', app: ['/app/social/webhooks'] },
   { key: 'social-work', label: 'Team Work', group: 'marketing', kinds: ['MARKETING'], description: 'Who did how much on the social posts.', app: ['/app/social/work'] },
   { key: 'mkt-team', label: 'Team', group: 'marketing', kinds: ['MARKETING'], leadOnly: true, description: "The team's work by discipline.", app: ['/app/marketing/team'] },
   { key: 'mkt-analytics', label: 'Analytics', group: 'marketing', kinds: ['MARKETING'], leadOnly: true, description: 'Marketing numbers over time.', app: ['/app/marketing/analytics'] },

@@ -4,6 +4,7 @@ import type { Args, Ctx, Entry, Loaded, Row, Table } from './types'
 import { get, ymd } from './load'
 import { norm } from './table'
 import { STAGE_LABEL } from '../../social/flow'
+import { formatDuration } from '../../duration'
 
 /**
  * The Social workspace (docs/PLAN-2026-12-social.md): social projects with their accounts and team, the posts on
@@ -214,7 +215,7 @@ export const SOCIAL: Entry[] = [
     about: 'ONE social project in full (item = its name): the people in it with their job (social media, designer, approver) and whether they run it, its social accounts, its content pillars, and how many posts are in each stage.',
     says: ['who is in the social project', 'team of the social project', 'social project team', 'designer of the project', 'who designs for', 'who approves the posts', 'content pillars', 'pillars of', 'accounts of the project', 'who runs the social project'],
     who: inSocial, takes: ['item'],
-    blocks: ['social-projects'], apis: ['/api/social/projects', '/api/social/projects/:slug'], models: ['SocialMember', 'SocialPillar'],
+    blocks: ['social-projects', 'social-accounts'], apis: ['/api/social/projects', '/api/social/projects/:slug'], models: ['SocialMember', 'SocialPillar'],
     async load(ctx, a): Promise<Loaded | { error: string }> {
       const p = await projectOf(ctx, a, true)
       if ('error' in p) return { error: p.error }
@@ -246,7 +247,7 @@ export const SOCIAL: Entry[] = [
     about: 'The social media posts of the projects the person can open: title, project, stage (draft, in design, in review, changes needed, approved, scheduled, published), format, pillar, the accounts it goes to, who wrote it, the designer and when the design is due, who it waits for, who approved it, when it is scheduled and when it was published, and for a published post the numbers typed for it (reach, views, likes, comments, shares, saves, clicks). With dates: the posts planned or published in those days. Without: the posts in work and those published in the last 30 days.',
     says: ['social posts', 'social media posts', 'posts', 'social post', 'waiting for approval', 'posts this week', 'posts scheduled', 'scheduled posts', 'posts published', 'published posts', 'what are we posting', 'social calendar', 'posts waiting for approval', 'posts in design', 'instagram posts', 'linkedin posts', 'facebook posts', 'reels', 'carousel', 'kitni posts', 'posts kab jayengi', 'aaj ki post'],
     who: inSocial, pin: inSocial, takes: ['from_to', 'item'],
-    blocks: ['social-calendar'], apis: ['/api/social/posts', '/api/social/projects'], models: ['SocialPost'],
+    blocks: ['social-calendar', 'social-posts'], apis: ['/api/social/posts', '/api/social/projects'], models: ['SocialPost'],
     suggest: 'Which social posts are waiting for approval?',
     async load(ctx, a): Promise<Loaded | { error: string }> {
       const p = await scopeOf(ctx, a)
@@ -284,7 +285,7 @@ export const SOCIAL: Entry[] = [
     about: 'ONE social post in full (item = its title): its words, hashtags and first comment, the accounts it goes to with the link and the numbers of the published post (reach, views, likes, comments, shares, saves, clicks), the brief for the designer, the creative files of each round, the comments, and its history step by step (who wrote it, briefed it, delivered the design, sent it for approval, asked for changes, approved, scheduled and published it, and when).',
     says: ['caption of the post', 'what does the post say', 'history of the post', 'who approved the post', 'who designed the post', 'brief of the post', 'comments on the post', 'how did the post do', 'reach of the post', 'likes on the post', 'post ka caption', 'post kisne approve ki'],
     who: inSocial, takes: ['item'],
-    blocks: ['social-calendar'], apis: ['/api/social/posts', '/api/social/posts/:id'], models: ['SocialPostTarget', 'SocialAsset', 'SocialPostComment'],
+    blocks: ['social-calendar', 'social-posts'], apis: ['/api/social/posts', '/api/social/posts/:id', '/api/social/posts/:id/time'], models: ['SocialPostTarget', 'SocialAsset', 'SocialPostComment', 'SocialCommentFile', 'SocialPostTime'],
     async load(ctx, a): Promise<Loaded | { error: string }> {
       const list = await get<{ posts: Card[] }>(ctx, '/api/social/posts', { all: '1' })
       if (list.error !== undefined) return { error: list.error }
@@ -297,10 +298,16 @@ export const SOCIAL: Entry[] = [
       const hits = exact.length ? exact : posts.filter((x) => norm(x.title).includes(want))
       if (hits.length !== 1) return { error: hits.length ? `"${a.item || a.search}" fits ${hits.length} posts: ${hits.slice(0, 15).map((x) => `${cut(x.title, 70)} (${x.project.name})`).join('; ')}. Ask which one.` : `Nothing here: no post that ${ctx.me.name} can open is called "${a.item || a.search}". There are: ${names}.` }
       type Target = { platform: string; handle: string | null; caption: string | null; publishedUrl: string | null; reach: number | null; views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null; clicks: number | null }
-      type Full = Card & { caption: string | null; hashtags: string | null; firstComment: string | null; link: string | null; brief: string | null; briefSize: string | null; briefLink: string | null; targets: Target[]; assets: { round: number; name: string; file: boolean }[]; thread: { author: Person; body: string; createdAt: string }[]; history: { type: string; actor: Person; subject: Person | null; note: string | null; at: string }[] }
+      type Full = Card & { caption: string | null; hashtags: string | null; firstComment: string | null; link: string | null; brief: string | null; briefSize: string | null; briefLink: string | null; targets: Target[]; assets: { round: number; name: string; file: boolean }[]; thread: { author: Person; body: string; createdAt: string; files?: { name: string }[] }[]; history: { type: string; actor: Person; subject: Person | null; note: string | null; at: string }[] }
       const r = await get<{ post: Full }>(ctx, `/api/social/posts/${encodeURIComponent(hits[0].id)}`)
       if (r.error !== undefined) return { error: r.error }
       const o = r.body.post
+      type Time = { entries: { user: string; minutes: number; running: boolean }[]; loggedMinutes: number; estimateMinutes: number | null; remainingMinutes: number | null }
+      const t = await get<Time>(ctx, `/api/social/posts/${encodeURIComponent(hits[0].id)}/time`)
+      if (t.error !== undefined) return { error: t.error }
+      const byPerson = new Map<string, number>()
+      // The route names the person as plain text (their name), not as a person with an id.
+      for (const e of t.body.entries) if (!e.running) { const name = String(e.user || '').trim() || 'someone'; byPerson.set(name, (byPerson.get(name) ?? 0) + e.minutes) }
       const at = (iso: string | null) => (iso ? DateTime.fromISO(iso, { zone: ctx.zone }).toFormat('d LLL yyyy, HH:mm') : '')
       const numbers = (t: Target) => (['reach', 'views', 'likes', 'comments', 'shares', 'saves', 'clicks'] as const).filter((k) => t[k] != null).map((k) => `${k} ${t[k]!.toLocaleString('en-US')}`).join(', ')
       const rounds = [...new Set(o.assets.map((x) => x.round))]
@@ -324,7 +331,10 @@ export const SOCIAL: Entry[] = [
           o.targets.length ? `Goes to: ${o.targets.map((t) => `${account(t)}${t.publishedUrl ? ` (live at ${t.publishedUrl})` : ''}${numbers(t) ? `: ${numbers(t)}` : ''}${t.caption ? ` [its own words: ${cut(t.caption, 300)}]` : ''}`).join('; ')}.` : 'No account is picked for it yet.',
           o.brief || o.briefSize || o.briefLink ? `Brief for the designer: ${cut(o.brief, 600) || '(no words)'}${o.briefSize ? ` Size: ${o.briefSize}.` : ''}${o.briefLink ? ` Reference: ${o.briefLink}` : ''}` : '',
           rounds.length ? `Creative: ${rounds.map((n) => `round ${n}: ${o.assets.filter((x) => x.round === n).map((x) => `${x.name}${x.file ? '' : ' (a link)'}`).join(', ')}`).join('; ')}.` : 'No creative has been added.',
-          o.thread.length ? `Comments (${o.thread.length}): ${o.thread.slice(-15).map((c) => `${who(c.author)} on ${at(c.createdAt)}: ${cut(c.body, 240)}`).join(' | ')}` : '',
+          o.thread.length ? `Comments (${o.thread.length}): ${o.thread.slice(-15).map((c) => `${who(c.author)} on ${at(c.createdAt)}: ${cut(c.body, 240)}${c.files?.length ? ` [with ${c.files.length === 1 ? 'the file' : 'the files'} ${c.files.map((f) => f.name).join(', ')}]` : ''}`).join(' | ')}` : '',
+          t.body.loggedMinutes || t.body.estimateMinutes != null
+            ? `Time: ${t.body.estimateMinutes != null ? `original estimate ${formatDuration(t.body.estimateMinutes)}, ` : ''}${t.body.loggedMinutes ? `${formatDuration(t.body.loggedMinutes)} logged (${[...byPerson].map(([n, m]) => `${n} ${formatDuration(m)}`).join(', ')})` : 'nothing logged yet'}${t.body.remainingMinutes != null ? `, ${formatDuration(t.body.remainingMinutes)} remaining` : ''}. A day is 8 hours and a week 5 days.`
+            : 'No time is logged on it and it has no estimate.',
           'Its history, newest first:',
         ].filter(Boolean),
       }
@@ -592,7 +602,7 @@ export const SOCIAL_NUMBERS: Entry[] = [
     about: 'Which social accounts are connected to their network, so that Metriq reads their followers and post numbers by itself and can post to them: per account its project, network, whether it is connected, when it was last read, what went wrong at the last read, and its followers; which networks Metriq can connect to on this server, and the sign-ins the person may use (never a key or a password).',
     says: ['connected accounts', 'is it connected', 'instagram connected', 'facebook connected', 'linkedin connected', 'youtube connected', 'account connected', 'accounts connected', 'socials connected', 'connect instagram', 'connect facebook', 'connect linkedin', 'connect youtube', 'which accounts are connected', 'not connected', 'last synced', 'last read', 'sync error', 'why are the numbers not updating', 'reconnect', 'auto posting', 'can metriq post', 'connect nahi', 'account connect'],
     who: inSocial, takes: ['item'],
-    blocks: ['social-projects'], apis: ['/api/social/analytics', '/api/social/connect/setup', '/api/social/projects'], models: ['SocialConnection', 'SocialNetApp'],
+    blocks: ['social-projects', 'social-accounts'], apis: ['/api/social/analytics', '/api/social/connect/setup', '/api/social/projects'], models: ['SocialConnection', 'SocialNetApp'],
     async load(ctx, a): Promise<Loaded | { error: string }> {
       const got = await analyticsOf(ctx, {})
       if ('error' in got) return { error: got.error }
@@ -635,6 +645,216 @@ export const SOCIAL_NUMBERS: Entry[] = [
       flags: {
         broken: { label: 'with a problem', says: ['problem', 'error', 'broken', 'failed', 'not updating', 'reconnect', 'masla'], test: (r) => !!r.problem },
         unconnected: { label: 'not connected', says: ['not connected', 'unconnected', 'typed', 'manual', 'connect nahi'], test: (r) => r.connected === 'No' },
+      },
+    },
+  },
+]
+
+// ------------------------------------------------------------------ the rest of the workspace
+// Comments from people (Engagement), the Media Library, templates with hashtag groups and variables, and the
+// posting times with the queue. The last three are kept per project: with no project named they are read for
+// every project the person is in (the first 12).
+
+/** The projects a per-project read goes through: the one named, or every project the person is in. */
+async function eachProject(ctx: Ctx, a: Args): Promise<{ list: Project[]; project: Project | null; words: string[]; names: string } | { error: string }> {
+  const p = await scopeOf(ctx, a)
+  if ('error' in p) return p
+  if (p.project) return { list: [p.project], ...p }
+  const r = await get<Home>(ctx, '/api/social/projects')
+  if (r.error !== undefined) return { error: r.error }
+  return { list: r.body.projects.slice(0, 12), project: null, words: p.words, names: r.body.projects.map((x) => x.name).join('; ') || 'none' }
+}
+const noProjects = (ctx: Ctx) => `${ctx.me.name} is in no social project.`
+const bytes = (n: number) => (n >= 1048576 ? `${Math.round(n / 104857.6) / 10} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+
+export const SOCIAL_SUITE: Entry[] = [
+  {
+    key: 'social.engagement', label: 'Comments from people on social posts', area: 'Marketing', app: '/app/social/engagement',
+    about: 'What people wrote under the posts of the connected Facebook Pages and Instagram accounts in the last 30 days (the Engagement inbox; item = one project, or words of an account, a person or the comment): who wrote it, on which account, under which post, when, whether it still waits for an answer or is done, and what the team answered. Metriq reads the comments of Facebook Pages and Instagram accounts only; these are NOT the comments the team writes to each other on a post (social.post has those).',
+    says: ['engagement', 'comments from people', 'comments on our posts', 'comments under our posts', 'comments waiting for an answer', 'unanswered comments', 'who commented', 'instagram comments', 'facebook comments', 'comments to answer', 'reply to comments', 'comments inbox', 'audience comments', 'logon ke comments', 'comments ka jawab', 'kis ne comment kiya'],
+    who: inSocial, takes: ['item'],
+    blocks: ['social-engagement'], apis: ['/api/social/engagement', '/api/social/projects'], models: ['SocialNetComment'],
+    suggest: 'Which comments on our posts still wait for an answer?',
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const p = await scopeOf(ctx, a)
+      if ('error' in p) return { error: p.error }
+      type Line = {
+        project: { name: string }; account: { platform: string; handle: string | null; name: string | null }; post: { url: string | null; text: string | null }
+        parent: { authorName: string | null; text: string } | null; author: string | null; text: string; postedAt: string; likes: number | null
+        state: 'OPEN' | 'DONE'; doneBy: string | null; reply: { text: string; at: string | null; by: string | null } | null
+      }
+      type Inbox = { comments: Line[]; counts: { open: number; done: number }; more: boolean; accounts: { platform: string; handle: string | null; project: { name: string }; connected: boolean; reads: boolean; readAt: string | null }[]; canRead: boolean }
+      const r = await get<Inbox>(ctx, '/api/social/engagement', { state: 'all', ...(p.project ? { project: p.project.slug } : {}) })
+      if (r.error !== undefined) return { error: r.error }
+      const o = r.body
+      const all: Row[] = o.comments.map((c) => ({
+        from: c.author ?? 'someone', account: c.account.name || account(c.account), project: c.project.name, comment: cut(c.text, 600), underPost: cut(c.post.text, 120), postLink: c.post.url ?? '',
+        answers: c.parent ? `${c.parent.authorName ?? 'someone'}: ${cut(c.parent.text, 160)}` : '', when: c.postedAt, likes: c.likes,
+        state: c.state === 'DONE' ? 'Done' : 'Waiting', ourAnswer: c.reply ? cut(c.reply.text, 400) : '', answeredBy: c.reply?.by ?? '', markedDoneBy: c.doneBy ?? '',
+      }))
+      const some = fitting(all, p.words, ['from', 'account', 'comment', 'underPost'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'comment, account or person in one', p.names)
+      const read = o.accounts.filter((x) => x.reads && x.connected)
+      const others = [...new Set(o.accounts.filter((x) => !x.reads).map((x) => net(x.platform)))]
+      const last = read.map((x) => x.readAt).filter((x): x is string => !!x).sort().pop()
+      return {
+        rows: p.words.length && some.length ? some : all,
+        head: [
+          !o.canRead ? 'Connecting accounts is switched off for this company, so no comments are read.'
+            : !read.length ? `No Facebook Page or Instagram account ${p.project ? `of ${p.project.name} ` : ''}is connected, so there are no comments to read. They are connected on the Social Accounts screen.`
+            : `${o.counts.open} comment${o.counts.open === 1 ? '' : 's'} wait${o.counts.open === 1 ? 's' : ''} for an answer and ${o.counts.done} ${o.counts.done === 1 ? 'is' : 'are'} done${p.project ? ` in ${p.project.name}` : ''} (comments of the last 30 days on ${read.length} connected account${read.length === 1 ? '' : 's'}: ${read.map((x) => account(x)).join(', ')}).`,
+          last ? `Last read from the networks: ${DateTime.fromISO(last, { zone: ctx.zone }).toFormat('d LLL yyyy, HH:mm')}.` : '',
+          others.length ? `Metriq cannot read the comments of ${others.join(', ')}.` : '',
+          o.more ? 'Only the newest comments are listed here; the Engagement screen has a search for older ones.' : '',
+          'A comment is answered on the Engagement screen: the answer is posted on the network as the account.',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['comment', 'comments'],
+      columns: [
+        { key: 'from', label: 'from' }, { key: 'account', label: 'on the account' }, { key: 'project', label: 'project' }, { key: 'comment', label: 'comment', kind: 'long' }, { key: 'underPost', label: 'under the post', kind: 'long' },
+        { key: 'postLink', label: 'link to the post', hidden: true }, { key: 'answers', label: 'in answer to', kind: 'long' }, { key: 'when', label: 'written', kind: 'time' }, { key: 'likes', label: 'likes', kind: 'number' },
+        { key: 'state', label: 'state' }, { key: 'ourAnswer', label: 'our answer', kind: 'long' }, { key: 'answeredBy', label: 'answered by' }, { key: 'markedDoneBy', label: 'marked done by' },
+      ],
+      people: ['answeredBy', 'markedDoneBy'], status: 'state', groups: ['project', 'account', 'state'], date: 'when', unknownNotZero: true,
+      flags: {
+        waiting: { label: 'waiting for an answer', says: ['waiting', 'unanswered', 'not answered', 'open', 'pending', 'to answer', 'jawab nahi'], test: (r) => r.state === 'Waiting' },
+        answered: { label: 'answered by the team', says: ['answered', 'replied', 'we answered', 'jawab diya'], test: (r) => !!r.ourAnswer },
+      },
+    },
+  },
+  {
+    key: 'social.media', label: 'Social media library', area: 'Marketing', app: '/app/social/media',
+    about: 'The Media Library of the social projects: the pictures, videos and documents a project keeps to use again in its posts (item = one project, or words of a file name): the file, its project, what it is, its size and measurements, whether it was uploaded or is a free stock photo (with the photographer), who added it and when. The files a single post carries are in social.post.',
+    says: ['media library', 'social media library', 'library of the project', 'pictures in the library', 'videos in the library', 'stock photos', 'files of the social project', 'which images do we have', 'who uploaded', 'library files', 'media files', 'library mein kya hai'],
+    who: inSocial, takes: ['item'],
+    blocks: ['social-media'], apis: ['/api/social/projects/:slug/media', '/api/social/projects'], models: ['SocialMedia'],
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const p = await eachProject(ctx, a)
+      if ('error' in p) return { error: p.error }
+      type Item = { name: string; kind: 'image' | 'video' | 'document'; size: number; width: number | null; height: number | null; durationMs: number | null; source: 'UPLOAD' | 'STOCK'; credit: string | null; uploadedBy: Person; createdAt: string; templates: number }
+      const all: Row[] = []
+      let stock = false
+      for (const pr of p.list) {
+        const r = await get<{ media: Item[]; stock: boolean }>(ctx, `/api/social/projects/${encodeURIComponent(pr.slug)}/media`)
+        if (r.error !== undefined) return { error: r.error }
+        stock = stock || r.body.stock
+        for (const m of r.body.media) all.push({
+          file: m.name, project: pr.name, kind: m.kind === 'image' ? 'Picture' : m.kind === 'video' ? 'Video' : 'Document', size: bytes(m.size), megabytes: Math.round(m.size / 10485.76) / 100,
+          measures: m.width && m.height ? `${m.width} x ${m.height}` : '', seconds: m.durationMs != null ? Math.round(m.durationMs / 1000) : null,
+          from: m.source === 'STOCK' ? `stock photo${m.credit ? ` by ${m.credit}` : ''}` : 'uploaded', addedBy: who(m.uploadedBy), added: m.createdAt, inTemplates: m.templates,
+        })
+      }
+      const some = fitting(all, p.words, ['file', 'kind', 'from'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'file in the library of one', p.names)
+      const rows = p.words.length && some.length ? some : all
+      return {
+        rows,
+        head: [
+          !p.list.length ? noProjects(ctx) : `${rows.length} file${rows.length === 1 ? '' : 's'} in the Media Library of ${p.project ? p.project.name : `${p.list.length} social project${p.list.length === 1 ? '' : 's'}`}${rows.length ? `, ${bytes(rows.reduce((n, r) => n + Number(r.megabytes) * 1048576, 0))} together` : ''}.`,
+          p.list.length ? `Free stock photos (Pexels) are ${stock ? 'set up: they are searched on the Media Library screen and the ones picked are kept in the library' : 'not set up on this server'}.` : '',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['file', 'files'],
+      columns: [
+        { key: 'file', label: 'file' }, { key: 'project', label: 'project' }, { key: 'kind', label: 'kind' }, { key: 'size', label: 'size' }, { key: 'megabytes', label: 'size in MB', kind: 'number', hidden: true },
+        { key: 'measures', label: 'width x height' }, { key: 'seconds', label: 'length in seconds', kind: 'number' }, { key: 'from', label: 'where from' }, { key: 'addedBy', label: 'added by' },
+        { key: 'added', label: 'added', kind: 'time' }, { key: 'inTemplates', label: 'templates that carry it', kind: 'number' },
+      ],
+      people: ['addedBy'], status: 'kind', groups: ['project', 'kind', 'addedBy'], date: 'added', sums: ['megabytes'], unknownNotZero: true,
+    },
+  },
+  {
+    key: 'social.templates', label: 'Social templates, hashtag groups and variables', area: 'Marketing', app: '/app/social/templates',
+    about: 'What a social project keeps ready to write posts faster (item = one project, or words of a name): its templates (a whole post to start from: words, hashtags, first comment, link and files), its hashtag groups (a set of hashtags under a name) and its variables (a text under a name, written {{name}} in a caption and filled in when the post goes out). For each: its name, project, what it is, its text, and for a template its format, how many files it carries, who made it and when it was last changed.',
+    says: ['social templates', 'post templates', 'templates of the project', 'which templates', 'hashtag groups', 'hashtag group', 'saved hashtags', 'our hashtags', 'variables of the project', 'social variables', 'what does the variable say', 'template ka text', 'kaun se templates'],
+    who: inSocial, takes: ['item'],
+    blocks: ['social-templates'], apis: ['/api/social/projects/:slug/templates', '/api/social/projects/:slug/snippets', '/api/social/projects'], models: ['SocialTemplate', 'SocialSnippet'],
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const p = await eachProject(ctx, a)
+      if ('error' in p) return { error: p.error }
+      type Tpl = { name: string; format: string; caption: string | null; hashtags: string | null; firstComment: string | null; link: string | null; media: unknown[]; createdBy: Person; updatedAt: string }
+      type Snip = { name: string; body: string; updatedAt: string }
+      const all: Row[] = []
+      for (const pr of p.list) {
+        const t = await get<{ templates: Tpl[] }>(ctx, `/api/social/projects/${encodeURIComponent(pr.slug)}/templates`)
+        if (t.error !== undefined) return { error: t.error }
+        const s = await get<{ hashtags: Snip[]; variables: Snip[] }>(ctx, `/api/social/projects/${encodeURIComponent(pr.slug)}/snippets`)
+        if (s.error !== undefined) return { error: s.error }
+        for (const x of t.body.templates) all.push({
+          name: x.name, project: pr.name, kind: 'Template', format: FORMAT[x.format] ?? x.format,
+          text: [cut(x.caption, 900), x.hashtags ? `Hashtags: ${cut(x.hashtags, 300)}` : '', x.firstComment ? `First comment: ${cut(x.firstComment, 300)}` : '', x.link ? `Link: ${x.link}` : ''].filter(Boolean).join(' | '),
+          files: x.media.length, madeBy: who(x.createdBy), changed: x.updatedAt,
+        })
+        for (const x of s.body.hashtags) all.push({ name: x.name, project: pr.name, kind: 'Hashtag group', format: '', text: cut(x.body, 900), files: null, madeBy: '', changed: x.updatedAt })
+        for (const x of s.body.variables) all.push({ name: `{{${x.name}}}`, project: pr.name, kind: 'Variable', format: '', text: cut(x.body, 900), files: null, madeBy: '', changed: x.updatedAt })
+      }
+      const some = fitting(all, p.words, ['name', 'kind', 'text'])
+      if (p.words.length && !some.length && !p.project) return nothing(ctx, a, 'template, hashtag group or variable in one', p.names)
+      const rows = p.words.length && some.length ? some : all
+      const count = (k: string) => rows.filter((r) => r.kind === k).length
+      return {
+        rows,
+        head: [
+          !p.list.length ? noProjects(ctx) : `${p.project ? p.project.name : `${p.list.length} social project${p.list.length === 1 ? '' : 's'}`}: ${count('Template')} template${count('Template') === 1 ? '' : 's'}, ${count('Hashtag group')} hashtag group${count('Hashtag group') === 1 ? '' : 's'} and ${count('Variable')} variable${count('Variable') === 1 ? '' : 's'}.`,
+          p.list.length ? 'A new post is started from a template on the Templates screen ("Use this template"); any post can be kept as one with "Save as template".' : '',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['item', 'items'],
+      columns: [
+        { key: 'name', label: 'name' }, { key: 'project', label: 'project' }, { key: 'kind', label: 'what it is' }, { key: 'format', label: 'format' }, { key: 'text', label: 'text', kind: 'long' },
+        { key: 'files', label: 'files', kind: 'number' }, { key: 'madeBy', label: 'made by' }, { key: 'changed', label: 'last changed', kind: 'time' },
+      ],
+      people: ['madeBy'], status: 'kind', groups: ['project', 'kind'], date: 'changed', unknownNotZero: true,
+    },
+  },
+  {
+    key: 'social.schedule', label: 'Posting times and queue', area: 'Marketing', app: '/app/social/schedule',
+    about: 'The posting schedule of the social projects (item = one project): the times of each weekday on which posts go out (on the company\'s clock), and the queue of the next two weeks: each posting time with the post that sits on it or that it is still free, and the posts scheduled at a time of their own. "Add to queue" on an approved post puts it on the next free posting time.',
+    says: ['posting schedule', 'posting times', 'when do we post', 'what time do we post', 'queue', 'post queue', 'the queue', 'next free slot', 'next posting time', 'free slots', 'what goes out next', 'what is queued', 'kab post hota hai', 'agla post kab'],
+    who: inSocial, takes: ['item'],
+    blocks: ['social-schedule'], apis: ['/api/social/projects/:slug/schedule', '/api/social/projects'], models: ['SocialSlot'],
+    async load(ctx, a): Promise<Loaded | { error: string }> {
+      const p = await eachProject(ctx, a)
+      if ('error' in p) return { error: p.error }
+      type Sched = { timezoneLabel: string; timezone: string; slots: { weekday: number; minute: number }[]; queue: { at: string; slot: boolean; post: { title: string } | null }[]; next: string | null }
+      const at = (iso: string) => DateTime.fromISO(iso, { zone: ctx.zone }).toFormat('ccc d LLL, HH:mm')
+      const all: Row[] = []
+      const head: string[] = []
+      for (const pr of p.list) {
+        const r = await get<Sched>(ctx, `/api/social/projects/${encodeURIComponent(pr.slug)}/schedule`)
+        if (r.error !== undefined) return { error: r.error }
+        const o = r.body
+        for (const q of o.queue) all.push({ project: pr.name, when: q.at, post: q.post ? cut(q.post.title, 120) : '', state: q.post ? 'Taken' : 'Free', kind: q.slot ? 'Posting time' : 'Own time' })
+        const perDay = WEEKDAYS.map((d, i) => { const t = o.slots.filter((x) => x.weekday === i + 1).map((x) => x.minute).sort((x, y) => x - y); return t.length ? `${d} ${t.map(clock).join(', ')}` : '' }).filter(Boolean)
+        head.push(o.slots.length
+          ? `${pr.name} posts at (${o.timezoneLabel || o.timezone}): ${perDay.join('; ')}. ${o.next ? `Its next free posting time is ${at(o.next)}.` : 'Every posting time of the next two months is taken.'}`
+          : `${pr.name} has no posting times yet: whoever runs it sets them on the Posting Schedule screen.`)
+      }
+      const some = fitting(all, p.words, ['post', 'state'])
+      const rows = p.words.length && some.length ? some : all
+      return {
+        rows,
+        head: [
+          !p.list.length ? noProjects(ctx) : '', ...head,
+          p.list.length ? `The queue of the next two weeks: ${rows.filter((r) => r.state === 'Taken').length} post${rows.filter((r) => r.state === 'Taken').length === 1 ? '' : 's'} going out, ${rows.filter((r) => r.state === 'Free').length} posting time${rows.filter((r) => r.state === 'Free').length === 1 ? '' : 's'} still free.` : '',
+        ].filter(Boolean),
+      }
+    },
+    table: {
+      unit: ['time', 'times'],
+      columns: [{ key: 'project', label: 'project' }, { key: 'when', label: 'when', kind: 'time' }, { key: 'post', label: 'post' }, { key: 'state', label: 'free or taken' }, { key: 'kind', label: 'kind of time' }],
+      status: 'state', groups: ['project', 'state'], date: 'when',
+      flags: {
+        free: { label: 'still free', says: ['free', 'empty', 'open', 'available', 'khali'], test: (r) => r.state === 'Free' },
+        taken: { label: 'with a post on it', says: ['taken', 'queued', 'scheduled', 'going out'], test: (r) => r.state === 'Taken' },
       },
     },
   },

@@ -1,5 +1,5 @@
 import { SHAPES, canAuto, checkTarget, kindOf, kindsFor } from './rules'
-import { rulePost, ruleTarget } from './publish'
+import { rulePost, ruleTarget, varsOf } from './publish'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { dateStringFromDb } from '../time'
@@ -269,7 +269,7 @@ export async function postDetail(me: SocialMe, id: string) {
       createdBy: PERSON,
       targets: { include: { profile: { select: { platform: true, handle: true, url: true, externalId: true, externalName: true, connectionId: true } } }, orderBy: { profile: { platform: 'asc' } } },
       assets: { include: { uploadedBy: PERSON }, orderBy: [{ round: 'desc' }, { position: 'asc' }] },
-      comments: { include: { author: PERSON }, orderBy: { createdAt: 'asc' } },
+      comments: { include: { author: PERSON, files: { orderBy: { createdAt: 'asc' } } }, orderBy: { createdAt: 'asc' } },
       events: { include: { actor: PERSON }, orderBy: { at: 'desc' }, take: 200 },
     },
   })
@@ -277,7 +277,8 @@ export async function postDetail(me: SocialMe, id: string) {
   let ctx: SocialCtx
   try { ctx = await loadSocialById(me, row.brandId) } catch { throw new HttpError(404, 'Post not found') }
   const card = cardOut(row as never, { id: me.id, role: ctx.role })
-  const rules = rulePost(row, row.assets)
+  const vars = await varsOf(row.brandId)
+  const rules = rulePost(row, row.assets, vars)
   const subjectIds = [...new Set(row.events.map((e) => e.subjectId).filter((x): x is string => !!x))]
   const subjects = subjectIds.length ? await prisma.user.findMany({ where: { id: { in: subjectIds } }, select: { id: true, name: true } }) : []
   const subjectOf = new Map(subjects.map((u) => [u.id, u]))
@@ -311,7 +312,17 @@ export async function postDetail(me: SocialMe, id: string) {
     // What the networks would refuse (stops) and what is worth knowing, account by account.
     problems: row.targets.flatMap((t) => checkTarget(rules, ruleTarget(t))),
     shapes: SHAPES,
-    thread: row.comments.map((c) => ({ id: c.id, author: c.author, body: c.body, mentions: c.mentions, createdAt: c.createdAt })),
+    thread: row.comments.map((c) => ({
+      id: c.id, author: c.author, body: c.body, mentions: c.mentions, createdAt: c.createdAt,
+      // The files that came with the comment, and the files of the creative it is about.
+      files: c.files.map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.size, width: f.width, height: f.height })),
+      assetIds: c.assetIds,
+    })),
+    // The project's variables, so the screen can show a caption as it goes out.
+    vars,
+    // Time tracking, in short (the whole of it: GET /posts/:id/time).
+    estimateMinutes: row.estimateMinutes,
+    remainingMinutes: row.remainingMinutes,
     history: row.events.map((e) => ({ id: e.id, type: e.type, actor: e.actor, subject: e.subjectId ? (subjectOf.get(e.subjectId) ?? null) : null, note: e.note, at: e.at })),
   }
 }

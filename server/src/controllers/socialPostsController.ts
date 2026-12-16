@@ -15,7 +15,7 @@ import { NETWORKS, isSocialAccount, powersOf } from '../lib/social/out'
 import { listPosts, postDetail } from '../lib/social/read'
 import { isOn } from '../lib/flags'
 import { canAuto, checkTarget, defaultKind, optionsSchema, readOptions, stops } from '../lib/social/rules'
-import { rulePost, ruleTarget, sendPostNow, settle, midSend, mayBeOut } from '../lib/social/publish'
+import { rulePost, ruleTarget, sendPostNow, settle, midSend, mayBeOut, varsOf } from '../lib/social/publish'
 import { imageSize, mediaType, storedPath } from '../lib/social/media'
 
 /**
@@ -169,7 +169,7 @@ async function problemsOf(postId: string) {
     where: { id: postId },
     include: { assets: true, targets: { include: { profile: { select: { platform: true, externalId: true, connectionId: true } } } } },
   })
-  const post = rulePost(row, row.assets)
+  const post = rulePost(row, row.assets, await varsOf(row.brandId))
   return row.targets.flatMap((t) => checkTarget(post, ruleTarget(t)))
 }
 
@@ -649,15 +649,33 @@ export async function orderAssets(req: AuthedRequest, res: Response): Promise<vo
 export async function addComment(req: AuthedRequest, res: Response): Promise<void> {
   const { ctx, post } = await postCtx(req)
   if (post.archivedAt) throw new HttpError(409, 'This post is archived')
-  const d = parse(z.object({ body: z.string().trim().min(1, 'Write the comment').max(4000), mentions: z.array(z.string().min(1)).max(20).default([]) }), req.body)
+  const d = parse(z.object({
+    body: z.string().trim().max(4000).default(''),
+    mentions: z.array(z.string().min(1)).max(20).default([]),
+    /** Files uploaded for this comment (POST /posts/:id/comment-files). */
+    fileIds: z.array(z.string().min(1)).max(10).default([]),
+    /** Files of the post's creative the comment is about. */
+    assetIds: z.array(z.string().min(1)).max(20).default([]),
+  }), req.body)
+  const fileIds = [...new Set(d.fileIds)]
+  if (!d.body && !fileIds.length) throw new HttpError(422, 'Write the comment, or attach a file')
   const can = (await pickable(ctx)).approvers
   const mentions = [...new Set(d.mentions)].filter((id) => can.has(id) && id !== ctx.me.id)
-  await prisma.socialPostComment.create({ data: { postId: post.id, authorId: ctx.me.id, body: d.body, mentions } })
+  const assets = d.assetIds.length ? await prisma.socialAsset.findMany({ where: { id: { in: [...new Set(d.assetIds)] }, postId: post.id }, select: { id: true } }) : []
+  await prisma.$transaction(async (tx) => {
+    const c = await tx.socialPostComment.create({ data: { postId: post.id, authorId: ctx.me.id, body: d.body, mentions, assetIds: assets.map((a) => a.id) } })
+    if (fileIds.length) {
+      // Only the files this person uploaded for a comment on this post, and only once.
+      const tied = await tx.socialCommentFile.updateMany({ where: { id: { in: fileIds }, postId: post.id, uploadedById: ctx.me.id, commentId: null }, data: { commentId: c.id } })
+      if (tied.count !== fileIds.length) throw new HttpError(409, 'A file of this comment is no longer there: attach it again')
+    }
+  })
   const name = await actorName(ctx)
   const title = trunc(post.title, 60)
-  await tell(ctx, post, mentions, 'SOCIAL_COMMENT', 'You were mentioned on a post', `${name} on "${title}": ${trunc(d.body, 160)}`)
+  const words = d.body ? trunc(d.body, 160) : `${fileIds.length} file${fileIds.length === 1 ? '' : 's'} attached`
+  await tell(ctx, post, mentions, 'SOCIAL_COMMENT', 'You were mentioned on a post', `${name} on "${title}": ${words}`)
   const others = [post.ownerId, post.designerId, post.stage === 'REVIEW' ? post.reviewerId : null].filter((id) => id && !mentions.includes(id))
-  await tell(ctx, post, others, 'SOCIAL_COMMENT', 'New comment on a post', `${name} on "${title}": ${trunc(d.body, 160)}`)
+  await tell(ctx, post, others, 'SOCIAL_COMMENT', 'New comment on a post', `${name} on "${title}": ${words}`)
   res.status(201).json({ post: await postDetail(ctx.me, post.id) })
 }
 
@@ -668,7 +686,10 @@ export async function removeComment(req: AuthedRequest, res: Response): Promise<
   if (!c) throw new HttpError(404, 'Comment not found')
   const ctx = await loadSocialByPost(me, c.postId).catch(() => { throw new HttpError(404, 'Comment not found') })
   if (!ctx.manages && c.authorId !== me.id) throw new HttpError(403, 'Only its author, or someone who runs the project, takes a comment out')
+  // Its files go with it: the rows by the database, the bytes here.
+  const files = await prisma.socialCommentFile.findMany({ where: { commentId: c.id }, select: { storedName: true } })
   await prisma.socialPostComment.delete({ where: { id: c.id } })
+  await removeStored(files.map((f) => f.storedName))
   res.json({ post: await postDetail(me, c.postId) })
 }
 
@@ -712,7 +733,7 @@ export async function sendTargetNow(req: AuthedRequest, res: Response): Promise<
   if (!target.profile.externalId || !target.profile.connectionId) throw new HttpError(422, 'Connect the account in the project settings first')
   if (target.post.changedAfterApproval) throw new HttpError(409, 'The post was changed after it was approved: approve the changes first, then send it')
   // Checked as an account Metriq posts, whatever it was set to before.
-  const refused = stops(checkTarget(rulePost(target.post, await prisma.socialAsset.findMany({ where: { postId: target.postId } })), { ...ruleTarget(target), auto: true }))
+  const refused = stops(checkTarget(rulePost(target.post, await prisma.socialAsset.findMany({ where: { postId: target.postId } }), await varsOf(target.post.brandId)), { ...ruleTarget(target), auto: true }))
   if (refused.length) throw new HttpError(422, refused.slice(0, 3).map((p) => p.message).join(' · '))
   // Taken from "not posted" (or "by hand") to "waiting" once: pressed twice, or by two people at the same
   // moment, the second finds it waiting or being posted and changes nothing, so it cannot go out twice.

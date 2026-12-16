@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, BarChart3, Clock, Download, ExternalLink, Eye, FileText, Heart, History, LayoutDashboard, Network, PencilLine, Percent, Send, TrendingUp, Users } from 'lucide-react'
+import { AlertTriangle, BarChart3, Clock, Download, ExternalLink, Eye, FileText, Heart, History, LayoutDashboard, Network, PencilLine, Percent, Send, TrendingUp, Trophy, Users } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { Card } from '../../../components/ui/Card'
 import { EmptyState } from '../../../components/ui/EmptyState'
 import { StatCard } from '../../../components/StatCard'
 import { GroupedBarChart } from '../../../components/charts/GroupedBarChart'
+import { TrendLineChart } from '../../../components/charts/TrendLineChart'
 import { useToast } from '../../../components/ui/Toast'
 import { fieldCls, fmtAgo } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
@@ -23,8 +24,8 @@ import { Chip, Delta, NetworkMark, ProjectMark, Tabs, accountName, day, dayLong,
  */
 
 type Tab = 'overview' | 'networks' | 'accounts' | 'posts'
-type Metric = 'gained' | 'posts' | 'reach' | 'views' | 'interactions'
-const METRIC_LABEL: Record<Metric, string> = { gained: 'Followers gained', posts: 'Posts', reach: 'Reach', views: 'Views', interactions: 'Interactions' }
+type Metric = 'audience' | 'gained' | 'posts' | 'reach' | 'views' | 'interactions'
+const METRIC_LABEL: Record<Metric, string> = { audience: 'Combined audience', gained: 'Followers gained', posts: 'Posts', reach: 'Reach', views: 'Views', interactions: 'Interactions' }
 const KIND_LABEL: Record<string, string> = { POST: 'Post', PHOTO: 'Photo', IMAGE: 'Photo', CAROUSEL: 'Carousel', VIDEO: 'Video', REEL: 'Reel', STORY: 'Story', SHORT: 'Short', LINK: 'Link', TEXT: 'Post', DOCUMENT: 'Document' }
 const WEEKDAY = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const th = 'px-3 py-2 text-right font-medium'
@@ -42,7 +43,7 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
   const [tab, setTab] = useState<Tab>('overview')
   const [network, setNetwork] = useState('')
   const [account, setAccount] = useState('')
-  const [metric, setMetric] = useState<Metric>('gained')
+  const [metric, setMetric] = useState<Metric>('audience')
   const [enter, setEnter] = useState<string | null>(null)
   const [history, setHistory] = useState<string | null>(null)
   const query: AnalyticsQuery = useMemo(() => ({ from, to, project: slug ?? null, network: network || null, account: account || null }), [from, to, slug, network, account])
@@ -82,7 +83,16 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
   const canEnterOne = data?.projects.find((pr) => pr.canEnter && typed.some((a) => a.project.id === pr.id && a.status !== 'ARCHIVED'))
   const stale = typed.filter((a) => a.stale && a.status === 'ACTIVE')
   const unread = (data?.accounts ?? []).filter((a) => a.connected && a.syncError)
-  const chart = useMemo(() => (data?.series.points ?? []).map((pt) => ({ label: pt.label, value: pt[metric] })), [data, metric])
+  const chart = useMemo(() => {
+    const points = data?.series.points ?? []
+    if (metric !== 'audience') return points.map((pt) => ({ label: pt.label, value: pt[metric] }))
+    // Everyone following, account by account added up: the count at the end of the period, walked back by what each step gained.
+    let after = 0
+    const out: { label: string; value: number }[] = []
+    for (let i = points.length - 1; i >= 0; i--) { out.unshift({ label: points[i].label, value: Math.max(0, (data?.followers.followers ?? 0) - after) }); after += points[i].gained }
+    return out
+  }, [data, metric])
+  const best = useMemo(() => (data?.accounts ?? []).filter((a) => (a.growth.net ?? 0) > 0).sort((a, b) => (b.growth.net ?? 0) - (a.growth.net ?? 0))[0] ?? null, [data])
   const rows = useMemo(() => [...(data?.accounts ?? [])].sort((a, b) => (b.growth.net ?? -Infinity) - (a.growth.net ?? -Infinity) || (b.growth.latest?.followers ?? 0) - (a.growth.latest?.followers ?? 0)), [data])
   // The count growth starts from can be days older than the period ("today" against a count of last week):
   // the gain is then everything since that count, and the screen says so.
@@ -144,15 +154,33 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
 
       {tab === 'overview' && (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <StatCard tone="indigo" icon={<Users />} label="Followers now" value={num(f?.followers)} caption={f ? `${f.accounts} account${f.accounts === 1 ? '' : 's'}${f.uncounted ? ` · ${f.uncounted} never counted` : ''}` : ' '} />
-            <StatCard tone="emerald" icon={<TrendingUp />} label="Followers gained" value={signed(f?.net)}
+          {choices.accounts.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show one account">
+              <button type="button" aria-pressed={!account} onClick={() => setAccount('')} className={cn('inline-flex h-8 items-center rounded-full border px-3 text-[12.5px] font-medium', !account ? 'border-primary bg-primary/10 text-primary-ink' : 'border-line bg-card text-ink-muted hover:text-ink')}>All accounts</button>
+              {accountChoices.map((a) => (
+                <button key={a.id} type="button" aria-pressed={account === a.id} onClick={() => setAccount(account === a.id ? '' : a.id)} title={`${networkLabel(a.platform)} · ${accountName(a)}`}
+                  className={cn('inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-full border py-0 pl-1 pr-3 text-[12.5px] font-medium', account === a.id ? 'border-primary bg-primary/10 text-primary-ink' : 'border-line bg-card text-ink-muted hover:text-ink')}>
+                  <NetworkMark platform={a.platform} size={22} className="rounded-full" /><span className="truncate">{accountName(a)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <h2 className="text-body-lg font-semibold text-ink">Summary</h2>
+          <div className="-mt-2 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            <StatCard tone="indigo" icon={<Users />} label="Total followers" value={num(f?.followers)} caption={f ? `${f.accounts} account${f.accounts === 1 ? '' : 's'}${f.uncounted ? ` · ${f.uncounted} never counted` : ''}` : ' '} />
+            <StatCard tone="emerald" icon={<TrendingUp />} label="Follower growth" value={signed(f?.net)}
               {...(f?.net != null && data?.followersBefore != null ? { delta: f.net - data.followersBefore, deltaLabel: signed(f.net - data.followersBefore) } : {})}
-              caption={f ? (f.net == null ? 'Needs two counts to compare' : data?.followersBefore != null ? `${signed(data.followersBefore)} in the period before` : `Across ${f.compared} of ${f.accounts} accounts`) : ' '} />
-            <StatCard tone="sky" icon={<Percent />} label="Growth" value={f?.rate == null ? '–' : signedPct(f.rate)} caption={f?.net != null ? `From ${num(f.startFollowers)} followers` : ' '} />
-            <StatCard tone="amber" icon={<Send />} label="Posts that went out" value={num(p?.posts)}
+              caption={f ? (f.net == null ? 'Needs two counts to compare' : `${f.rate == null ? '' : `${signedPct(f.rate)} · `}${data?.followersBefore != null ? `${signed(data.followersBefore)} in the period before` : `from ${num(f.startFollowers)} followers`}`) : ' '} />
+            <StatCard tone="amber" icon={<Send />} label="Posts published" value={num(p?.posts)}
               {...(p && data ? { delta: p.posts - data.postsBefore.posts, deltaLabel: signed(p.posts - data.postsBefore.posts) } : {})}
               caption={data ? `${num(data.postsBefore.posts)} in the period before` : ' '} />
+            <StatCard tone="sky" icon={<Trophy />} label="Top account" valueClassName="text-body-lg font-semibold"
+              value={best ? <span className="flex min-w-0 items-center gap-1.5"><NetworkMark platform={best.platform} size={22} className="rounded-full" /><span className="truncate">{accountName(best)}</span></span> : '–'}
+              caption={best ? `${signed(best.growth.net)} followers${best.growth.rate != null ? ` · ${signedPct(best.growth.rate)}` : ''}` : data ? 'No account gained followers in this period' : ' '} />
+            <StatCard tone="rose" icon={<AlertTriangle />} label="Needs attention" value={data ? stale.length + unread.length : '–'}
+              caption={!data ? ' ' : stale.length + unread.length === 0 ? 'Every account is counted and read' : <button type="button" onClick={() => setTab('accounts')} className="font-medium text-primary-ink hover:underline">{[unread.length ? `${unread.length} could not be read` : '', stale.length ? `${stale.length} not counted in 10 days` : ''].filter(Boolean).join(' · ')}</button>} />
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <StatCard tone="violet" icon={<Eye />} label="Reach" value={num(p?.reach)}
               {...(p?.reach != null && data?.postsBefore.reach != null ? { delta: p.reach - data.postsBefore.reach, deltaLabel: signed(p.reach - data.postsBefore.reach) } : {})}
               caption={data?.postsBefore.reach != null ? `${num(data.postsBefore.reach)} in the period before` : 'Of the posts in this period'} />
@@ -166,8 +194,9 @@ export function GrowthView({ slug, refresh = 0 }: { slug?: string | null; refres
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <Card title={METRIC_LABEL[metric]} subtitle={data ? `By ${data.series.bucket}` : undefined}
               action={<select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} aria-label="What the chart shows" className={cn(fieldBare, 'h-8 w-auto px-3 text-[12.5px]')}>{(Object.keys(METRIC_LABEL) as Metric[]).map((m) => <option key={m} value={m}>{METRIC_LABEL[m]}</option>)}</select>}>
-              {chart.some((pt) => pt.value !== 0) ? <GroupedBarChart data={chart} xKey="label" series={[{ key: 'value', label: METRIC_LABEL[metric] }]} height={250} />
-                : <EmptyState compact icon={<TrendingUp />} title="Nothing to draw yet" hint={metric === 'gained' ? 'The chart needs at least two counts of an account, one of them inside this period.' : 'No post went out in this period, or its numbers are not known yet.'} />}
+              {!chart.some((pt) => pt.value !== 0) ? <EmptyState compact icon={<TrendingUp />} title="Nothing to draw yet" hint={metric === 'audience' ? 'The chart shows the followers of all accounts together, once an account has a count.' : metric === 'gained' ? 'The chart needs at least two counts of an account, one of them inside this period.' : 'No post went out in this period, or its numbers are not known yet.'} />
+                : metric === 'audience' ? <TrendLineChart data={chart} height={250} />
+                : <GroupedBarChart data={chart} xKey="label" series={[{ key: 'value', label: METRIC_LABEL[metric] }]} height={250} />}
             </Card>
             <Card title="By network" action={data && data.networks.length > 0 ? <button type="button" onClick={() => setTab('networks')} className="text-body-sm font-medium text-primary-ink hover:underline">All numbers</button> : undefined}>
               <div className="divide-y divide-line">

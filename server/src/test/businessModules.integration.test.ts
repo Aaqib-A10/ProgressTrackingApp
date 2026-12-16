@@ -344,6 +344,70 @@ describe('Projects: waits on, time, repeating tasks', () => {
     expect(hours.rows).toEqual([{ label: 'itad member', value: 0.03 }])
   })
 
+  it('time tracking: an estimate, the time spent with when it began, what is left, and an entry put right', async () => {
+    const T = '/api/projects/tasks/BIZ-1'
+    const send = (who: typeof w.itadMember, method: 'put' | 'patch', url: string, body: object) => request(app)[method](url).set(...auth(who)).send(body)
+    const start = (await get(w.itadMember, `${T}/time`).expect(200)).body
+    expect(start).toMatchObject({ estimateMinutes: null, remainingMinutes: null, remainingSaid: false, canLog: true })
+    const had = start.loggedMinutes as number
+    // An estimate of two hours: what is left is the estimate less the time logged.
+    const planned = (await send(w.itadMember, 'put', `${T}/time/estimate`, { minutes: 120 }).expect(200)).body
+    expect(planned).toMatchObject({ estimateMinutes: 120, remainingMinutes: 120 - had, remainingSaid: false })
+    expect((await prisma.pmTask.findFirstOrThrow({ where: { code: 'BIZ-1' } })).estimateHours).toBe(2)
+
+    // 45 minutes, begun yesterday at a time that is given.
+    const began = new Date(Date.now() - 86400000).toISOString()
+    await post(w.itadMember, `${T}/time`, { minutes: 45, startedAt: new Date(Date.now() + 3600000).toISOString() }).expect(422)
+    await post(w.itadMember, `${T}/time`, { minutes: 45, startedAt: 'yesterday' }).expect(422)
+    const logged = (await post(w.itadMember, `${T}/time`, { minutes: 45, note: 'Wrote the brief', startedAt: began }).expect(200)).body
+    expect(logged).toMatchObject({ loggedMinutes: had + 45, remainingMinutes: 120 - had - 45, remainingSaid: false })
+    const entry = logged.entries.find((e: { note: string }) => e.note === 'Wrote the brief')
+    expect(entry).toMatchObject({ minutes: 45, startedAt: began, mine: true, canChange: true, running: false })
+    expect(Date.parse(entry.endedAt) - Date.parse(entry.startedAt)).toBe(45 * 60000)
+
+    // Said with the log: "this much is left". From then on, logging takes it down.
+    const said = (await post(w.itadMember, `${T}/time`, { minutes: 15, remainingMinutes: 200 }).expect(200)).body
+    expect(said).toMatchObject({ remainingMinutes: 200, remainingSaid: true })
+    expect((await post(w.itadMember, `${T}/time`, { minutes: 20 }).expect(200)).body.remainingMinutes).toBe(180)
+    // More than what is left never goes below nothing.
+    expect((await post(w.itadMember, `${T}/time`, { minutes: 300, note: 'Too much' }).expect(200)).body.remainingMinutes).toBe(0)
+    await send(w.itadMember, 'put', `${T}/time/remaining`, { minutes: 180 }).expect(200)
+
+    // An entry put right: 45 minutes were an hour.
+    const fixed = (await send(w.itadMember, 'patch', `/api/projects/time/${entry.id}`, { minutes: 60, note: 'Wrote and checked the brief' }).expect(200)).body
+    expect(fixed.remainingMinutes).toBe(165)
+    expect(fixed.entries.find((e: { id: string }) => e.id === entry.id)).toMatchObject({ minutes: 60, note: 'Wrote and checked the brief', startedAt: began })
+    await send(w.itadMember, 'patch', `/api/projects/time/${entry.id}`, { minutes: 0 }).expect(422)
+    // Somebody else's entry: not in the project sees nothing, a colleague may not, whoever manages the project may.
+    await send(w.leadgenMember, 'patch', `/api/projects/time/${entry.id}`, { minutes: 5 }).expect(404)
+    const byLead = (await send(w.itadLead, 'patch', `/api/projects/time/${entry.id}`, { note: 'Checked by the lead' }).expect(200)).body
+    expect(byLead.entries.find((e: { id: string }) => e.id === entry.id)).toMatchObject({ minutes: 60, note: 'Checked by the lead', mine: false, canChange: true })
+    // Taken out: what was said to be left goes back up.
+    await request(app).delete(`/api/projects/time/${entry.id}`).set(...auth(w.itadMember)).expect(204)
+    const after = (await get(w.itadMember, `${T}/time`).expect(200)).body
+    expect(after.remainingMinutes).toBe(225)
+    expect(after.entries.some((e: { id: string }) => e.id === entry.id)).toBe(false)
+
+    // What is left, said by hand, and taken back: it is worked out from the estimate again.
+    expect((await send(w.itadMember, 'put', `${T}/time/remaining`, { minutes: 30 }).expect(200)).body).toMatchObject({ remainingMinutes: 30, remainingSaid: true })
+    await send(w.itadMember, 'put', `${T}/time/remaining`, { minutes: -5 }).expect(422)
+    const worked = (await send(w.itadMember, 'put', `${T}/time/remaining`, { minutes: null }).expect(200)).body
+    expect(worked).toMatchObject({ remainingSaid: false, remainingMinutes: Math.max(0, 120 - worked.loggedMinutes) })
+    // No estimate, nothing said: nothing is left to show.
+    expect((await send(w.itadMember, 'put', `${T}/time/estimate`, { minutes: null }).expect(200)).body).toMatchObject({ estimateMinutes: null, remainingMinutes: null })
+    await send(w.leadgenMember, 'put', `${T}/time/estimate`, { minutes: 60 }).expect(404)
+    // The estimate is a field of the task: on a task this member neither made nor was given, they log time and say
+    // what is left, but its estimate is for its maker, its assignees and the project's admins.
+    const other = '/api/projects/tasks/BIZ-2'
+    expect((await get(w.itadMember, `${T}/time`).expect(200)).body.canEstimate).toBe(true)
+    expect((await get(w.itadMember, `${other}/time`).expect(200)).body).toMatchObject({ canLog: true, canEstimate: false })
+    expect((await send(w.itadMember, 'put', `${other}/time/estimate`, { minutes: 60 }).expect(403)).body.error).toMatch(/tasks you created or are assigned to/)
+    expect((await send(w.itadLead, 'put', `${other}/time/estimate`, { minutes: 60 }).expect(200)).body).toMatchObject({ estimateMinutes: 60, canEstimate: true })
+    await send(w.itadMember, 'put', `${other}/time/remaining`, { minutes: 30 }).expect(200)
+    await send(w.itadLead, 'put', `${other}/time/estimate`, { minutes: null }).expect(200)
+    await send(w.itadLead, 'put', `${other}/time/remaining`, { minutes: null }).expect(200)
+  })
+
   it('a repeating task appears on its day, once', async () => {
     expect(firstOn('WEEKLY', 1, '2026-11-25')).toBe('2026-11-30') // the next Monday
     expect(firstOn('MONTHLY', 15, '2026-11-25')).toBe('2026-12-15')

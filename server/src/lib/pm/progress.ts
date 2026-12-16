@@ -23,7 +23,10 @@ export interface PersonProgress {
   docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number; reviews: number
 }
 export interface Totals { tasksDone: number; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number }
-export interface PageLine { fileId: string | null; name: string; kind: string; project: { key: string; name: string }; section: string | null; writer: Person | null; by: Person; at: string }
+/** `gone`: the page was deleted since (it is still counted, but cannot be opened). `to`: who it was sent to. `note`: what was said with the step. */
+export interface PageLine { fileId: string | null; name: string; kind: string; project: { key: string; name: string }; section: string | null; writer: Person | null; by: Person; at: string; gone: boolean; to: string | null; note: string | null }
+/** A page someone wrote in during the period: the words added, by whom, and when last. */
+export interface WordsLine { fileId: string; name: string; project: { key: string; name: string }; section: string | null; words: number; by: Person[]; at: string; gone: boolean }
 export interface TaskLine { code: string; title: string; project: { key: string; name: string }; assignees: Person[]; completedAt: string; dueAt: string | null; onTime: boolean | null }
 export type Bucket = 'day' | 'week' | 'month'
 export interface SeriesPoint { start: string; label: string; tasksDone: number; docsApproved: number; docsLive: number }
@@ -38,6 +41,11 @@ export interface Progress {
   bySection: { project: string; projectName: string; section: string; started: number; approved: number; live: number }[]
   published: PageLine[]
   approved: PageLine[]
+  /** The pages behind the other numbers, so each number can be opened: begun, sent for approval, sent back, written in. */
+  started: PageLine[]
+  sent: PageLine[]
+  sentBack: PageLine[]
+  written: WordsLine[]
   tasks: TaskLine[]
   /** Some word counts were still being worked out when this was read (a very large period): the number is a floor. */
   wordsPartial: boolean
@@ -74,9 +82,11 @@ interface Loaded {
   done: { id: string; code: string; title: string; projectId: string; dueAt: Date | null; completedAt: Date; assignees: Person[] }[]
   created: { createdById: string; projectId: string }[]
   time: { userId: string; minutes: number; projectId: string }[]
-  events: { type: string; actorId: string; fileId: string | null; fileName: string; fileKind: string; categoryName: string | null; at: Date; projectId: string; imported: boolean; writerId: string | null }[]
-  revisions: { id: string; fileId: string; number: number; authorId: string; added: number | null; projectId: string }[]
+  events: { type: string; actorId: string; fileId: string | null; fileName: string; fileKind: string; categoryName: string | null; at: Date; projectId: string; imported: boolean; writerId: string | null; gone: boolean; to: string | null; note: string | null }[]
+  revisions: { id: string; fileId: string; number: number; authorId: string; added: number | null; projectId: string; savedAt: Date; fileName: string; section: string | null; gone: boolean }[]
 }
+
+const textOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
 
 async function load(projectIds: string[], from: Date, to: Date, light = false): Promise<Loaded> {
   const inRange = { gte: from, lte: to }
@@ -90,12 +100,12 @@ async function load(projectIds: string[], from: Date, to: Date, light = false): 
     prisma.pmTimeEntry.findMany({ where: { task: { projectId: { in: projectIds }, deletedAt: null }, startedAt: inRange, minutes: { gt: 0 } }, select: { userId: true, minutes: true, task: { select: { projectId: true } } } }),
     prisma.pmFileEvent.findMany({
       where: { projectId: { in: projectIds }, at: inRange, type: { in: [...STEPS] } },
-      select: { type: true, actorId: true, fileId: true, fileName: true, fileKind: true, categoryName: true, at: true, projectId: true, data: true, file: { select: { uploadedById: true } } },
+      select: { type: true, actorId: true, fileId: true, fileName: true, fileKind: true, categoryName: true, at: true, projectId: true, data: true, note: true, file: { select: { uploadedById: true, deletedAt: true } } },
       orderBy: { at: 'desc' },
     }),
     light ? Promise.resolve([]) : prisma.pmDocRevision.findMany({
       where: { file: { projectId: { in: projectIds } }, kind: 'EDIT', savedAt: inRange },
-      select: { id: true, fileId: true, number: true, authorId: true, added: true, file: { select: { projectId: true } } },
+      select: { id: true, fileId: true, number: true, authorId: true, added: true, savedAt: true, file: { select: { projectId: true, name: true, deletedAt: true, category: { select: { name: true } } } } },
     }),
   ])
   return {
@@ -107,8 +117,12 @@ async function load(projectIds: string[], from: Date, to: Date, light = false): 
       imported: !!(e.data && typeof e.data === 'object' && !Array.isArray(e.data) && (e.data as { imported?: unknown }).imported),
       // Whoever began the page wrote it; a page that was deleted for good is still counted, with no writer.
       writerId: e.file?.uploadedById ?? (e.type === 'CREATED' ? e.actorId : null),
+      // Deleted for good, or in the Trash: counted all the same, but there is nothing to open.
+      gone: !e.file || !!e.file.deletedAt,
+      to: e.data && typeof e.data === 'object' && !Array.isArray(e.data) ? textOf((e.data as { to?: unknown }).to) : null,
+      note: textOf(e.note),
     })),
-    revisions: revisions.map((r) => ({ id: r.id, fileId: r.fileId, number: r.number, authorId: r.authorId, added: r.added, projectId: r.file.projectId })),
+    revisions: revisions.map((r) => ({ id: r.id, fileId: r.fileId, number: r.number, authorId: r.authorId, added: r.added, projectId: r.file.projectId, savedAt: r.savedAt, fileName: r.file.name, section: r.file.category?.name ?? null, gone: !!r.file.deletedAt })),
   }
 }
 
@@ -236,8 +250,21 @@ export async function progress(projectIds: string[], from: Date, to: Date, tz: s
 
   const line = (e: (typeof live)[number]): PageLine => {
     const p = projectOf.get(e.projectId)
-    return { fileId: e.fileId, name: e.fileName, kind: e.fileKind, project: { key: p?.key ?? '', name: p?.name ?? '' }, section: e.categoryName, writer: person(e.writerId), by: person(e.actorId) ?? { id: e.actorId, name: 'Someone' }, at: e.at.toISOString() }
+    return { fileId: e.fileId, name: e.fileName, kind: e.fileKind, project: { key: p?.key ?? '', name: p?.name ?? '' }, section: e.categoryName, writer: person(e.writerId), by: person(e.actorId) ?? { id: e.actorId, name: 'Someone' }, at: e.at.toISOString(), gone: e.gone, to: e.to, note: e.note }
   }
+
+  // The pages behind "words written": one line a page, with the words added to it by the people asked about.
+  const pages = new Map<string, WordsLine & { ids: Set<string> }>()
+  for (const r of d.revisions) {
+    if (!mine(r.authorId) || !(r.added && r.added > 0)) continue
+    const p = projectOf.get(r.projectId)
+    const have = pages.get(r.fileId) ?? { fileId: r.fileId, name: r.fileName, project: { key: p?.key ?? '', name: p?.name ?? '' }, section: r.section, words: 0, by: [], at: r.savedAt.toISOString(), gone: r.gone, ids: new Set<string>() }
+    have.words += r.added
+    if (r.savedAt.toISOString() > have.at) have.at = r.savedAt.toISOString()
+    if (!have.ids.has(r.authorId)) { have.ids.add(r.authorId); const who = person(r.authorId); if (who) have.by.push(who) }
+    pages.set(r.fileId, have)
+  }
+  const written: WordsLine[] = [...pages.values()].map(({ ids: _ids, ...w }) => w).sort((a, b) => b.words - a.words || a.name.localeCompare(b.name))
 
   const { bucket, points } = buckets(from, to, tz)
   const tally = (dates: Date[]) => { const m = new Map<string, number>(); for (const x of dates) { const k = bucketOf(x, bucket, tz); m.set(k, (m.get(k) ?? 0) + 1) } return m }
@@ -248,6 +275,10 @@ export async function progress(projectIds: string[], from: Date, to: Date, tz: s
     totals, onTimeRate, bucket, series, byPerson, byProject, bySection,
     published: f(live).slice(0, LIST_MAX).map(line),
     approved: f(approvedEv).slice(0, LIST_MAX).map(line),
+    started: f(started).slice(0, LIST_MAX).map(line),
+    sent: f(sent).slice(0, LIST_MAX).map(line),
+    sentBack: f(sentBack).slice(0, LIST_MAX).map(line),
+    written: written.slice(0, LIST_MAX),
     tasks: doneMine.slice(0, LIST_MAX).map((t) => {
       const p = projectOf.get(t.projectId)
       return { code: t.code, title: t.title, project: { key: p?.key ?? '', name: p?.name ?? '' }, assignees: t.assignees, completedAt: t.completedAt.toISOString(), dueAt: t.dueAt?.toISOString() ?? null, onTime: t.dueAt ? t.completedAt <= t.dueAt : null }

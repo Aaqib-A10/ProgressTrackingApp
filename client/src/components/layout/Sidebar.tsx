@@ -141,8 +141,10 @@ export function Sidebar({ user, onNavigate }: { user: CurrentUser; onNavigate?: 
       try { localStorage.setItem(NAV_STORE, JSON.stringify(next)) } catch { /* ignore */ }
       return next
     })
+    // Also when the sections themselves arrive (a section that hangs on a company switch is not there on the
+    // first paint, so a page opened by its address would show its own section closed).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname])
+  }, [location.pathname, groupTitles.join('|')])
 
   // Unread badges: check every minute while the tab is in front, and again after visiting
   // Feedback or QA (reading there marks things read).
@@ -290,7 +292,7 @@ export function Sidebar({ user, onNavigate }: { user: CurrentUser; onNavigate?: 
                       <GroupIcon size={12} strokeWidth={2.2} />
                     </span>
                   )}
-                  <span className="truncate">{group.title}</span>
+                  <span className="truncate tracking-[-0.02em]" title={group.title}>{group.title}</span>
                 </span>
                 <ChevronRight
                   size={13}

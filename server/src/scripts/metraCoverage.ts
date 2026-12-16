@@ -35,6 +35,7 @@ if (flag('--erp')) process.env.DATABASE_URL = url.replace(/\/[^/?]+(\?|$)/, '/pu
 const NOT_A_DATA_SCREEN: Record<string, string> = {
   'data-import': 'a form that brings people and tasks in from a file: it holds no data of its own',
   connectors: 'a settings screen: the keys that connect Claude and other assistants',
+  'social-webhooks': "a settings screen of a social project: the addresses of other systems that are told about its posts, each with a secret",
 }
 
 /** Read routes Metra reads through a tool of its own (or its search), not through metriq_data. */
@@ -68,6 +69,11 @@ const NOT_DATA: Record<string, string> = {
   '/api/social/media/:id/:exp/:sig/:file': "a picture or a video of a post, for the network that is about to post it (a signed address for one file)",
   '/api/social/connections/:id/accounts': 'the pages of a network sign-in, read live from the network to pick one: a picker; social.connections says what is connected',
   '/api/social/posts/:id/check': "what the networks would refuse about a post, while it is written: the post's screen; social.post gives the post",
+  '/api/social/comment-files/:id/file': "a file attached to a comment on a social post, to look at or download; social.post names the files of each comment",
+  '/api/social/library/:id/file': "a file of a social project's Media Library, to look at or download; social.media lists the files",
+  '/api/social/stock': 'a search of free stock photos at Pexels for the Media Library: nothing of the company is in it',
+  '/api/social/projects/:slug/webhooks': "the webhooks of a social project: settings, each with a secret that is shown once",
+  '/api/social/webhooks/:id/deliveries': 'the messages sent to one webhook of a social project (its log, on the Webhooks screen)',
   '/api/live': 'the quiet connection of an open tab (it carries only "something is new", never a record)',
   '/api/dialer/settings': 'settings of the Lead Dialer',
   '/api/dialer/prefs': "a person's own Lead Dialer settings",
@@ -382,6 +388,10 @@ async function main() {
         'social.networks': [{ item: MORE_TRUTH.social.project }],
         'social.results': [{ item: MORE_TRUTH.social.project }],
         'social.connections': [{ item: MORE_TRUTH.social.project }],
+        'social.engagement': [{ item: MORE_TRUTH.social.project }],
+        'social.media': [{ item: MORE_TRUTH.social.project }],
+        'social.templates': [{ item: MORE_TRUTH.social.project }],
+        'social.schedule': [{ item: MORE_TRUTH.social.project }],
         'qa.evaluation': evaluated ? [{ item: evaluated.agent.name }] : [],
       }
       for (const name of ACCOUNTS) {

@@ -111,6 +111,12 @@ describe('progress report', () => {
     expect(r.bySection).toEqual([{ project: K, projectName: 'Progress site', section: 'Blogs', started: 1, approved: 1, live: 1 }])
     expect(r.published).toHaveLength(1)
     expect(r.published[0]).toMatchObject({ fileId: pageId, name: 'How to recycle a laptop', section: 'Blogs', project: { key: K }, writer: { id: w.itadMember.id }, by: { id: w.itadLead.id } })
+    // Every number can be opened: the pages begun, sent for approval, sent back and written in are listed with who and when.
+    expect(r.started).toEqual([expect.objectContaining({ fileId: pageId, name: 'How to recycle a laptop', section: 'Blogs', gone: false, by: expect.objectContaining({ id: w.itadMember.id }) })])
+    expect(r.sent).toHaveLength(r.totals.docsSent)
+    expect(r.sent[0]).toMatchObject({ fileId: pageId, name: 'How to recycle a laptop', gone: false, by: { id: w.itadMember.id }, project: { key: K } })
+    expect(r.sentBack).toEqual([expect.objectContaining({ fileId: pageId, gone: false, by: expect.objectContaining({ id: w.itadLead.id }), writer: expect.objectContaining({ id: w.itadMember.id }) })])
+    expect(r.written).toEqual([expect.objectContaining({ fileId: pageId, name: 'How to recycle a laptop', section: 'Blogs', words: r.totals.words, gone: false, by: [expect.objectContaining({ id: w.itadMember.id })] })])
     expect(r.tasks).toEqual([expect.objectContaining({ code: t1.code, title: 'Write the home page', onTime: true, assignees: [expect.objectContaining({ id: w.itadMember.id })] })])
     expect(r.people.map((p: { id: string }) => p.id)).toEqual(expect.arrayContaining([w.itadLead.id, w.itadMember.id, w.inventoryMember.id]))
   })

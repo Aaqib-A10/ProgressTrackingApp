@@ -78,6 +78,23 @@ describe('Department Studio', () => {
     expect(r.body.blockOff).toBeUndefined()
   })
 
+  it('a menu made before the Social workspace got its other screens gets them, until a lead keeps one of them', async () => {
+    const SUITE = ['social-engagement', 'social-posts', 'social-media', 'social-templates', 'social-accounts', 'social-schedule', 'social-webhooks']
+    const menu = (blocks: string[]) => prisma.department.update({ where: { id: salesId }, data: { layout: { member: blocks, lead: ['dashboard'] } } })
+    await setCompanyFlag('social-studio', S, true, 'test')
+    await menu(['dashboard', 'social-projects', 'social-calendar'])
+    expect((await me(member)).blocks).toEqual(['dashboard', 'social-projects', 'social-calendar', ...SUITE])
+    // With one of them in the menu, the menu is as the lead made it.
+    await menu(['dashboard', 'social-projects', 'social-posts'])
+    expect((await me(member)).blocks).toEqual(['dashboard', 'social-projects', 'social-posts'])
+    // A menu with no social screen gets none, and with the workspace switched off nothing is added.
+    await menu(['dashboard', 'my-todo'])
+    expect((await me(member)).blocks).toEqual(['dashboard', 'my-todo'])
+    await setCompanyFlag('social-studio', S, false, 'test')
+    await menu(['dashboard', 'social-projects'])
+    expect((await me(member)).blocks).toEqual(['dashboard', 'social-projects'])
+  })
+
   it('is switched off for 99 Technologies: nothing changes for them', async () => {
     // As the migration sets it for 99 Technologies (another test may have cleared the switches).
     await setCompanyFlag('department-studio', HOME_COMPANY_ID, false, 'test')

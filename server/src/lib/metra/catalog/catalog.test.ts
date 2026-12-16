@@ -341,7 +341,7 @@ describe('screens read as they come, and the rest of the app (the full audit of 
 
   it('the Social workspace is offered to the people who have a place in it (the social team, the leads, anyone in a social project), with its switch on', () => {
     const social = (a: Asker) => readable(a).filter((e) => e.key.startsWith('social.')).map((e) => e.key).sort()
-    const every = ['social.connections', 'social.counts', 'social.growth', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.work']
+    const every = ['social.connections', 'social.counts', 'social.engagement', 'social.growth', 'social.media', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.schedule', 'social.templates', 'social.work']
     // Being in Marketing is not enough, and neither is being the Super Admin while the switch is off: the label is what counts.
     expect(social(asker('MEMBER', ['MARKETING']))).toEqual([])
     expect(social(asker('SUPER_ADMIN', []))).toEqual([])
@@ -355,6 +355,11 @@ describe('screens read as they come, and the rest of the app (the full audit of 
     expect(pick(inIt, 'how many followers did we gain last week')[0]?.key).toBe('social.growth')
     expect(pick(inIt, 'how much work did the social team do last week').map((e) => e.key)).toContain('social.work')
     expect(pick(inIt, 'which posts are waiting for approval').map((e) => e.key)).toContain('social.posts')
+    // The rest of the workspace: what people wrote under the posts, the library, the templates and the posting times.
+    expect(pick(inIt, 'which comments on our posts still wait for an answer').map((e) => e.key)).toContain('social.engagement')
+    expect(pick(inIt, 'what is in the media library').map((e) => e.key)).toContain('social.media')
+    expect(pick(inIt, 'which hashtag groups do we have').map((e) => e.key)).toContain('social.templates')
+    expect(pick(inIt, 'what are our posting times').map((e) => e.key)).toContain('social.schedule')
     expect(pick(inIt, 'kitne followers barhe is mahine').map((e) => e.key)).toContain('social.growth')
     // Network by network, post by post, and which accounts are connected.
     expect(guide, 'social.networks').toContain('social.networks')

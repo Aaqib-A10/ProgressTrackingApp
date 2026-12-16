@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowRight, Crop, Download, ExternalLink, FileText, Film, ImagePlus, Link2, RotateCcw, Upload, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, BookmarkPlus, Crop, Download, ExternalLink, FileText, Film, ImagePlus, Images, Link2, Maximize2, Play, RotateCcw, Upload, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { MediaViewer, type MediaItem } from '../../../components/ui/MediaViewer'
@@ -10,6 +10,7 @@ import { sessionHeaders } from '../../../lib/session'
 import { assetHref, isPicture, isVideoFile, socialApi, type PostAsset, type PostDetail, type Problem, type Shape } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
 import { fieldBare } from './socialUi'
+import { MediaPicker } from './suiteUi'
 
 /**
  * The files of a post, round by round: pictures, a video, a document, or a link to where the creative
@@ -116,12 +117,15 @@ const sizeOf = (a: PostAsset) => [a.width && a.height ? `${a.width} × ${a.heigh
 
 export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEdit: boolean; onChanged: (p: PostDetail) => void }) {
   const { addToast } = useToast()
+  /** Files being kept in the library right now. */
+  const keeping = useRef(new Set<string>())
   const input = useRef<HTMLInputElement>(null)
   const coverInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [link, setLink] = useState<string | null>(null)
   const [view, setView] = useState<MediaItem | null>(null)
   const [tool, setTool] = useState<string | null>(null)
+  const [library, setLibrary] = useState(false)
   const current = Math.max(post.round, 1)
   const media = post.assets.filter((a) => a.role !== 'COVER')
   const cover = post.assets.find((a) => a.role === 'COVER') ?? null
@@ -203,6 +207,7 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
           <span className="flex items-center gap-1">
             <input ref={input} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
             <Button size="sm" variant="secondary" leadingIcon={<Upload size={13} />} disabled={!!busy} onClick={() => input.current?.click()}>{busy ? 'Uploading…' : 'Add files'}</Button>
+            <Button size="sm" variant="ghost" leadingIcon={<Images size={13} />} onClick={() => setLibrary(true)} title="Pictures and videos kept in this project's Media Library">Library</Button>
             <Button size="sm" variant="ghost" leadingIcon={<Link2 size={13} />} onClick={() => setLink(link == null ? '' : null)}>Add a link</Button>
           </span>
         )}
@@ -221,33 +226,43 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
           <div key={r} className={cn('mb-2 rounded-btn border px-2.5 py-2', now ? 'border-line' : 'border-dashed border-line opacity-75')}>
             {(rounds.length > 1 || current > 1) && <p className="mb-1.5 text-[11.5px] font-medium text-ink-muted">Round {r}{now ? ' · current' : ' · earlier'}</p>}
             {!list.length ? <p className="py-3 text-center text-body-sm text-ink-faint">{now && current > 1 ? 'The new creative goes here.' : 'No creative yet. Add the pictures, the video (up to 250 MB) or a link to it.'}</p> : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              <div className={cn('grid gap-2', list.length === 1 && (isPicture(list[0]) || (list[0].file && isVideoFile(list[0]))) ? 'grid-cols-1' : 'grid-cols-3 sm:grid-cols-4')}>
                 {list.map((a, i) => {
                   const warn = now ? warned.get(a.id) : undefined
+                  // One picture or one video is shown large, and the video plays right here; several are a grid of previews.
+                  const alone = list.length === 1
+                  const edge = warn ? (warn.stops ? 'border-danger' : 'border-warning') : 'border-line'
                   return (
                     <div key={a.id} className="group relative">
                       {isPicture(a) ? (
-                        <button type="button" onClick={() => open(a)} className={cn('block aspect-square w-full overflow-hidden rounded-md border bg-slate-100', warn ? (warn.stops ? 'border-danger' : 'border-warning') : 'border-line')} title={warn ? warn.message : `${a.name}${sizeOf(a) ? ` · ${sizeOf(a)}` : ''}`}>
-                          <img src={`${assetHref(a.id)}?inline=1&v=${a.size}`} alt={a.altText || a.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                        <button type="button" onClick={() => open(a)} className={cn('block w-full overflow-hidden rounded-md border bg-slate-100', alone ? 'aspect-video' : 'aspect-square', edge)} title={warn ? warn.message : `${a.name}${sizeOf(a) ? ` · ${sizeOf(a)}` : ''}`}>
+                          <img src={`${assetHref(a.id)}?inline=1&v=${a.size}`} alt={a.altText || a.name} loading="lazy" decoding="async" className={cn('h-full w-full', alone ? 'object-contain' : 'object-cover')} />
                         </button>
                       ) : a.file && isVideoFile(a) ? (
-                        <button type="button" onClick={() => open(a)} title={warn ? warn.message : a.name}
-                          className={cn('flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border bg-slate-50 px-1.5 text-center text-[11px] text-ink-muted hover:text-ink', warn ? (warn.stops ? 'border-danger' : 'border-warning') : 'border-line hover:border-line-strong')}>
-                          <Film size={18} /><span className="line-clamp-2 break-all">{a.name}</span><span className="text-[10px] tabular-nums text-ink-faint">{sizeOf(a)}</span>
-                        </button>
+                        <VideoPreview asset={a} poster={now && cover ? `${assetHref(cover.id)}?inline=1&v=${cover.size}` : undefined} large={alone} edge={edge} title={warn ? warn.message : `${a.name}${sizeOf(a) ? ` · ${sizeOf(a)}` : ''}`} onOpen={() => open(a)} />
                       ) : (
                         <a href={a.file ? assetHref(a.id) : a.url ?? '#'} target={a.file ? undefined : '_blank'} rel="noreferrer noopener" title={a.name}
                           className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border border-line bg-slate-50 px-1.5 text-center text-[11px] text-ink-muted hover:border-line-strong hover:text-ink">
                           {a.file ? <FileText size={18} /> : <ExternalLink size={18} />}<span className="line-clamp-2 break-all">{a.name}</span>{a.file && <span className="inline-flex items-center gap-0.5 text-[10px] text-ink-faint"><Download size={9} />{fmtBytes(a.size)}</span>}
                         </a>
                       )}
-                      {canEdit && now && (
+                      {((canEdit && now) || a.file) && (
                         <span className="absolute inset-x-0.5 top-0.5 flex justify-between opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                           <span className="flex gap-0.5">
-                            {list.length > 1 && i > 0 && <IconBtn label="Move earlier" onClick={() => move(list, i, -1)}><ArrowLeft size={11} /></IconBtn>}
-                            {list.length > 1 && i < list.length - 1 && <IconBtn label="Move later" onClick={() => move(list, i, 1)}><ArrowRight size={11} /></IconBtn>}
+                            {canEdit && now && list.length > 1 && i > 0 && <IconBtn label="Move earlier" onClick={() => move(list, i, -1)}><ArrowLeft size={11} /></IconBtn>}
+                            {canEdit && now && list.length > 1 && i < list.length - 1 && <IconBtn label="Move later" onClick={() => move(list, i, 1)}><ArrowRight size={11} /></IconBtn>}
                           </span>
-                          <IconBtn label={`Remove ${a.name}`} onClick={() => void act(() => socialApi.removeAsset(a.id))}><X size={11} /></IconBtn>
+                          <span className="flex gap-0.5">
+                            {alone && a.file && isVideoFile(a) && <IconBtn label={canEdit && now ? 'Open it: pick the cover' : 'Open it larger'} onClick={() => open(a)}><Maximize2 size={11} /></IconBtn>}
+                            {canEdit && a.file && <IconBtn label="Keep it in the project's Media Library" onClick={() => {
+                              // One copy for one press: a second press while the first is on its way does nothing.
+                              if (keeping.current.has(a.id)) return
+                              keeping.current.add(a.id)
+                              socialApi.toLibrary(a.id).then(() => addToast({ type: 'success', message: `${a.name} is kept in the Media Library` })).catch((e) => addToast({ type: 'error', message: whyNot(e) })).finally(() => keeping.current.delete(a.id))
+                            }}><BookmarkPlus size={11} /></IconBtn>}
+                            {a.file && <a href={assetHref(a.id)} aria-label={`Download ${a.name}`} title="Download" className={iconCls}><Download size={11} /></a>}
+                            {canEdit && now && <IconBtn label={`Remove ${a.name}`} onClick={() => void act(() => socialApi.removeAsset(a.id))}><X size={11} /></IconBtn>}
+                          </span>
                         </span>
                       )}
                       <span className="pointer-events-none absolute inset-x-0.5 bottom-0.5 flex items-center justify-between gap-1">
@@ -290,6 +305,8 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
       )}
 
       {view && <MediaViewer item={view} onClose={() => setView(null)} />}
+      {library && <MediaPicker slug={post.project.slug} title="Add from the Media Library" confirm="Add to the post" onClose={() => setLibrary(false)}
+        onPick={async (items) => { try { onChanged((await socialApi.fromLibrary(post.id, items.map((m) => m.id))).post); setLibrary(false) } catch (e) { addToast({ type: 'error', message: whyNot(e, 'Could not add the files') }) } }} />}
       {edited && (isVideoFile(edited)
         ? <VideoTool post={post} asset={edited} onClose={() => setTool(null)} onChanged={onChanged} />
         : <PictureTool post={post} asset={edited} warning={warned.get(edited.id)} onClose={() => setTool(null)} onChanged={onChanged} />)}
@@ -297,9 +314,41 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
   )
 }
 
+const iconCls = 'rounded bg-card/95 p-1 text-ink-muted shadow-xs ring-1 ring-line hover:text-ink'
 const IconBtn = ({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) => (
-  <button type="button" aria-label={label} title={label} onClick={onClick} className="rounded bg-card/95 p-1 text-ink-muted shadow-xs ring-1 ring-line hover:text-ink">{children}</button>
+  <button type="button" aria-label={label} title={label} onClick={onClick} className={iconCls}>{children}</button>
 )
+
+/**
+ * A video of the creative, seen without downloading it. Alone it is shown large and plays right here; among
+ * other files it is a small picture of its first frame (or its cover) that opens the player. A file the browser
+ * cannot play (a .mov outside Safari) falls back to its name.
+ */
+function VideoPreview({ asset, poster, large, edge, title, onOpen }: { asset: PostAsset; poster?: string; large: boolean; edge: string; title: string; onOpen: () => void }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => { setFailed(false) }, [asset.id, asset.size])
+  if (failed) {
+    return (
+      <button type="button" onClick={onOpen} title={title} className={cn('flex w-full flex-col items-center justify-center gap-1 rounded-md border bg-slate-50 px-1.5 text-center text-[11px] text-ink-muted hover:text-ink', large ? 'aspect-video' : 'aspect-square', edge)}>
+        <Film size={18} /><span className="line-clamp-2 break-all">{asset.name}</span><span className="text-[10px] tabular-nums text-ink-faint">{sizeOf(asset)}</span>
+      </button>
+    )
+  }
+  if (large) {
+    return (
+      <div className={cn('aspect-video w-full overflow-hidden rounded-md border bg-slate-950', edge)} title={title}>
+        <video src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} poster={poster} controls playsInline preload="metadata" onError={() => setFailed(true)} className="h-full w-full object-contain" aria-label={asset.name} />
+      </div>
+    )
+  }
+  return (
+    <button type="button" onClick={onOpen} title={title} className={cn('relative block aspect-square w-full overflow-hidden rounded-md border bg-slate-950', edge)}>
+      {/* #t=0.1 makes the browser draw the first frame instead of an empty box. */}
+      <video src={`${assetHref(asset.id)}?inline=1&v=${asset.size}#t=0.1`} poster={poster} muted playsInline preload="metadata" tabIndex={-1} onError={() => setFailed(true)} className="pointer-events-none h-full w-full object-cover" />
+      <span className="absolute inset-0 flex items-center justify-center"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-card/90 text-ink shadow-xs"><Play size={14} className="translate-x-px" /></span></span>
+    </button>
+  )
+}
 
 // ---------- one picture: its shape, its alt text ----------
 

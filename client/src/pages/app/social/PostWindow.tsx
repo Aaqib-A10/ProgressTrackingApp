@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Copy, ExternalLink, Trash2 } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, Copy, ExternalLink, ListPlus, Trash2 } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
@@ -7,10 +7,13 @@ import { PersonAvatar, fieldCls, fmtAgo } from '../../../components/projects/pmU
 import { errMsg } from '../../../lib/projectsApi'
 import { FORMATS, socialApi, type PostDetail, type PostInput, type Project, type Step, type TargetOptions } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { FORMAT_LABEL, NetworkMark, STAGE_META, StageChip, Tabs, eventText, networkLabel, when } from './socialUi'
+import { TimeRows, postTime } from '../../../components/time/TimeTracking'
+import { FORMAT_LABEL, NetworkMark, STAGE_META, StageChip, Tabs, eventText, fieldBare, networkLabel, when } from './socialUi'
 import { StepButtons, StepDialog } from './StageActions'
 import { Creative } from './PostMedia'
 import { HowItGoesOut, Numbers, tidy } from './PostOut'
+import { Thread } from './PostThread'
+import { CaptionTools, addTags } from './ComposerTools'
 
 /**
  * One post, opened: its words (with a count against each network's limit and, where wanted, words
@@ -50,6 +53,10 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
   const [side, setSide] = useState<'comments' | 'history'>('comments')
   const [words, setWords] = useState<string>('all')
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [tplName, setTplName] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
+  const captionBox = useRef<HTMLTextAreaElement>(null)
+  const timeSource = useMemo(() => postTime(postId), [postId])
   const touched = useRef(false)
   const shown = useRef<PostDetail | null>(null)
   shown.current = post
@@ -141,10 +148,49 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
     if (touched.current) onChanged()
     onClose()
   }
+  /** One of "Add to queue" and "Save as template" is on its way (a ref: state is not there yet on a second press). */
+  const going = useRef(false)
   /** A step is taken on what is saved: what is on screen is saved first. */
   async function startStep(s: Step) {
     if (dirty && !(await save())) return
     setStep(s)
+  }
+  /** "Add to queue": the post goes on the project's next free posting time. */
+  async function queueIt() {
+    // Taken before the first wait: a second press while the post is still being saved does nothing.
+    if (working || going.current) return
+    going.current = true
+    setWorking(true)
+    try {
+      if ((dirty && !(await save())) || !post) return
+      const r = await socialApi.queuePost(post.id)
+      changed(r.post)
+      addToast({ type: 'success', message: r.post.scheduledAt ? `On the next free posting time: ${when(r.post.scheduledAt)}` : 'Added to the queue' })
+    } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not add it to the queue') }) } finally { going.current = false; setWorking(false) }
+  }
+  async function keepAsTemplate() {
+    const name = (tplName ?? '').trim()
+    if (!name || working || going.current) return
+    going.current = true
+    setWorking(true)
+    try {
+      if ((dirty && !(await save())) || !post) return
+      await socialApi.saveAsTemplate(post.id, name)
+      setTplName(null)
+      addToast({ type: 'success', message: `Kept as the template "${name}": start new posts from it on the Templates screen` })
+    } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not keep it as a template') }) } finally { going.current = false; setWorking(false) }
+  }
+  /** Text put in where the cursor is, in the caption that is on screen (the shared one, or one account's own). */
+  function intoCaption(text: string) {
+    if (!draft) return
+    const own = words !== 'all' && draft.accountIds.includes(words)
+    const cur = own ? draft.captions[words] ?? '' : draft.caption
+    const el = captionBox.current
+    const from = el?.selectionStart ?? cur.length
+    const to = el?.selectionEnd ?? cur.length
+    const next = (cur.slice(0, from) + text + cur.slice(to)).slice(0, 40000)
+    if (own) set('captions', { ...draft.captions, [words]: next }); else set('caption', next)
+    window.requestAnimationFrame(() => { if (el) { el.focus(); el.selectionStart = el.selectionEnd = Math.min(next.length, from + text.length) } })
   }
 
   const accounts = project?.accounts.filter((a) => a.status !== 'ARCHIVED' || draft?.accountIds.includes(a.id)) ?? []
@@ -181,6 +227,12 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                     <Button variant="danger" size="sm" onClick={async () => { try { await socialApi.archivePost(post.id); addToast({ type: 'success', message: 'Post archived' }); onChanged(); onClose() } catch (e) { addToast({ type: 'error', message: errMsg(e) }); setConfirmArchive(false) } }}>Archive</Button>
                     <Button variant="ghost" size="sm" onClick={() => setConfirmArchive(false)}>Keep</Button></span>
                   : <Button variant="ghost" size="sm" leadingIcon={<Trash2 size={14} />} onClick={() => setConfirmArchive(true)}>Archive</Button>}
+                {tplName == null
+                  ? <Button variant="ghost" size="sm" leadingIcon={<BookmarkPlus size={14} />} onClick={() => setTplName(draft.title)}>Save as template</Button>
+                  : <form className="inline-flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void keepAsTemplate() }}>
+                    <input autoFocus value={tplName} onChange={(e) => setTplName(e.target.value)} maxLength={120} placeholder="Name of the template" aria-label="Name of the template" className={cn(fieldBare, 'h-7 w-44 px-2 text-[12.5px]')} />
+                    <Button size="sm" type="submit" disabled={!tplName.trim() || working}>Keep</Button>
+                    <Button variant="ghost" size="sm" type="button" onClick={() => setTplName(null)}>Cancel</Button></form>}
               </>
             )}
             {post.archived && post.steps.length === 0 && project?.me.works && (project.me.manages || post.stage === 'DRAFT') && (
@@ -241,8 +293,8 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                     )}
                   </div>
                   {words === 'all' || !draft.accountIds.includes(words)
-                    ? <textarea value={draft.caption} onChange={(e) => set('caption', e.target.value)} disabled={!canEdit} rows={7} maxLength={40000} placeholder="Write the caption" className={cn(fieldCls, 'h-auto resize-y py-2 leading-[1.5]')} />
-                    : <textarea value={draft.captions[words] ?? ''} onChange={(e) => set('captions', { ...draft.captions, [words]: e.target.value })} disabled={!canEdit} rows={7} maxLength={40000}
+                    ? <textarea ref={captionBox} value={draft.caption} onChange={(e) => set('caption', e.target.value)} disabled={!canEdit} rows={7} maxLength={40000} placeholder="Write the caption" className={cn(fieldCls, 'h-auto resize-y py-2 leading-[1.5]')} />
+                    : <textarea ref={captionBox} value={draft.captions[words] ?? ''} onChange={(e) => set('captions', { ...draft.captions, [words]: e.target.value })} disabled={!canEdit} rows={7} maxLength={40000}
                       placeholder={draft.caption ? `Leave empty to use the shared caption:\n\n${draft.caption.slice(0, 400)}` : 'Words only this account gets'} className={cn(fieldCls, 'h-auto resize-y py-2 leading-[1.5]')} />}
                   {picked.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -259,6 +311,8 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                       })}
                     </div>
                   )}
+                  {canEdit && !post.archived && <div className="mt-1.5"><CaptionTools slug={project.slug} onText={intoCaption} onTags={(tags) => set('hashtags', addTags(draft.hashtags, tags).slice(0, 2000))} /></div>}
+                  {Object.keys(post.vars).length > 0 && /\{\{\s*[\w-]+\s*\}\}/.test(`${draft.caption} ${draft.firstComment}`) && <p className="mt-1 text-[11.5px] text-ink-muted">A {'{{name}}'} goes out as the text the project keeps under that name.</p>}
                 </div>
 
                 <label className="block">
@@ -295,6 +349,9 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                 <div className="rounded-card border border-line bg-slate-50/60 p-3">
                   <p className="mb-2 text-[11.5px] font-medium uppercase tracking-wide text-ink-faint">{STAGE_META[post.stage].hint}</p>
                   <StepButtons post={post} meId={project.me.id} onStep={(s) => void startStep(s)} />
+                  {post.stage === 'APPROVED' && post.steps.includes('SCHEDULE') && !post.changedAfterApproval && (
+                    <div className="mt-1.5"><Button size="sm" variant="ghost" leadingIcon={<ListPlus size={14} />} disabled={working} onClick={() => void queueIt()} title="Schedules it on the project's next free posting time (Posting Schedule)">Add to queue</Button></div>
+                  )}
                   {!post.steps.length && <p className="text-body-sm text-ink-muted">{post.archived ? 'This post is archived.' : post.stage === 'REVIEW' && post.reviewer ? `Waiting for ${post.reviewer.name}.` : 'Nothing for you to do here right now.'}</p>}
                   <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-body-sm">
                     <Who label="Writer" person={post.owner} />
@@ -303,6 +360,7 @@ export function PostWindow({ postId, project: given, onClose, onChanged, onOpen 
                     {post.approvedBy && <Who label="Approved by" person={post.approvedBy} extra={post.approvedAt ? fmtAgo(post.approvedAt) : undefined} />}
                     {post.scheduledAt && post.stage !== 'PUBLISHED' && <><dt className="text-ink-muted">Goes out</dt><dd className="text-ink">{when(post.scheduledAt)}</dd></>}
                     {post.publishedAt && <><dt className="text-ink-muted">Went out</dt><dd className="text-ink">{when(post.publishedAt)}</dd></>}
+                    <TimeRows source={timeSource} canEdit={!post.archived} dtCls="self-center text-ink-muted" fieldClassName={cn(fieldBare, 'h-7 px-2 text-[12.5px]')} />
                   </dl>
                 </div>
 
@@ -352,54 +410,5 @@ function Who({ label, person, extra, none = 'Nobody yet', late }: { label: strin
         {extra && <span className={cn('shrink-0 text-[11.5px]', late ? 'font-medium text-danger-ink' : 'text-ink-muted')}>· {late ? `late, ${extra}` : extra}</span>}
       </dd>
     </>
-  )
-}
-
-// ---------- Comments ----------
-
-function Thread({ post, project, onChanged }: { post: PostDetail; project: Project; onChanged: (p: PostDetail) => void }) {
-  const { addToast } = useToast()
-  const [body, setBody] = useState('')
-  const [tell, setTell] = useState<string[]>([])
-  const [busy, setBusy] = useState(false)
-  const others = project.approvers.filter((a) => a.id !== project.me.id)
-  const nameOf = new Map(project.approvers.map((a) => [a.id, a.name]))
-
-  async function send() {
-    if (!body.trim()) return
-    setBusy(true)
-    try { onChanged((await socialApi.addComment(post.id, body.trim(), tell)).post); setBody(''); setTell([]) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setBusy(false) }
-  }
-  return (
-    <div className="mt-2 space-y-2.5">
-      {post.thread.map((c) => (
-        <div key={c.id} className="group flex gap-2 text-body-sm">
-          <PersonAvatar person={c.author} size={22} />
-          <div className="min-w-0 flex-1">
-            <p className="text-ink"><b className="font-medium">{c.author.name}</b> <span className="text-[11px] text-ink-faint">{fmtAgo(c.createdAt)}</span>
-              {(c.author.id === project.me.id || project.me.manages) && (
-                <button type="button" onClick={async () => { try { onChanged((await socialApi.removeComment(c.id)).post) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }} className="ml-1.5 text-[11px] text-ink-faint opacity-0 hover:text-danger-ink focus-visible:opacity-100 group-hover:opacity-100">Remove</button>
-              )}</p>
-            <p className="whitespace-pre-wrap break-words text-ink">{c.body}</p>
-            {c.mentions.length > 0 && <p className="text-[11px] text-ink-faint">Told {c.mentions.map((id) => nameOf.get(id) ?? 'someone').join(', ')}</p>}
-          </div>
-        </div>
-      ))}
-      {!post.thread.length && <p className="py-2 text-body-sm text-ink-faint">No comments yet. Ask the designer or the approver something here.</p>}
-      {!post.archived && (
-        <div className="rounded-btn border border-line p-2 focus-within:border-primary">
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={2} maxLength={4000} placeholder="Write a comment" aria-label="Write a comment"
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void send() }} className="w-full resize-y bg-transparent text-body-md text-ink placeholder:text-ink-faint focus:outline-none" />
-          <div className="flex flex-wrap items-center gap-1">
-            {others.length > 0 && <span className="text-[11.5px] text-ink-muted">Tell</span>}
-            {others.slice(0, 8).map((p) => {
-              const on = tell.includes(p.id)
-              return <button key={p.id} type="button" aria-pressed={on} onClick={() => setTell(on ? tell.filter((x) => x !== p.id) : [...tell, p.id])} className={cn('rounded-full px-2 py-px text-[11.5px] font-medium', on ? 'bg-primary/10 text-primary-ink' : 'bg-slate-100 text-ink-muted hover:text-ink')}>{p.name.split(' ')[0]}</button>
-            })}
-            <Button size="sm" className="ml-auto" disabled={busy || !body.trim()} onClick={() => void send()}>Comment</Button>
-          </div>
-        </div>
-      )}
-    </div>
   )
 }

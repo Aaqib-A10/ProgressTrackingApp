@@ -30,7 +30,7 @@ export async function overview(req: AuthedRequest, res: Response): Promise<void>
   if (!(await admin(req, res))) return
   const [keys, hooks] = await Promise.all([
     prisma.apiKey.findMany({ where: { revokedAt: null }, orderBy: { createdAt: 'desc' } }),
-    prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } }),
+    prisma.webhook.findMany({ where: { brandId: null }, orderBy: { createdAt: 'desc' } }),
   ])
   res.json({ keys: keys.map(keyView), webhooks: hooks.map(hookView), events: EVENT_KEYS.map((key) => ({ key, label: EVENTS[key] })) })
 }
@@ -72,7 +72,7 @@ export async function createWebhook(req: AuthedRequest, res: Response): Promise<
   if (!p.success) { res.status(400).json({ error: p.error.issues[0]?.message ?? 'Invalid input' }); return }
   const bad = badWebhookUrl(p.data.url)
   if (bad) { res.status(400).json({ error: bad }); return }
-  if ((await prisma.webhook.count()) >= MAX_HOOKS) { res.status(409).json({ error: `A company can have ${MAX_HOOKS} webhooks. Remove one you no longer use.` }); return }
+  if ((await prisma.webhook.count({ where: { brandId: null } })) >= MAX_HOOKS) { res.status(409).json({ error: `A company can have ${MAX_HOOKS} webhooks. Remove one you no longer use.` }); return }
   const secret = newWebhookSecret()
   const w = await prisma.webhook.create({ data: { url: p.data.url, events: [...new Set(p.data.events)], secret, createdById: me.id } })
   forgetWebhooks(me.companyId)
@@ -86,7 +86,7 @@ export async function updateWebhook(req: AuthedRequest, res: Response): Promise<
   if (!me) return
   const p = hookSchema.partial().extend({ active: z.boolean().optional() }).safeParse(req.body)
   if (!p.success) { res.status(400).json({ error: p.error.issues[0]?.message ?? 'Invalid input' }); return }
-  const w = await prisma.webhook.findUnique({ where: { id: req.params.id } })
+  const w = await prisma.webhook.findFirst({ where: { id: req.params.id, brandId: null } })
   if (!w) { res.status(404).json({ error: 'Webhook not found' }); return }
   if (p.data.url) { const bad = badWebhookUrl(p.data.url); if (bad) { res.status(400).json({ error: bad }); return } }
   const next = await prisma.webhook.update({ where: { id: w.id }, data: { ...(p.data.url ? { url: p.data.url } : {}), ...(p.data.events ? { events: [...new Set(p.data.events)] } : {}), ...(p.data.active !== undefined ? { active: p.data.active, ...(p.data.active ? { failCount: 0 } : {}) } : {}) } })
@@ -99,7 +99,7 @@ export async function updateWebhook(req: AuthedRequest, res: Response): Promise<
 export async function removeWebhook(req: AuthedRequest, res: Response): Promise<void> {
   const me = await admin(req, res)
   if (!me) return
-  const w = await prisma.webhook.findUnique({ where: { id: req.params.id } })
+  const w = await prisma.webhook.findFirst({ where: { id: req.params.id, brandId: null } })
   if (!w) { res.status(404).json({ error: 'Webhook not found' }); return }
   await prisma.webhook.delete({ where: { id: w.id } })
   forgetWebhooks(me.companyId)
@@ -111,7 +111,7 @@ export async function removeWebhook(req: AuthedRequest, res: Response): Promise<
 export async function testWebhook(req: AuthedRequest, res: Response): Promise<void> {
   const me = await admin(req, res)
   if (!me) return
-  const w = await prisma.webhook.findUnique({ where: { id: req.params.id } })
+  const w = await prisma.webhook.findFirst({ where: { id: req.params.id, brandId: null } })
   if (!w) { res.status(404).json({ error: 'Webhook not found' }); return }
   const ok = await sendTest(me.companyId, w)
   const last = await prisma.webhookDelivery.findFirst({ where: { webhookId: w.id }, orderBy: { createdAt: 'desc' } })

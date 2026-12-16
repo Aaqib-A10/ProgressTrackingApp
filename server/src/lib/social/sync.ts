@@ -8,9 +8,11 @@ import { isOn } from '../flags'
 import { maybeCompanyId } from '../tenancy'
 import { dbDateFromString } from '../time'
 import { pmNotify } from '../pm/pmNotify'
-import { NetError, netFor, type NetPost } from './net'
+import { NETS, NetError, netFor, type NetPost } from './net'
 import { keyFor, markExpired } from './connect'
 import { todayStr } from './out'
+import { syncComments } from './engage'
+import { removeStored } from '../pm/files'
 
 /**
  * Reading the numbers of the connected accounts: the followers of today (a count of its own day, like the ones
@@ -141,6 +143,8 @@ export async function syncAccount(profileId: string): Promise<SyncResult> {
     }
     await keepPosts(p, posts)
     await prisma.brandProfile.update({ where: { id: p.id }, data: { syncedAt: new Date(), syncError: postsError ? `The followers were read, the posts were not: ${postsError}`.slice(0, 500) : null } })
+    // The comments under its posts, for the Engagement inbox. Its own try: a refusal here never undoes what was read above.
+    if (net.comments) await syncComments(p.id).catch((e) => { console.error('[social-engage]', p.id, e) })
     return { ok: true, followers: counts.followers, posts: posts.length, error: postsError, reconnect: false }
   } catch (e) {
     // The network's own words are shown; a fault on Metriq's side is not (it would name files and tables of the server).
@@ -178,8 +182,64 @@ export async function syncTick(now = new Date()): Promise<number> {
   return n
 }
 
+/** How old the comments of an account may be before the hourly job reads them again. */
+export const COMMENTS_EVERY_MIN = 50
+
+/**
+ * One company: the comments of every connected account whose comments were not read for about an hour. The
+ * Engagement inbox is for answering people, so it is kept fresher than the numbers (which are read every 6 hours).
+ */
+export async function commentsTick(now = new Date()): Promise<number> {
+  const companyId = maybeCompanyId()
+  if (!companyId || !(await isOn('social-studio', companyId)) || !(await isOn('social-connect', companyId))) return 0
+  // Only the networks whose comments Metriq reads: the accounts of the others are never read, so left in they
+  // would sit at the head of the list for ever and push the ones that are read out of the 200.
+  const reads = Object.values(NETS).filter((n) => n.comments).flatMap((n) => n.platforms as string[]) as BrandProfile['platform'][]
+  if (!reads.length) return 0
+  const due = await prisma.brandProfile.findMany({
+    where: {
+      platform: { in: reads },
+      externalId: { not: null }, connectionId: { not: null }, status: 'ACTIVE', connection: { status: 'OK' },
+      brand: { isActive: true, socialOn: true },
+      OR: [{ commentsAt: null }, { commentsAt: { lt: new Date(now.getTime() - COMMENTS_EVERY_MIN * 60_000) } }],
+    },
+    select: { id: true, platform: true },
+    orderBy: { commentsAt: { sort: 'asc', nulls: 'first' } },
+    take: 200,
+  })
+  let n = 0
+  for (const d of due) {
+    if (!netFor(d.platform)?.comments) continue
+    if ((await syncComments(d.id)).ok) n++
+  }
+  return n
+}
+
+/**
+ * One company: the files someone attached to a comment and then never sent it. They are kept a day (the person
+ * may still be writing) and then taken away, rows and bytes.
+ */
+export async function clearUnsentFiles(now = new Date()): Promise<number> {
+  const stale = await prisma.socialCommentFile.findMany({ where: { commentId: null, createdAt: { lt: new Date(now.getTime() - 86400_000) } }, select: { id: true, storedName: true }, take: 500 })
+  if (!stale.length) return 0
+  await prisma.socialCommentFile.deleteMany({ where: { id: { in: stale.map((s) => s.id) }, commentId: null } })
+  // A comment sent in this very moment keeps its file: only the bytes of the rows that are gone go.
+  const kept = new Set((await prisma.socialCommentFile.findMany({ where: { id: { in: stale.map((s) => s.id) } }, select: { id: true } })).map((r) => r.id))
+  const gone = stale.filter((s) => !kept.has(s.id))
+  await removeStored(gone.map((s) => s.storedName))
+  return gone.length
+}
+
 export function startSocialSync(): void {
   cron.schedule('17 * * * *', () => {
-    runTracked('social-sync', () => forEachCompany(() => syncTick())).catch((e) => console.error('[social-sync]', e))
+    runTracked('social-sync', () => forEachCompany(async () => {
+      // Each of the three runs whatever became of the one before it; a failed read of the numbers is still told
+      // to the job's record afterwards.
+      let failed: unknown = null
+      await syncTick().catch((e) => { failed = e ?? new Error('The numbers could not be read') })
+      await commentsTick().catch((e) => console.error('[social-engage]', e))
+      await clearUnsentFiles().catch((e) => console.error('[social-files]', e))
+      if (failed) throw failed
+    })).catch((e) => console.error('[social-sync]', e))
   })
 }

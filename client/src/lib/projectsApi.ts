@@ -470,7 +470,8 @@ export const projectsApi = {
 export interface ProgressQuery { from?: string; to?: string; project?: string; person?: string }
 export interface ProgressTotals { tasksDone: number; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number }
 export interface ProgressPerson { userId: string; name: string; open: number; overdue: number; tasksDone: number; onTimeRate: number | null; tasksCreated: number; minutes: number; docsStarted: number; docsSent: number; docsApproved: number; docsSentBack: number; docsLive: number; words: number; reviews: number }
-export interface ProgressPage { fileId: string | null; name: string; kind: string; project: { key: string; name: string }; section: string | null; writer: { id: string; name: string } | null; by: { id: string; name: string }; at: string }
+export interface ProgressPage { fileId: string | null; name: string; kind: string; project: { key: string; name: string }; section: string | null; writer: { id: string; name: string } | null; by: { id: string; name: string }; at: string; /** Deleted since: counted, but there is nothing to open. */ gone: boolean; /** Who it was sent to. */ to: string | null; note: string | null }
+export interface ProgressWords { fileId: string; name: string; project: { key: string; name: string }; section: string | null; words: number; by: { id: string; name: string }[]; at: string; gone: boolean }
 export interface ProgressTask { code: string; title: string; project: { key: string; name: string }; assignees: { id: string; name: string }[]; completedAt: string; dueAt: string | null; onTime: boolean | null }
 export interface ProgressData {
   from: string; to: string; prevFrom: string; prevTo: string
@@ -490,6 +491,10 @@ export interface ProgressData {
   bySection: { project: string; projectName: string; section: string; started: number; approved: number; live: number }[]
   published: ProgressPage[]
   approved: ProgressPage[]
+  started: ProgressPage[]
+  sent: ProgressPage[]
+  sentBack: ProgressPage[]
+  written: ProgressWords[]
   tasks: ProgressTask[]
   wordsPartial: boolean
 }

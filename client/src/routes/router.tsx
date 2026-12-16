@@ -90,6 +90,13 @@ const SocialProject = lazy(pageModule(() => import('../pages/app/social/SocialPr
 const SocialCalendar = lazy(pageModule(() => import('../pages/app/social/SocialCalendar')))
 const SocialGrowth = lazy(pageModule(() => import('../pages/app/social/SocialGrowth')))
 const SocialWork = lazy(pageModule(() => import('../pages/app/social/SocialWork')))
+const SocialEngagement = lazy(pageModule(() => import('../pages/app/social/SocialEngagement')))
+const SocialPosts = lazy(pageModule(() => import('../pages/app/social/SocialPosts')))
+const SocialMedia = lazy(pageModule(() => import('../pages/app/social/SocialMedia')))
+const SocialTemplates = lazy(pageModule(() => import('../pages/app/social/SocialTemplates')))
+const SocialAccounts = lazy(pageModule(() => import('../pages/app/social/SocialAccounts')))
+const SocialSchedule = lazy(pageModule(() => import('../pages/app/social/SocialSchedule')))
+const SocialWebhooks = lazy(pageModule(() => import('../pages/app/social/SocialWebhooks')))
 const MarketingBlogs = lazy(pageModule(() => import('../pages/app/marketing/MarketingBlogs')))
 const MasterPlan = lazy(pageModule(() => import('../pages/app/marketing/MasterPlan')))
 const MyAttendance = lazy(pageModule(() => import('../pages/app/attendance/MyAttendance')))
@@ -305,6 +312,13 @@ export const router = createBrowserRouter([
       { path: 'social/calendar', element: <RequireFlag flag="social-studio"><SocialCalendar /></RequireFlag> },
       { path: 'social/growth', element: <RequireFlag flag="social-studio"><SocialGrowth /></RequireFlag> },
       { path: 'social/work', element: <RequireFlag flag="social-studio"><SocialWork /></RequireFlag> },
+      { path: 'social/engagement', element: <RequireFlag flag="social-studio"><SocialEngagement /></RequireFlag> },
+      { path: 'social/posts', element: <RequireFlag flag="social-studio"><SocialPosts /></RequireFlag> },
+      { path: 'social/media', element: <RequireFlag flag="social-studio"><SocialMedia /></RequireFlag> },
+      { path: 'social/templates', element: <RequireFlag flag="social-studio"><SocialTemplates /></RequireFlag> },
+      { path: 'social/accounts', element: <RequireFlag flag="social-studio"><SocialAccounts /></RequireFlag> },
+      { path: 'social/schedule', element: <RequireFlag flag="social-studio"><SocialSchedule /></RequireFlag> },
+      { path: 'social/webhooks', element: <RequireFlag flag="social-studio"><SocialWebhooks /></RequireFlag> },
       { path: 'social/p/:slug', element: <RequireFlag flag="social-studio"><SocialProject /></RequireFlag> },
       { path: 'marketing/planner', element: <MovedWhenOn flag="social-studio" to="/app/social/calendar"><SocialPlanner /></MovedWhenOn> },
       { path: 'marketing/seo', element: <SeoActivity /> },

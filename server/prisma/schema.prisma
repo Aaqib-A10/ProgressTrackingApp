@@ -345,6 +345,10 @@ model User {
   socialPostsApproved    SocialPost[]           @relation("SocialPostApprover")
   socialAssets           SocialAsset[]          @relation("SocialAssetUploader")
   socialComments         SocialPostComment[]    @relation("SocialCommentAuthor")
+  socialPostTimes        SocialPostTime[]       @relation("SocialPostTimeOf")
+  socialCommentFiles     SocialCommentFile[]    @relation("SocialCommentFileBy")
+  socialMediaUploaded    SocialMedia[]          @relation("SocialMediaBy")
+  socialTemplatesMade    SocialTemplate[]       @relation("SocialTemplateBy")
   socialEvents           SocialPostEvent[]      @relation("SocialEventActor")
   socialStatsEntered     SocialAccountStat[]    @relation("SocialStatEnteredBy")
   socialConnections      SocialConnection[]     @relation("SocialConnectionBy")
@@ -1398,6 +1402,12 @@ model Brand {
   socialEvents       SocialPostEvent[]
   socialAccountStats SocialAccountStat[]
   socialNetPosts     SocialNetPost[]
+  socialMedia        SocialMedia[]
+  socialTemplates    SocialTemplate[]
+  socialSlots        SocialSlot[]
+  socialSnippets     SocialSnippet[]
+  socialNetComments  SocialNetComment[]
+  webhooks           Webhook[]
   socialStats        BrandSocialMonthly[]
   seoDaily           BrandSeoDaily[]
   blogs              BlogPost[]
@@ -1506,12 +1516,15 @@ model BrandProfile {
   socialTargets SocialPostTarget[]
   accountStats  SocialAccountStat[]
   netPosts      SocialNetPost[]
+  netComments   SocialNetComment[]
+  /// When the comments under its posts were last read (Engagement).
+  commentsAt    DateTime?
 
+  // One page or channel of a network is one account in a company (an account that is not connected has no externalId, and those do not count).
+  @@unique([companyId, platform, externalId])
   @@index([brandId])
   @@index([businessSuiteId])
   @@index([companyId])
-  // One page or channel of a network is one account in a company (an account that is not connected has no externalId, and those do not count).
-  @@unique([companyId, platform, externalId])
   @@index([connectionId])
 }
 
@@ -2482,6 +2495,8 @@ model PmTask {
   dueAt                 DateTime?
   completedAt           DateTime?
   estimateHours         Float?
+  /// Time tracking: what is still left, in minutes, when someone said so. Empty: the estimate less the time logged.
+  remainingMinutes      Int?
   /// What kind of work this is: TASK, STORY, BUG or EPIC. Shown in projects that use types (PmProject.agile).
   type                  String    @default("TASK")
   /// Story points: how big the work is, as the team sizes it.
@@ -4474,6 +4489,13 @@ model Company {
   socialConnectionRows     SocialConnection[]
   socialNetAppRows         SocialNetApp[]
   socialNetPostRows        SocialNetPost[]
+  socialPostTimeRows       SocialPostTime[]
+  socialCommentFileRows    SocialCommentFile[]
+  socialMediaRows          SocialMedia[]
+  socialTemplateRows       SocialTemplate[]
+  socialSlotRows           SocialSlot[]
+  socialSnippetRows        SocialSnippet[]
+  socialNetCommentRows     SocialNetComment[]
   pmSprintRows             PmSprint[]
   pmActivityRows           PmActivity[]
   pmExtensionRequestRows   PmExtensionRequest[]
@@ -4889,6 +4911,11 @@ model Webhook {
   company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   url         String
   secret      String
+  /// A webhook of one social project (Social, Webhooks): it gets that project's social events only. Empty: the
+  /// company's own (Company settings, API).
+  brandId     String?
+  brand       Brand?            @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name        String?
   /// Which events it wants, e.g. "lead.created"; see lib/webhooks EVENTS.
   events      String[]          @default([])
   active      Boolean           @default(true)
@@ -4915,6 +4942,8 @@ model WebhookDelivery {
   status     Int?
   error      String?
   durationMs Int?
+  /// What was sent, kept for the webhooks of a social project so a message can be sent again.
+  body       String?
   createdAt  DateTime @default(now())
 
   @@index([webhookId, createdAt(sort: Desc)])
@@ -6004,13 +6033,18 @@ model SocialPost {
   archivedAt           DateTime?
   /// The old Social Planner post this was copied from (migration 20261216090000_social_workspace).
   legacyTaskId         String?       @unique
+  /// Time tracking: how long the work was thought to take, and what is left when someone said so (minutes).
+  estimateMinutes      Int?
+  remainingMinutes     Int?
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
 
-  targets  SocialPostTarget[]
-  assets   SocialAsset[]
-  comments SocialPostComment[]
-  events   SocialPostEvent[]
+  targets      SocialPostTarget[]
+  assets       SocialAsset[]
+  comments     SocialPostComment[]
+  events       SocialPostEvent[]
+  times        SocialPostTime[]
+  commentFiles SocialCommentFile[]
 
   @@index([brandId, stage])
   @@index([brandId, scheduledAt])
@@ -6110,7 +6144,11 @@ model SocialPostComment {
   author    User       @relation("SocialCommentAuthor", fields: [authorId], references: [id])
   body      String
   mentions  String[]   @default([])
+  /// The files of the post's creative this comment is about (SocialAsset ids).
+  assetIds  String[]   @default([])
   createdAt DateTime   @default(now())
+
+  files SocialCommentFile[]
 
   @@index([postId, createdAt])
   @@index([companyId])
@@ -6257,5 +6295,185 @@ model SocialNetPost {
 
   @@unique([profileId, externalId])
   @@index([brandId, postedAt])
+  @@index([companyId])
+}
+
+// ---------- Social Media Management: what was added in December 2026 (docs/PLAN-2026-12-social.md) ----------
+
+/// Time a person spent on a social post: how long, from when, and what on. The post's time tracking.
+model SocialPostTime {
+  id        String     @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String     @default("")
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  postId    String
+  post      SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User       @relation("SocialPostTimeOf", fields: [userId], references: [id], onDelete: Cascade)
+  startedAt DateTime
+  minutes   Int
+  note      String?
+  createdAt DateTime   @default(now())
+
+  @@index([postId])
+  @@index([userId, startedAt])
+  @@index([companyId])
+}
+
+/// A file or a screenshot someone put in a comment on a post. It is uploaded first (no comment yet) and tied to
+/// the comment when that is sent; one that was never sent is cleared away after a day.
+model SocialCommentFile {
+  id           String             @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String             @default("")
+  company      Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  postId       String
+  post         SocialPost         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  commentId    String?
+  comment      SocialPostComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  name         String
+  storedName   String
+  mimeType     String?
+  size         Int                @default(0)
+  width        Int?
+  height       Int?
+  uploadedById String
+  uploadedBy   User               @relation("SocialCommentFileBy", fields: [uploadedById], references: [id])
+  createdAt    DateTime           @default(now())
+
+  @@index([postId])
+  @@index([commentId])
+  @@index([companyId])
+}
+
+/// A file in a social project's media library: uploaded once, used in as many posts as wanted (a post gets its
+/// own copy, so taking a file out of the library never breaks a post).
+model SocialMedia {
+  id           String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String   @default("")
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId      String
+  brand        Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name         String
+  storedName   String
+  mimeType     String?
+  size         Int      @default(0)
+  width        Int?
+  height       Int?
+  durationMs   Int?
+  /// UPLOAD (someone's file) | STOCK (a free stock photo, with who made it)
+  source       String   @default("UPLOAD")
+  credit       String?
+  creditUrl    String?
+  uploadedById String
+  uploadedBy   User     @relation("SocialMediaBy", fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([brandId, createdAt])
+  @@index([companyId])
+}
+
+/// A post kept to start new posts from: its words, hashtags, first comment and the library files that go with it.
+model SocialTemplate {
+  id           String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId    String   @default("")
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId      String
+  brand        Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name         String
+  format       String   @default("IMAGE")
+  caption      String?
+  hashtags     String?
+  firstComment String?
+  link         String?
+  /// SocialMedia ids, in order.
+  mediaIds     String[] @default([])
+  createdById  String
+  createdBy    User     @relation("SocialTemplateBy", fields: [createdById], references: [id])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([brandId])
+  @@index([companyId])
+}
+
+/// A time of the week a project posts at (its posting schedule). "Add to queue" gives a post the next free one.
+model SocialSlot {
+  id        String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId String   @default("")
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId   String
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// 1 Monday ... 7 Sunday
+  weekday   Int
+  /// Minutes after midnight, in the company's time zone.
+  minute    Int
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, weekday, minute])
+  @@index([companyId])
+}
+
+/// Words a project keeps to put into posts with one click: a group of hashtags, or a variable ({{name}}).
+model SocialSnippet {
+  id          String   @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId   String   @default("")
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId     String
+  brand       Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  /// HASHTAGS | VARIABLE
+  kind        String
+  name        String
+  body        String
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([brandId, kind, name])
+  @@index([companyId])
+}
+
+/// A comment someone left under a post of a connected account, read by Metriq so the team can answer from one
+/// place (Engagement). One row per comment of an account, refreshed on every read.
+model SocialNetComment {
+  id               String       @id @default(cuid())
+  /// The company this belongs to (Phase 1, step 2). Filled in by lib/tenancy.
+  companyId        String       @default("")
+  company          Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  brandId          String
+  brand            Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  profileId        String
+  profile          BrandProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  externalId       String
+  /// The post it is under, as the network names it.
+  postExternalId   String
+  postUrl          String?
+  postText         String?
+  /// The comment it answers, when it is an answer.
+  parentExternalId String?
+  authorName       String
+  authorExternalId String?
+  /// Written by the account itself (an answer of the team, from Metriq or from the network).
+  mine             Boolean      @default(false)
+  text             String
+  postedAt         DateTime
+  likes            Int?
+  /// OPEN (waits for someone) | DONE (answered, or marked as dealt with)
+  state            String       @default("OPEN")
+  doneById         String?
+  doneAt           DateTime?
+  /// What was answered from Metriq, by whom, and the network's id of that answer.
+  replyText        String?
+  repliedAt        DateTime?
+  repliedById      String?
+  replyExternalId  String?
+  fetchedAt        DateTime     @default(now())
+
+  @@unique([profileId, externalId])
+  @@index([brandId, state, postedAt])
   @@index([companyId])
 }

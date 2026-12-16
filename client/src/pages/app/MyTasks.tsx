@@ -25,10 +25,10 @@ type Row =
   | { kind: 'other'; id: string; other: PendingTask; category: ColumnCategory }
 
 const CAT_ORDER: Record<ColumnCategory, number> = { TODO: 0, IN_PROGRESS: 1, DONE: 2 }
-type StatusColumn = { name: string; category: ColumnCategory; position: number; color: string | null }
+type StatusColumn = { name: string; category: ColumnCategory; position: number; color: string | null; /** A status of project tasks: a task can be moved here. */ tasks: boolean }
 /** The columns the board always shows, even with nothing in them (the default project columns, server lib/pm/tasks.ts). */
-const MAIN_STAGES: [string, ColumnCategory, number][] = [['To Do', 'TODO', 1], ['In Progress', 'IN_PROGRESS', 2], ['In Review', 'IN_PROGRESS', 3], ['Done', 'DONE', 5]]
-const SOURCE_LABEL: Record<string, string> = { ecommerce: 'E-commerce', marketing: 'Marketing' }
+const MAIN_STAGES: [string, ColumnCategory, number][] = [['Backlog', 'TODO', 0], ['To Do', 'TODO', 1], ['In Progress', 'IN_PROGRESS', 2], ['In Review', 'IN_PROGRESS', 3], ['Blocked', 'IN_PROGRESS', 4], ['Done', 'DONE', 5]]
+const SOURCE_LABEL: Record<string, string> = { ecommerce: 'E-commerce', marketing: 'Marketing', social: 'Social media' }
 const VIEW_KEY = 'pt.myTasks.view'
 const readView = (): 'board' | 'list' => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'board' } catch { return 'board' } }
 
@@ -98,7 +98,7 @@ export default function MyTasks() {
   const rows: Row[] = useMemo(() => {
     const out: Row[] = (cards ?? []).map((c) => ({ kind: 'project', id: c.id, card: c }))
     // Tasks from the Marketing and E-commerce boards (they open on their own board).
-    if (scope === 'mine') for (const t of summary?.pending ?? []) if (t.source !== 'project') out.push({ kind: 'other', id: `${t.source}-${t.id}`, other: t, category: guessCategory(t.status) })
+    if (scope === 'mine') for (const t of summary?.pending ?? []) if (t.source !== 'project') out.push({ kind: 'other', id: `${t.source}-${t.id}`, other: t, category: t.source === 'social' ? 'TODO' : guessCategory(t.status) })
     return out
   }, [cards, summary, scope])
 
@@ -136,13 +136,15 @@ export default function MyTasks() {
         ...cur,
         position: cand.category === cur.category ? Math.min(cur.position, cand.position) : cur.position,
         color: cur.color ?? cand.color,
+        tasks: cur.tasks || cand.tasks,
       })
     }
-    for (const [name, category, position] of MAIN_STAGES) put({ name, category, position, color: null })
+    for (const [name, category, position] of MAIN_STAGES) put({ name, category, position, color: null, tasks: true })
     for (const c of seenColumns.current.values()) put(c)
     for (const r of rows) {
       const col = r.kind === 'project' ? columns[r.card.project.key]?.find((c) => c.id === r.card.columnId) : null
-      put({ name: rowStatus(r), category: rowCategory(r), position: col?.position ?? 50, color: col?.color ?? null })
+      // A status only a social post (or an item of another board) has is a place to see it, not one to move a task to.
+      put({ name: rowStatus(r), category: rowCategory(r), position: col?.position ?? 50, color: col?.color ?? null, tasks: r.kind === 'project' })
     }
     for (const [k, v] of m) seenColumns.current.set(k, v)
     return [...m.values()].sort((a, b) => CAT_ORDER[a.category] - CAT_ORDER[b.category] || a.position - b.position || a.name.localeCompare(b.name))
@@ -296,7 +298,7 @@ function ViewTab({ on, onClick, icon, children }: { on: boolean; onClick: () => 
 
 // ------------------------------------------------------------------ board
 
-type StatusCol = { name: string; category: ColumnCategory; color: string | null }
+type StatusCol = { name: string; category: ColumnCategory; color: string | null; /** A status of project tasks: a task can be moved here. */ tasks?: boolean }
 
 /** Deletes a leftover Marketing board task from My Tasks (the page provides it; null outside). */
 const RemoveOther = createContext<((t: PendingTask) => void) | null>(null)
@@ -334,7 +336,7 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
     setDragging(null)
     const row = e.active.data.current?.row as Row | undefined
     const col = statusColumns.find((c) => `col:${c.name.toLowerCase()}` === e.over?.id)
-    if (row?.kind === 'project' && col) onMove(row.card, col)
+    if (row?.kind === 'project' && col?.tasks) onMove(row.card, col)
   }
   // Phones: one column at a time (pick it above), and "Move to" under each card instead of dragging.
   const [phoneCol, setPhoneCol] = useState(0)
@@ -361,7 +363,7 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
 }
 
 function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo }: { col: StatusCol; rows: Row[]; onOpen: (r: Row) => void; showAssignees: boolean; moveTo?: { columns: StatusCol[]; onMove: (c: Card, to: StatusCol) => void } }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${col.name.toLowerCase()}` })
+  const { setNodeRef, isOver } = useDroppable({ id: `col:${col.name.toLowerCase()}`, disabled: !col.tasks })
   return (
     <section ref={setNodeRef} className={cn('flex max-h-[calc(100vh-300px)] min-h-[260px] flex-1 shrink-0 flex-col rounded-card border bg-slate-100/70 transition-colors dark:bg-white/[0.03]', moveTo ? 'w-full' : 'min-w-[260px] max-w-[340px]', isOver ? 'border-primary bg-primary/[0.06]' : 'border-transparent')}>
       <header className="flex items-center gap-2 px-3 pb-2 pt-3">
@@ -376,7 +378,7 @@ function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo }: { col: St
             {moveTo && r.kind === 'project' && (
               <label className="-mt-1 flex items-center gap-2 rounded-b-btn border border-t-0 border-line bg-card px-3 py-1.5 text-[11.5px] text-ink-muted">Move to
                 <select value={col.name} onChange={(e) => { const to = moveTo.columns.find((c) => c.name === e.target.value); if (to && to.name !== col.name) moveTo.onMove(r.card, to) }} className="h-7 flex-1 rounded-btn border border-line bg-card px-1.5 text-[12px] text-ink" aria-label="Move to">
-                  {moveTo.columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  {moveTo.columns.filter((c) => c.tasks || c.name === col.name).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
                 </select>
               </label>
             )}

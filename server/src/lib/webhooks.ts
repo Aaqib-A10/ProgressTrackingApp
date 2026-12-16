@@ -17,6 +17,10 @@ import { inAudit } from './health/auditContext'
  *
  * Events come from one place: every save passes lib/prisma, which tells this file what changed. No screen has to
  * remember to announce anything.
+ *
+ * A social project has webhooks of its own (Social, Webhooks): the same engine, told by `emitSocial` what happened
+ * to that project's posts and accounts. Such a webhook never gets the company's events, and the company's
+ * webhooks never get a project's. What was sent to a project's webhook is kept, so it can be sent again.
  */
 
 export const EVENTS: Record<string, string> = {
@@ -29,6 +33,24 @@ export const EVENTS: Record<string, string> = {
   'deal.decided': 'A deal is won, lost or becomes a contract',
 }
 export const EVENT_KEYS = Object.keys(EVENTS)
+
+/** What a social project's webhook can ask for. */
+export const SOCIAL_EVENTS: Record<string, string> = {
+  'post.created': 'A post is made',
+  'post.sent_for_approval': 'A post is sent for approval',
+  'post.approved': 'A post is approved',
+  'post.changes_requested': 'Changes are asked for on a post',
+  'post.scheduled': 'A post is scheduled',
+  'post.published': 'A post is out on one account',
+  'post.published_all': 'A post is out on every account it goes to',
+  'post.publishing_failed': 'A post could not be published on an account',
+  'post.deleted': 'A post is archived',
+  'account.added': 'An account is connected',
+  'account.deleted': 'An account is disconnected',
+}
+export const SOCIAL_EVENT_KEYS = Object.keys(SOCIAL_EVENTS)
+/** The most of a sent message that is kept for sending it again. */
+const KEEP_BODY = 20_000
 
 const MAX_FAILS = 20
 const TIMEOUT_MS = 8000
@@ -56,19 +78,19 @@ export function badWebhookUrl(raw: string): string | null {
 }
 
 // The company's switched-on webhooks, kept for half a minute (asked on every save of a watched record).
-const cache = new Map<string, { at: number; hooks: { id: string; url: string; secret: string; events: string[] }[] }>()
+const cache = new Map<string, { at: number; hooks: { id: string; url: string; secret: string; events: string[]; brandId: string | null }[] }>()
 export function forgetWebhooks(companyId: string): void { cache.delete(companyId) }
 async function hooksOf(companyId: string) {
   const hit = cache.get(companyId)
   if (hit && Date.now() - hit.at < 30_000) return hit.hooks
-  const hooks = await runAsCompany(companyId, () => prisma.webhook.findMany({ where: { active: true }, select: { id: true, url: true, secret: true, events: true } }))
+  const hooks = await runAsCompany(companyId, () => prisma.webhook.findMany({ where: { active: true }, select: { id: true, url: true, secret: true, events: true, brandId: true } }))
   cache.set(companyId, { at: Date.now(), hooks })
   return hooks
 }
 
-async function record(companyId: string, webhookId: string, event: string, r: { ok: boolean; status?: number; error?: string; ms: number }, last: boolean): Promise<void> {
+async function record(companyId: string, webhookId: string, event: string, r: { ok: boolean; status?: number; error?: string; ms: number }, last: boolean, keep: string | null = null): Promise<void> {
   await runAsCompany(companyId, async () => {
-    await prisma.webhookDelivery.create({ data: { webhookId, event, ok: r.ok, status: r.status ?? null, error: r.error?.slice(0, 300) ?? null, durationMs: r.ms } })
+    await prisma.webhookDelivery.create({ data: { webhookId, event, ok: r.ok, status: r.status ?? null, error: r.error?.slice(0, 300) ?? null, durationMs: r.ms, body: keep && keep.length <= KEEP_BODY ? keep : null } })
     if (r.ok) await prisma.webhook.update({ where: { id: webhookId }, data: { failCount: 0, lastStatus: r.status ?? null, lastAt: new Date() } })
     else if (last) {
       const w = await prisma.webhook.update({ where: { id: webhookId }, data: { failCount: { increment: 1 }, lastStatus: r.status ?? null, lastAt: new Date() } })
@@ -104,10 +126,10 @@ async function post(url: string, event: string, body: string, signature: string)
   }
 }
 
-async function deliver(companyId: string, hook: { id: string; url: string; secret: string }, event: string, body: string, attempt = 0): Promise<boolean> {
+async function deliver(companyId: string, hook: { id: string; url: string; secret: string; brandId?: string | null }, event: string, body: string, attempt = 0): Promise<boolean> {
   const r = await post(hook.url, event, body, sign(body, hook.secret))
   const last = r.ok || attempt >= RETRY_AFTER_MS.length || process.env.NODE_ENV === 'test'
-  await record(companyId, hook.id, event, r, last)
+  await record(companyId, hook.id, event, r, last, hook.brandId ? body : null)
   if (!last) { const t = setTimeout(() => { void deliver(companyId, hook, event, body, attempt + 1) }, RETRY_AFTER_MS[attempt]); t.unref?.() }
   return r.ok
 }
@@ -116,7 +138,7 @@ async function deliver(companyId: string, hook: { id: string; url: string; secre
 export async function emit(companyId: string, event: string, data: Record<string, unknown>): Promise<void> {
   try {
     if (inAudit()) return // the hourly self check changes nothing and tells nobody
-    const hooks = (await hooksOf(companyId)).filter((h) => h.events.includes(event))
+    const hooks = (await hooksOf(companyId)).filter((h) => !h.brandId && h.events.includes(event))
     if (!hooks.length) return
     const body = JSON.stringify({ id: `evt_${randomBytes(12).toString('hex')}`, event, createdAt: new Date().toISOString(), data })
     await Promise.all(hooks.map((h) => deliver(companyId, h, event, body)))
@@ -126,11 +148,32 @@ export async function emit(companyId: string, event: string, data: Record<string
   }
 }
 
+/** Tell the webhooks of one social project that want this event. Never throws; the caller does not wait for the addresses. */
+export async function emitSocial(companyId: string, brandId: string, event: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    if (inAudit()) return
+    const hooks = (await hooksOf(companyId)).filter((h) => h.brandId === brandId && h.events.includes(event))
+    if (!hooks.length) return
+    const body = JSON.stringify({ id: `evt_${randomBytes(12).toString('hex')}`, event, createdAt: new Date().toISOString(), data })
+    await Promise.all(hooks.map((h) => deliver(companyId, h, event, body)))
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[webhooks] could not send', event, e instanceof Error ? e.message : e)
+  }
+}
+
+/** Send a kept message once more, as it was (Social, Webhooks, the list of what was sent). One try. */
+export async function sendAgain(companyId: string, hook: { id: string; url: string; secret: string }, event: string, body: string): Promise<boolean> {
+  const r = await post(hook.url, event, body, sign(body, hook.secret))
+  await record(companyId, hook.id, event, r, true, body)
+  return r.ok
+}
+
 /** A test message to one webhook (Company settings → API → Send a test). */
-export async function sendTest(companyId: string, hook: { id: string; url: string; secret: string }): Promise<boolean> {
+export async function sendTest(companyId: string, hook: { id: string; url: string; secret: string; brandId?: string | null }): Promise<boolean> {
   const body = JSON.stringify({ id: `evt_${randomBytes(12).toString('hex')}`, event: 'test', createdAt: new Date().toISOString(), data: { message: 'This is a test from Metriq. Your address answers, and the signature can be checked with your secret.' } })
   const r = await post(hook.url, 'test', body, sign(body, hook.secret))
-  await record(companyId, hook.id, 'test', r, true)
+  await record(companyId, hook.id, 'test', r, true, hook.brandId ? body : null)
   return r.ok
 }
 
@@ -173,9 +216,41 @@ export function eventsOf(c: RecordChange): { event: string; data: Record<string,
 
 const WATCHED = new Set(['Lead', 'PmTask', 'AttendanceDay', 'Bid'])
 
+/** A line of a post's history, as the event a social project's webhook can ask for. */
+const POST_EVENT: Record<string, string> = {
+  CREATED: 'post.created', SUBMITTED: 'post.sent_for_approval', APPROVED: 'post.approved', CHANGES: 'post.changes_requested',
+  SCHEDULED: 'post.scheduled', SENT: 'post.published', PUBLISHED: 'post.published_all', SEND_FAILED: 'post.publishing_failed',
+}
+const SOCIAL_WATCHED = new Set(['SocialPostEvent', 'SocialPost', 'BrandProfile'])
+
+/** What a save in the Social workspace stands for: the project, the event and what to send. */
+export function socialEventsOf(c: RecordChange): { brandId: string; event: string; data: Record<string, unknown> }[] {
+  const r = c.result as Row | null
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.brandId !== 'string') return []
+  const d = dataOf(c.args)
+  if (c.model === 'SocialPostEvent' && c.operation === 'create') {
+    const event = POST_EVENT[String(r.type)]
+    const more = (r.data && typeof r.data === 'object' ? r.data : {}) as Row
+    return event ? [{ brandId: r.brandId, event, data: { postId: r.postId, title: r.postTitle, byId: r.actorId ?? null, toId: r.subjectId ?? null, note: r.note ?? null, at: iso(r.at), scheduledAt: typeof more.at === 'string' ? more.at : null, accountId: typeof more.accountId === 'string' ? more.accountId : null, url: typeof more.url === 'string' ? more.url : null } }] : []
+  }
+  if (c.model === 'SocialPost' && c.operation === 'update' && d.archivedAt instanceof Date) return [{ brandId: r.brandId, event: 'post.deleted', data: { postId: r.id, title: r.title, at: iso(r.archivedAt) } }]
+  if (c.model === 'BrandProfile') {
+    const account = { accountId: r.id, platform: r.platform, handle: r.handle ?? null, name: r.externalName ?? null, url: r.url ?? null }
+    if ((c.operation === 'create' || c.operation === 'update') && typeof d.externalId === 'string' && d.linkedAt instanceof Date) return [{ brandId: r.brandId, event: 'account.added', data: account }]
+    if (c.operation === 'update' && d.externalId === null && d.connectionId === null) return [{ brandId: r.brandId, event: 'account.deleted', data: { ...account, name: null } }]
+  }
+  return []
+}
+
 /** Start announcing saves (called once when the server starts). */
 export function startWebhooks(): void {
   onRecordChanged((c) => {
+    if (SOCIAL_WATCHED.has(c.model)) {
+      const told = socialEventsOf(c)
+      const company = maybeCompanyId() ?? (typeof (c.result as Row | null)?.companyId === 'string' ? ((c.result as Row).companyId as string) : null)
+      if (told.length && company) setImmediate(() => { for (const f of told) void emitSocial(company, f.brandId, f.event, f.data) })
+      return
+    }
     if (!WATCHED.has(c.model)) return
     const found = eventsOf(c)
     if (!found.length) return

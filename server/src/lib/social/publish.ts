@@ -11,6 +11,7 @@ import { NetError, netFor, type PublishJob, type PublishMedia } from './net'
 import { keyFor, markExpired } from './connect'
 import { mediaType, mediaUrl, storedPath } from './media'
 import { checkTarget, isImage, isVideo, kindOf, readOptions, stops, textFor, type RuleFile, type RulePost, type RuleTarget } from './rules'
+import { expand } from './suite'
 
 /**
  * Posting from Metriq. A scheduled post goes out at its time to every account marked "Metriq posts it":
@@ -57,9 +58,17 @@ export function filesOf<T extends FileRow>(assets: T[]): { files: T[]; cover: T 
 
 const ruleFile = (a: Pick<AssetRow, 'id' | 'name' | 'mimeType' | 'size' | 'width' | 'height' | 'durationMs'>): RuleFile => ({ id: a.id, name: a.name, mime: mediaType(a.name) ?? a.mimeType ?? '', size: a.size, width: a.width, height: a.height, durationMs: a.durationMs })
 
-export function rulePost(post: Pick<TargetRow['post'], 'title' | 'format' | 'caption' | 'hashtags' | 'link'>, assets: FileRow[]): RulePost {
+export function rulePost(post: Pick<TargetRow['post'], 'title' | 'format' | 'caption' | 'hashtags' | 'link'>, assets: FileRow[], vars?: Record<string, string>): RulePost {
   const { files, cover } = filesOf(assets)
-  return { title: post.title, format: post.format, caption: post.caption ?? '', hashtags: post.hashtags ?? '', link: post.link, files: files.map(ruleFile), cover: cover ? ruleFile(cover) : null }
+  return { title: post.title, format: post.format, caption: post.caption ?? '', hashtags: post.hashtags ?? '', link: post.link, files: files.map(ruleFile), cover: cover ? ruleFile(cover) : null, ...(vars ? { vars } : {}) }
+}
+
+/** A project's variables, by name in small letters (lib/social/suite.ts). */
+export async function varsOf(brandId: string): Promise<Record<string, string>> {
+  const rows = await prisma.socialSnippet.findMany({ where: { brandId, kind: 'VARIABLE' }, select: { name: true, body: true } })
+  const out: Record<string, string> = {}
+  for (const r of rows) out[r.name.toLowerCase()] = r.body
+  return out
 }
 
 export const ruleTarget = (t: { profileId: string; caption: string | null; options: unknown; auto: boolean; profile: { platform: string; externalId: string | null; connectionId: string | null } }): RuleTarget =>
@@ -70,14 +79,14 @@ function media(a: FileRow): PublishMedia {
   return { url: mediaUrl(a), path: storedPath(a.storedName!), name: a.name, mime, size: a.size, width: a.width, height: a.height, durationMs: a.durationMs, altText: a.altText, video: isVideo({ mime, name: a.name }) }
 }
 
-function jobOf(t: TargetRow): PublishJob {
-  const rp = rulePost(t.post, t.post.assets)
+function jobOf(t: TargetRow, vars: Record<string, string>): PublishJob {
+  const rp = rulePost(t.post, t.post.assets, vars)
   const rt = ruleTarget(t)
   const { files, cover } = filesOf(t.post.assets)
   return {
     kind: kindOf(rp, rt), text: textFor(rp, rt), link: rt.options.link ?? t.post.link, title: (rt.options.title ?? t.post.title) || null,
     media: files.map(media), cover: cover && isImage({ mime: mediaType(cover.name) ?? '', name: cover.name }) ? media(cover) : null,
-    firstComment: t.post.firstComment, options: rt.options, step: stepOf(t.step),
+    firstComment: t.post.firstComment ? expand(t.post.firstComment, vars) : t.post.firstComment, options: rt.options, step: stepOf(t.step),
   }
 }
 
@@ -155,16 +164,17 @@ export async function sendTarget(targetId: string, now = new Date()): Promise<'S
 
   let result: Awaited<ReturnType<NonNullable<ReturnType<typeof netFor>>['publish']>>
   try {
+    const vars = await varsOf(t.post.brandId)
     const net = netFor(t.profile.platform)
     if (!net) return await fail('Metriq does not post to this kind of account')
     if (!going) {
       if (t.profile.status !== 'ACTIVE') return await fail('This account is paused in the project settings. Set it back to "In use", then send the post again.')
-      const refused = stops(checkTarget(rulePost(t.post, t.post.assets), ruleTarget(t)))
+      const refused = stops(checkTarget(rulePost(t.post, t.post.assets, vars), ruleTarget(t)))
       if (refused.length) return await fail(refused.map((p) => p.message).join(' · '))
     }
     // Renewing the key posts nothing: when that fails it is tried again, never taken for a post that may be out.
     const key = await keyFor(t.profile).catch((e) => { if (e instanceof NetError) e.unsure = false; throw e })
-    result = await net.publish(key, jobOf(t))
+    result = await net.publish(key, jobOf(t, vars))
   } catch (e) {
     const words = e instanceof Error ? e.message : 'The post could not be sent'
     // The network was busy and refused: try again shortly, a few times, before saying it failed. When nobody

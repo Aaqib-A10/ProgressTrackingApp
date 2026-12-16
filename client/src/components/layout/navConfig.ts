@@ -47,6 +47,12 @@ import {
   SlidersHorizontal,
   CreditCard,
   Inbox,
+  Send,
+  Images,
+  LayoutTemplate,
+  AtSign,
+  CalendarClock,
+  Webhook,
   type LucideIcon,
 } from 'lucide-react'
 import type { CurrentUser, Role } from '../../lib/types'
@@ -99,6 +105,8 @@ export interface NavSubGroup {
 export interface NavGroup {
   /** Optional small section heading. */
   title?: string
+  /** The name "My menu" knows the section by, when the title shown is another one (see navIdOf). */
+  id?: string
   items: NavItem[]
   /** Nested collapsible sub-sections (e.g. Marketing → Social Media / Content / …). */
   subgroups?: NavSubGroup[]
@@ -231,9 +239,16 @@ export const NAV_GROUPS: NavGroup[] = [
     color: role('purple-vivid'),
     items: [
       // The Social workspace (switch "social-studio", docs/PLAN-2026-12-social.md): what Marketing is now.
+      { label: 'Dashboard', to: '/app/social/growth', icon: LineChart, flag: 'social-studio' },
       { label: 'Social Projects', to: '/app/social', icon: FolderKanban, flag: 'social-studio' },
+      { label: 'Engagement', to: '/app/social/engagement', icon: MessagesSquare, flag: 'social-studio' },
+      { label: 'Posts', to: '/app/social/posts', icon: Send, flag: 'social-studio' },
       { label: 'Social Calendar', to: '/app/social/calendar', icon: CalendarDays, flag: 'social-studio' },
-      { label: 'Growth', to: '/app/social/growth', icon: LineChart, flag: 'social-studio' },
+      { label: 'Media Library', to: '/app/social/media', icon: Images, flag: 'social-studio' },
+      { label: 'Templates', to: '/app/social/templates', icon: LayoutTemplate, flag: 'social-studio' },
+      { label: 'Social Accounts', to: '/app/social/accounts', icon: AtSign, flag: 'social-studio' },
+      { label: 'Posting Schedule', to: '/app/social/schedule', icon: CalendarClock, flag: 'social-studio' },
+      { label: 'Webhooks', to: '/app/social/webhooks', icon: Webhook, flag: 'social-studio' },
       { label: 'Team Work', to: '/app/social/work', icon: Users, flag: 'social-studio' },
       // The screens the Social workspace takes the place of: back in the menu when its switch is off.
       { label: 'Team', to: '/app/marketing/team', icon: Users, notFlag: 'social-studio' },
@@ -358,12 +373,25 @@ function crmNames(groups: NavGroup[], u: NavUser): NavGroup[] {
   return groups.map((g) => (g.title === 'Leads' ? { ...g, title: 'CRM', items: g.items.map((i) => (CRM_LABELS[i.to] ? { ...i, label: CRM_LABELS[i.to] } : i)) } : g))
 }
 
+/**
+ * With the Social workspace on, the section holds social media work only (posts, the calendar, the
+ * accounts, their numbers), so it is named after that, for every company. With the workspace off it
+ * is the old Marketing menu under its old name.
+ */
+export const SOCIAL_SECTION = 'Social Media Management'
+
 export function filterNav(u: NavUser): NavGroup[] {
-  return crmNames(navFor(u), u)
+  const raw = navFor(u)
+  // crmNames gives each section the company's own name for it, one for one and in the same order.
+  const named = crmNames(raw, u)
+  if (!(flagsLoaded() && flagOn('social-studio'))) return named
+  // The section keeps the name it had ("Marketing", or what the company calls its marketing department) as the
+  // name "My menu" knows it by: what someone took off their menu before the workspace renamed it stays off.
+  return named.map((g, i) => (raw[i]?.title === 'Marketing' ? { ...g, title: SOCIAL_SECTION, id: g.title } : g))
 }
 
 /** Someone added to a social project has its screens in their menu, whatever their department's own menu holds. */
-const SOCIAL_BLOCKS = ['social-projects', 'social-calendar', 'social-growth', 'social-work']
+const SOCIAL_BLOCKS = ['social-growth', 'social-projects', 'social-engagement', 'social-posts', 'social-calendar', 'social-media', 'social-templates', 'social-accounts', 'social-schedule', 'social-webhooks', 'social-work']
 
 function navFor(u: NavUser): NavGroup[] {
   // Department Studio: the department has its own menu for this person's role.
@@ -500,18 +528,20 @@ export function templateBlocks(kind: Department, role: 'MEMBER' | 'TEAM_LEAD'): 
 // An item is known by its path, a section by "g:<title>", a sub-section by "s:<section> › <title>".
 export const navGroupKey = (title: string) => `g:${title}`
 export const navSubKey = (group: string, sub: string) => `s:${group} › ${sub}`
+/** The name a section is known by in "My menu": its title, or the one it had before it was renamed for display. */
+export const navIdOf = (g: NavGroup) => g.id ?? g.title ?? ''
 
 /** The sidebar without what this person hid. A section left with nothing goes too. Search and links still reach every screen. */
 export function hideNav(groups: NavGroup[], hidden: string[] | null | undefined): NavGroup[] {
   if (!hidden?.length) return groups
   const off = new Set(hidden)
   return groups
-    .filter((g) => !g.title || !off.has(navGroupKey(g.title)))
+    .filter((g) => !g.title || !off.has(navGroupKey(navIdOf(g))))
     .map((g) => ({
       ...g,
       items: g.items.filter((i) => !off.has(i.to)),
       subgroups: g.subgroups
-        ?.filter((sg) => !off.has(navSubKey(g.title ?? '', sg.title)))
+        ?.filter((sg) => !off.has(navSubKey(navIdOf(g), sg.title)))
         .map((sg) => ({ ...sg, items: sg.items.filter((i) => !off.has(i.to)) }))
         .filter((sg) => sg.items.length > 0),
     }))

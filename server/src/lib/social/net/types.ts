@@ -26,8 +26,25 @@ export interface NetAccount {
   token: string | null
 }
 
-/** A connected account, with the key to use for it. */
-export interface Linked { platform: ProfilePlatform; externalId: string; token: string }
+/** A connected account, with the key to use for it. `handle`: its user name, where telling its own comments from other people's needs it. */
+export interface Linked { platform: ProfilePlatform; externalId: string; token: string; handle?: string | null }
+
+/** A comment under one of the account's posts. */
+export interface NetComment {
+  externalId: string
+  postExternalId: string
+  postUrl: string | null
+  postText: string | null
+  /** The comment it answers, when it is an answer. */
+  parentExternalId: string | null
+  authorName: string
+  authorExternalId: string | null
+  /** Written by the account itself. */
+  mine: boolean
+  text: string
+  postedAt: Date
+  likes: number | null
+}
 
 export interface NetCounts {
   followers: number
@@ -150,6 +167,10 @@ export interface Net {
   /** The kinds of post Metriq can send to this kind of account itself. */
   kinds(platform: ProfilePlatform): string[]
   publish(a: Linked, job: PublishJob): Promise<PublishResult>
+  /** The comments under the account's posts since a day, where the network lets Metriq read them (lib/social/engage.ts). */
+  comments?(a: Linked, since: Date): Promise<NetComment[]>
+  /** Answer a comment as the account. Gives the network's id of the answer. */
+  reply?(a: Linked, comment: { externalId: string; postExternalId: string }, text: string): Promise<{ externalId: string }>
 }
 
 export const num = (v: unknown): number | null => {

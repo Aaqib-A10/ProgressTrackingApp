@@ -5,7 +5,7 @@ import { useToast } from '../ui/Toast'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { cn } from '../../lib/cn'
-import { navGroupKey, navSubKey, type NavGroup, type NavItem } from './navConfig'
+import { navGroupKey, navIdOf, navSubKey, type NavGroup, type NavItem } from './navConfig'
 
 /**
  * "My menu": a person picks what shows in their own sidebar. Untick a screen, a sub-section or a whole section to take
@@ -59,7 +59,7 @@ export function MenuEditor({ groups, hidden, onClose }: { groups: NavGroup[]; hi
       <p className="mb-3 text-body-sm text-ink-muted">Untick what you do not want in your sidebar. Nothing is deleted: a hidden screen still opens from search (Ctrl K), and you can tick it back here any time. Only your own menu changes.</p>
       <div className="max-h-[56vh] space-y-2 overflow-y-auto pr-1">
         {groups.map((g, gi) => {
-          const gKey = g.title ? navGroupKey(g.title) : null
+          const gKey = g.title ? navGroupKey(navIdOf(g)) : null
           const gOff = !!gKey && off.has(gKey)
           const GroupIcon = g.icon
           return (
@@ -69,7 +69,7 @@ export function MenuEditor({ groups, hidden, onClose }: { groups: NavGroup[]; hi
                 : <p className="px-2 pb-1 pt-0.5 text-[11px] font-semibold uppercase text-ink-muted">Main</p>}
               {g.items.map((i) => item(i, gKey ? 1 : 0, gOff))}
               {g.subgroups?.map((sg) => {
-                const sKey = navSubKey(g.title ?? '', sg.title)
+                const sKey = navSubKey(navIdOf(g), sg.title)
                 const sOff = gOff || off.has(sKey)
                 return (
                   <div key={sKey}>

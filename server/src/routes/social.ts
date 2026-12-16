@@ -4,6 +4,9 @@ import { pmHandler as h } from '../lib/pm/http'
 import * as SP from '../controllers/socialProjectsController'
 import * as P from '../controllers/socialPostsController'
 import * as C from '../controllers/socialConnectController'
+import * as T from '../controllers/socialTalkController'
+import * as S from '../controllers/socialSuiteController'
+import * as E from '../controllers/socialEngageController'
 
 /**
  * /api/social — the Social workspace (docs/PLAN-2026-12-social.md). Signed in is enough to reach it:
@@ -56,6 +59,7 @@ socialRouter.delete('/stats/:id', h(SP.removeStat))
 
 // Posts
 socialRouter.get('/posts', h(P.list))
+socialRouter.post('/posts/bulk', h(S.bulk))
 socialRouter.post('/projects/:slug/posts', h(P.create))
 socialRouter.get('/posts/:id', h(P.get))
 socialRouter.patch('/posts/:id', h(P.update))
@@ -80,3 +84,60 @@ socialRouter.post('/posts/:id/uploads', h(C.startUpload))
 socialRouter.post('/uploads/:uploadId/piece', raw({ type: () => true, limit: '6mb' }), h(C.uploadPiece))
 socialRouter.post('/uploads/:uploadId/finish', h(C.finishUpload))
 socialRouter.delete('/uploads/:uploadId', h(C.cancelUpload))
+
+// What is said and logged on a post: files with a comment, time tracking
+socialRouter.post('/posts/:id/comment-files', raw({ type: () => true, limit: '26mb' }), h(T.uploadCommentFile))
+socialRouter.get('/comment-files/:id/file', h(T.commentFile))
+socialRouter.delete('/comment-files/:id', h(T.removeCommentFile))
+socialRouter.get('/posts/:id/time', h(T.listTime))
+socialRouter.post('/posts/:id/time', h(T.addTime))
+socialRouter.put('/posts/:id/time/plan', h(T.planTime))
+socialRouter.patch('/post-time/:id', h(T.updateTime))
+socialRouter.delete('/post-time/:id', h(T.removeTime))
+
+// Media library (and free stock photos, when the server has a key)
+socialRouter.get('/projects/:slug/media', h(S.listMedia))
+socialRouter.post('/projects/:slug/media', raw({ type: () => true, limit: '26mb' }), h(S.uploadMedia))
+socialRouter.post('/projects/:slug/media/stock', h(S.stockSave))
+socialRouter.get('/stock', h(S.stockSearch))
+socialRouter.get('/library/:id/file', h(S.mediaFile))
+socialRouter.patch('/library/:id', h(S.renameMedia))
+socialRouter.delete('/library/:id', h(S.removeMedia))
+socialRouter.post('/posts/:id/assets/library', h(S.fromLibrary))
+socialRouter.post('/assets/:id/library', h(S.toLibrary))
+
+// Templates
+socialRouter.get('/projects/:slug/templates', h(S.listTemplates))
+socialRouter.post('/projects/:slug/templates', h(S.createTemplate))
+socialRouter.patch('/templates/:id', h(S.updateTemplate))
+socialRouter.delete('/templates/:id', h(S.removeTemplate))
+socialRouter.post('/templates/:id/use', h(S.useTemplate))
+socialRouter.post('/posts/:id/template', h(S.saveAsTemplate))
+
+// Posting schedule and the queue
+socialRouter.get('/projects/:slug/schedule', h(S.getSchedule))
+socialRouter.put('/projects/:slug/schedule', h(S.saveSchedule))
+socialRouter.post('/posts/:id/queue', h(S.queuePost))
+
+// Hashtag groups and variables
+socialRouter.get('/projects/:slug/snippets', h(S.listSnippets))
+socialRouter.post('/projects/:slug/snippets', h(S.createSnippet))
+socialRouter.patch('/snippets/:id', h(S.updateSnippet))
+socialRouter.delete('/snippets/:id', h(S.removeSnippet))
+
+// Webhooks of a project
+socialRouter.get('/projects/:slug/webhooks', h(S.listHooks))
+socialRouter.post('/projects/:slug/webhooks', h(S.createHook))
+socialRouter.patch('/webhooks/:id', h(S.updateHook))
+socialRouter.delete('/webhooks/:id', h(S.removeHook))
+socialRouter.post('/webhooks/:id/secret', h(S.newHookSecret))
+socialRouter.post('/webhooks/:id/test', h(S.testHook))
+socialRouter.get('/webhooks/:id/deliveries', h(S.hookDeliveries))
+socialRouter.post('/webhook-deliveries/:id/resend', h(S.resendDelivery))
+
+// Engagement: the comments under the posts, in one inbox
+socialRouter.get('/engagement', h(E.list))
+socialRouter.post('/engagement/refresh', h(E.refresh))
+socialRouter.post('/engagement/done', h(E.doneAll))
+socialRouter.post('/engagement/:id/reply', h(E.reply))
+socialRouter.post('/engagement/:id/state', h(E.setState))

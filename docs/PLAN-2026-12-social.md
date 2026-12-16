@@ -456,3 +456,102 @@ client of type "Web application" with the callback address under "Authorized red
 Google has audited the project, videos uploaded through it are locked as private by YouTube; the
 audit is asked for from the same console. A custom thumbnail needs a verified channel. Google's
 daily quota for the project limits how many videos can go up in a day.
+
+## Part 3: the whole workspace in one menu (16 Dec 2026)
+
+Asked for on 16 Dec: everything a tool like Mixpost has, managed from Metriq, under a menu group
+called "Social Media Management". Mixpost itself could not be opened from this PC (it sits behind a
+sign-in), so this was built from the screenshot of its dashboard and its public documentation.
+Migration `20261222090000_social_suite` (new tables `SocialPostTime`, `SocialCommentFile`,
+`SocialMedia`, `SocialTemplate`, `SocialSlot`, `SocialSnippet`, `SocialNetComment`, each with its
+company wall; new columns that may be empty; no row changed). Everything hangs on the switch
+`social-studio`, as before.
+
+**The menu.** The group is called "Social Media Management" and holds: Dashboard, Social Projects,
+Engagement, Posts, Social Calendar, Media Library, Templates, Social Accounts, Posting Schedule,
+Webhooks, Team Work. Every screen has a project picker (the choice is kept in the address as
+`?project=` and remembered in the browser, so the next screen opens on the same project) and, where
+it makes sense, "Create post". A department menu made in the Studio before
+these screens existed gets them added once; from the moment a lead keeps one of them, the menu is
+as the lead made it.
+
+**Dashboard** (`/app/social/growth`, was "Growth"). A row of the accounts to look at one alone, then
+"Summary": Total followers, Follower growth, Posts published, Top account, Needs attention (accounts
+not counted in the period), then reach, views, interactions and engagement rate, and the chart
+"Combined audience" (the followers of every account together, walked back from today's count by what
+each day or week gained).
+
+**Posts** (`/app/social/posts`). Every post in one list with tabs All, Drafts, Needs approval,
+Approved, Scheduled, Published, Failed and Trash, a search, tick boxes with "Move to the trash" and
+"Bring back" for everything ticked that is on screen, and Duplicate.
+
+**Engagement** (`/app/social/engagement`). What people wrote under the posts of connected Facebook
+Pages and Instagram accounts in the last 30 days, in one inbox: Open, Done, All, by account, with a
+search. "Answer" posts the answer on the network as the account; "Mark done" clears it; "Mark all
+done" (on the Open list, not on a search) asks first. Comments are read every hour by a job of
+their own (the numbers of an account are read every 6 hours), and on "Read now", which reads four
+accounts at a time for up to 40 seconds and leaves the rest to the hourly job. The same answer
+pressed twice within two minutes goes to the network once. An answer sent with "leave it open"
+stays open when the account is read again. A file uploaded for a comment that was never sent is
+cleared after a day. The networks do not let Metriq read the comments of LinkedIn and YouTube this
+way yet; the screen says so.
+
+**Media Library** (`/app/social/media`). The pictures, videos and documents a project uses again:
+upload or drop (25 MB a file), look at them in the viewer, download, rename, take out. "Stock
+photos" searches Pexels and keeps the picked ones in the library with the photographer's name; it
+needs `PEXELS_API_KEY` in the server's `.env` and says "not set up" without it. In a post, "Library"
+adds library files to the creative, and a creative file can be kept in the library.
+
+**Templates** (`/app/social/templates`). Templates (a whole post to start from: words, hashtags,
+first comment, link, files; "Use this template" opens a new draft, "Save as template" is on every
+post), hashtag groups (a set of hashtags under a name, put into a post with one press) and variables
+(a text under a name; `{{name}}` in a caption or first comment goes out as the text). A variable
+that is changed, renamed, made or removed changes what approved posts would say, so every approved
+or scheduled post that uses it is marked "changed after approval", its approver is told, and it is
+not sent until it is approved again; the screen says how many posts that is.
+
+**Social Accounts** (`/app/social/accounts`). The accounts of the picked project and which of them
+are connected, with the same connect and disconnect as in the project's settings.
+
+**Posting Schedule** (`/app/social/schedule`). The times of each weekday on which posts go out, on
+the company's clock, set by whoever runs the project; and the queue of the next two weeks. "Add to
+queue" on an approved post puts it on the next free time; the Schedule step of a post offers it too.
+Two people adding to the queue at the same moment get different times (one at a time per project).
+A posting time is taken by a scheduled post only; a post given the same minute by hand shows on a
+line of its own beside it.
+
+**Webhooks** (`/app/social/webhooks`). For whoever runs the project: up to 10 addresses of other
+systems that are told when a post is made, sent for approval, approved, sent back, scheduled, out on
+an account, out everywhere, failed or archived, and when an account is connected or disconnected.
+Each message is signed (`X-Metriq-Signature: sha256=` HMAC of the body with the webhook's secret,
+shown once), waits 8 seconds, is tried twice more, and is kept in a log with "Send again"; a webhook
+that fails 20 times in a row is switched off.
+
+**In a post.** Comments take files: the paperclip, a pasted screenshot or a dropped file, shown as
+pictures and videos that open in the viewer, with Download; a comment can point at one file of the
+creative ("About <file>"). The creative shows pictures and videos where they are, with Download.
+Under the caption: Emoji, Variables, Hashtag groups. Time tracking as on a task (original estimate,
+time spent, time remaining, work log). On a post anyone who works in the project sets the
+estimate; on a task only whoever may edit the task does (its maker, its assignees, a project admin),
+while every member logs time and says what is left.
+
+**Tasks from posts.** A post handed to a designer, sent for approval or sent back for changes is in
+that person's My Tasks ("Design: …", "Approve: …", "Make the changes: …") and in the task cards of
+the dashboard, and leaves them when the post moves on. It opens the post. A post sent "to whoever
+runs the project" is a task of the project's managers; a Marketing lead or a Super Admin who is not
+one of them gets it only when the project has no manager (or when named as the approver).
+
+**Metra** reads the new parts: `social.engagement`, `social.media`, `social.templates`,
+`social.schedule`; `social.post` also names the files on its comments and the time logged. Webhooks
+are settings with a secret and are not read.
+
+**Known limits.** The Department Studio rule for the menu: a lead who takes all seven new screens
+off a made menu gets them back (the menu cannot tell "never had them" from "took them all off");
+keeping one of them keeps the menu as made. The Webhooks item shows to every member and the page
+says it is for whoever runs the project. Facebook comments are asked newest first, 100 a post,
+without paging. The person-by-person limits (30 stock searches a minute, one answer at a time) are
+kept in the server's memory, which is right for the one process Metriq runs as.
+
+**Not built**: GIF search, an AI writing assistant, comments of networks other than Facebook and
+Instagram, likes on comments from Metriq, a different set of pictures per account (the words can
+already differ per account).

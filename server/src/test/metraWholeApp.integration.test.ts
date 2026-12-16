@@ -145,7 +145,7 @@ describe('Metra reads the rest of the app as the person', () => {
 
   it('the Social workspace: whoever runs a project reads everyone in it, its designer their own work, a person outside nothing', async () => {
     const S = M.social
-    const every = ['social.connections', 'social.counts', 'social.growth', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.work']
+    const every = ['social.connections', 'social.counts', 'social.engagement', 'social.growth', 'social.media', 'social.networks', 'social.post', 'social.posts', 'social.project', 'social.projects', 'social.results', 'social.schedule', 'social.templates', 'social.work']
     // The Lead Gen lead runs the project, the Lead Gen member is its designer, the Super Admin runs every project.
     for (const u of [w.superAdmin, w.leadgenLead, w.leadgenMember]) expect((await offered(u)).filter((k) => k.startsWith('social.')).sort()).toEqual(every)
     for (const u of [w.itadMember, w.inventoryLead]) {

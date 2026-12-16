@@ -86,11 +86,11 @@ describe('the Company settings page', () => {
 
 describe('the Marketing menu with the Social workspace (Dec 2026)', () => {
   const OFF = { 'marketing-ads': false, 'marketing-email': false, 'marketing-content': false, 'marketing-seo': false }
-  const SOCIAL = ['/app/social', '/app/social/calendar', '/app/social/growth', '/app/social/work']
+  const SOCIAL = ['/app/social/growth', '/app/social', '/app/social/engagement', '/app/social/posts', '/app/social/calendar', '/app/social/media', '/app/social/templates', '/app/social/accounts', '/app/social/schedule', '/app/social/webhooks', '/app/social/work']
   const mk = (role: U['role'], subDepartment: string | null, department: U['department'] = 'MARKETING'): U => ({ role, department, subDepartment, email: 's@x.example', isDeveloper: false })
   const marketing = (u: U, more: Record<string, unknown> = {}) => menu(filterNav({ ...u, permissions: [], ...more } as U)).map((p) => p.slice(p.indexOf('/app'))).filter((p) => p.startsWith('/app/social') || p.startsWith('/app/marketing'))
 
-  it('is the four social screens and nothing else, for the social team, Marketing leads and the Super Admin', () => {
+  it('is the social screens and nothing else, for the social team, Marketing leads and the Super Admin', () => {
     setFlags({ 'social-studio': true, ...OFF })
     expect(marketing(mk('MEMBER', 'social'))).toEqual(SOCIAL)
     expect(marketing(mk('TEAM_LEAD', 'content'))).toEqual(SOCIAL)

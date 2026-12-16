@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import type { ProfilePlatform } from '@prisma/client'
 import { call, NetError, said, sleep, type CallInit, type NetAnswer } from './http'
-import { num, type Linked, type Net, type NetAccount, type NetCounts, type NetPost, type NetApp, type NetSignIn, type PublishJob, type PublishMedia, type PublishResult } from './types'
+import { num, type Linked, type Net, type NetAccount, type NetComment, type NetCounts, type NetPost, type NetApp, type NetSignIn, type PublishJob, type PublishMedia, type PublishResult } from './types'
 
 /**
  * Facebook Pages and Instagram professional accounts, through Meta's Graph API.
@@ -208,6 +208,68 @@ async function igPosts(a: Linked, since: Date): Promise<NetPost[]> {
   return out
 }
 
+// ---------- comments ----------
+
+/** How many of an account's newest posts have their comments read in one go. */
+export const COMMENT_POSTS = 25
+
+const FB_COMMENT = 'id,message,created_time,from{id,name},like_count,parent{id}'
+
+async function fbComments(a: Linked, since: Date): Promise<NetComment[]> {
+  // Every comment and every answer of a post in one list ("stream"), the newest first, so on a post with more
+  // than a hundred it is the new ones that are read. Who wrote it comes with the permission to
+  // read what people write on the Page; without it the comment still comes, without a name.
+  const r = await g(`${a.externalId}/published_posts`, a.token, { query: { since: Math.floor(since.getTime() / 1000), limit: COMMENT_POSTS, fields: `id,message,permalink_url,comments.filter(stream).order(reverse_chronological).limit(100){${FB_COMMENT}}` } })
+  const out: NetComment[] = []
+  for (const p of (r.data as Obj[] | undefined) ?? []) {
+    for (const c of (p.comments?.data as Obj[] | undefined) ?? []) {
+      if (!c?.id || !c.created_time) continue
+      const from: Obj | undefined = c.from
+      out.push({
+        externalId: String(c.id), postExternalId: String(p.id), postUrl: p.permalink_url ? String(p.permalink_url) : null, postText: p.message ? String(p.message) : null,
+        parentExternalId: c.parent?.id ? String(c.parent.id) : null,
+        authorName: from?.name ? String(from.name) : 'Someone on Facebook', authorExternalId: from?.id ? String(from.id) : null,
+        mine: !!from?.id && String(from.id) === a.externalId,
+        text: String(c.message ?? ''), postedAt: new Date(c.created_time), likes: num(c.like_count),
+      })
+    }
+  }
+  return out
+}
+
+const IG_COMMENT = 'id,text,timestamp,username,like_count,from{id,username}'
+
+async function igComments(a: Linked, since: Date): Promise<NetComment[]> {
+  const r = await g(`${a.externalId}/media`, a.token, { query: { limit: COMMENT_POSTS, fields: `id,caption,permalink,timestamp,comments_count,comments.limit(50){${IG_COMMENT},replies.limit(50){${IG_COMMENT}}}` } })
+  const own = (a.handle ?? '').replace(/^@/, '').toLowerCase()
+  const out: NetComment[] = []
+  for (const m of (r.data as Obj[] | undefined) ?? []) {
+    if (!m.timestamp || new Date(m.timestamp).getTime() < since.getTime()) continue
+    const row = (c: Obj, parent: string | null): void => {
+      if (!c?.id || !c.timestamp) return
+      const name = String(c.username ?? c.from?.username ?? '')
+      out.push({
+        externalId: String(c.id), postExternalId: String(m.id), postUrl: m.permalink ? String(m.permalink) : null, postText: m.caption ? String(m.caption) : null,
+        parentExternalId: parent, authorName: name ? `@${name}` : 'Someone on Instagram', authorExternalId: c.from?.id ? String(c.from.id) : null,
+        mine: (!!c.from?.id && String(c.from.id) === a.externalId) || (!!own && name.toLowerCase() === own),
+        text: String(c.text ?? ''), postedAt: new Date(c.timestamp), likes: num(c.like_count),
+      })
+    }
+    for (const c of (m.comments?.data as Obj[] | undefined) ?? []) {
+      row(c, null)
+      for (const x of (c.replies?.data as Obj[] | undefined) ?? []) row(x, String(c.id))
+    }
+  }
+  return out
+}
+
+/** An answer under a comment, written as the Page or the Instagram account. */
+async function answer(a: Linked, comment: { externalId: string }, text: string): Promise<{ externalId: string }> {
+  const r = await g(`${comment.externalId}/${a.platform === 'INSTAGRAM' ? 'replies' : 'comments'}`, a.token, { form: { message: text } })
+  if (!r.id) throw new NetError(`${a.platform === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} took the answer but gave no id for it`, { unsure: true })
+  return { externalId: String(r.id) }
+}
+
 // ---------- publishing ----------
 
 const KINDS: Partial<Record<ProfilePlatform, string[]>> = { FACEBOOK: ['POST', 'REEL'], INSTAGRAM: ['POST', 'REEL', 'STORY'] }
@@ -380,4 +442,6 @@ export const meta: Net = {
   posts: (a, since) => (a.platform === 'INSTAGRAM' ? igPosts(a, since) : fbPosts(a, since)),
   kinds: (platform) => KINDS[platform] ?? [],
   publish: (a, job) => (a.platform === 'INSTAGRAM' ? igPublish(a, job) : fbPublish(a, job)),
+  comments: (a, since) => (a.platform === 'INSTAGRAM' ? igComments(a, since) : fbComments(a, since)),
+  reply: answer,
 }

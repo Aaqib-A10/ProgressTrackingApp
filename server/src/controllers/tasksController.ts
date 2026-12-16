@@ -5,20 +5,22 @@ import type { AuthedRequest } from '../middleware/auth'
 import { companyTz, companyToday, dateStringFromDb } from '../lib/time'
 import { visibleProjectIds } from '../lib/pm/access'
 import { isOn } from '../lib/flags'
+import { socialTasksFor } from '../lib/social/tasks'
 
 /**
  * GET /api/tasks/mine — every task assigned to the caller, unified across the
- * Ecommerce and Marketing boards. Private: only tasks where the caller is the
- * assignee. Returns the open list plus completed-by-day/week/month counts.
+ * Ecommerce and Marketing boards, Projects, and the social posts that wait on them
+ * (to approve, to design, or to change: lib/social/tasks.ts). Private: only tasks
+ * where the caller is the assignee. Returns the open list plus completed-by-day/week/month counts.
  */
 
-type Source = 'ecommerce' | 'marketing' | 'project'
+type Source = 'ecommerce' | 'marketing' | 'project' | 'social'
 
 interface PendingTask {
   id: string
   source: Source
   title: string
-  /** Project tasks only: code + project chip. */
+  /** Project tasks: code + project chip. Social posts: the project's name. */
   code?: string
   projectName?: string
   status: string
@@ -63,7 +65,7 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
   const projectIds = await visibleProjectIds({ id: userId, role: req.user!.role })
   // An old social planner task opens in the Social workspace's calendar once that is on.
   const socialOn = await isOn('social-studio', req.user!.companyId)
-  const [ecomOpen, mktOpen, ecomDone, mktDone, pmOpen, pmDone] = await Promise.all([
+  const [ecomOpen, mktOpen, ecomDone, mktDone, pmOpen, pmDone, social] = await Promise.all([
     prisma.ecommerceTask.findMany({
       where: { assignedToId: userId, status: { not: 'DONE' } },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
@@ -91,6 +93,8 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
       where: { deletedAt: null, assignees: { some: { userId } }, completedAt: { gte: monthStartJs }, column: { category: 'DONE' } },
       select: { completedAt: true },
     }),
+    // Social posts that wait on me. A fault there never takes the rest of My Tasks down with it.
+    socialTasksFor(userId, req.user!.companyId, monthStartJs).catch((e) => { console.error('[my-tasks] social', e); return { open: [], done: [] as Date[] } }),
   ])
 
   const isOverdue = (due: Date | null): boolean => !!due && dateStringFromDb(due) < today
@@ -126,6 +130,7 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
       overdue: !!t.dueAt && t.dueAt.getTime() < Date.now(),
       link: `/app/projects/${t.project.key}?task=${t.code}`,
     })),
+    ...social.open.map((t) => ({ id: t.id, source: 'social' as const, title: t.title, projectName: t.projectName, status: t.status, dueDate: t.dueDate, overdue: t.overdue, link: t.link })),
   ]
 
   // Sort: overdue first, then by due date (undated last), then title.
@@ -140,6 +145,7 @@ export async function getMyTasks(req: AuthedRequest, res: Response): Promise<voi
   const completedDates = [...ecomDone, ...mktDone, ...pmDone]
     .map((t) => t.completedAt)
     .filter((d): d is Date => d != null)
+    .concat(social.done)
   const inWindow = (d: Date, start: DateTime) => DateTime.fromJSDate(d).setZone(companyTz()) >= start
   const completedToday = completedDates.filter((d) => inWindow(d, now.startOf('day'))).length
   const completedThisWeek = completedDates.filter((d) => inWindow(d, startOfWeek)).length

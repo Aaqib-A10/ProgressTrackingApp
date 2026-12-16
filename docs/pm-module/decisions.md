@@ -91,6 +91,22 @@
   the Content and Sheets tabs show that person, so a page inside a locked folder is offered only to the people the
   lock is open to. A link keeps the name it was given: renaming the page later does not change the words in the
   cell. Links to another project are pasted, not picked.
+* **Time tracking on a task** (Dec 2026) works the way Jira's does. A task has an original estimate, the time
+  logged on it and the time remaining. Time is typed as `2w 4d 6h 45m` (a day is 8 working hours, a week 5 days;
+  a bare number is hours); anything else is refused with "Check your entry matches the time format". The "Time
+  tracking" window takes the time spent, the time remaining (left empty, it goes down by the time logged), the
+  date started and a work description, and lists every entry with who logged it; the timer is still there and
+  writes into the same log. What is left is what someone last said is left; until someone does, it is the estimate
+  less the time logged. Viewers read it and change nothing; an entry is changed or taken out by whoever logged it
+  or a project admin (taking one out asks first). The original estimate is a field of the task, so it is changed
+  by whoever may edit the task (its maker, its assignees, a project admin); every member logs time and says what
+  is left. The estimate is kept in the column that was there (`estimateHours`), the remaining time in a
+  new one that may be empty, so no task changed. The same window and rows are on a social post.
+* **The numbers of the Content tab open** (Dec 2026). Each number of the period summary (words written, pages
+  started, sent for approval, approved, sent back, published) opens the pages behind it, with who wrote, who sent
+  and to whom, and the note that went with it. A page deleted since is still counted and listed, marked as gone.
+* **My Tasks keeps every column** (Dec 2026): Backlog, To do, In progress, In review, Blocked and Done show on
+  the board also when they are empty, so a card has somewhere to be dragged to.
 * **Removing a member** also removes them from the project's tasks (assignee and watcher) and from its # channel, so they
   stop getting alerts for a project they can no longer open.
 * **Chat emails** are limited to @mentions (no per-message email digests) to keep inboxes quiet. The chat badge covers

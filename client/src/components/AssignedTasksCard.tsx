@@ -5,7 +5,7 @@ import { Card } from './ui/Card'
 import { getMyTasks, type MyTasksResponse } from '../lib/tasksApi'
 import { cn } from '../lib/cn'
 
-const SOURCE_LABEL: Record<string, string> = { ecommerce: 'Ecommerce', marketing: 'Marketing' }
+const SOURCE_LABEL: Record<string, string> = { ecommerce: 'Ecommerce', marketing: 'Marketing', social: 'Social media' }
 
 /** Dashboard widget: tasks assigned to the current user (private to them). */
 export function AssignedTasksCard({ limit = 5 }: { limit?: number }) {

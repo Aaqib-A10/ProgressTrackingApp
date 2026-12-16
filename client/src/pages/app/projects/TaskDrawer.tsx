@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Bell, BellOff, Bot, CalendarClock, Check, CheckSquare, ClipboardCheck, Copy, Download, FileText, History, Link2, ListTree, MessageSquare, MessagesSquare, Paperclip, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
@@ -9,6 +9,7 @@ import { MentionBox, highlightMentions } from '../../../components/MentionBox'
 import { LabelPicker, PeoplePicker } from '../../../components/projects/Pickers'
 import { ReviewForm, ReviewItem } from '../../../components/projects/Reviews'
 import { TaskExtras } from '../../../components/projects/TaskExtras'
+import { TimeRows, taskTime } from '../../../components/time/TimeTracking'
 import { POINT_CHOICES, PointsBadge, SubtaskProgress, TASK_TYPES, TYPE_META, TypeIcon, fmtPoints } from '../../../components/projects/agileUi'
 import { flagOn } from '../../../lib/flags'
 import { PRIORITIES, PRIORITY_META, PersonAvatar, PriorityGlyph, StatusIcon, fieldCls, fmtAgo, fmtBytes, fmtDateTime, fmtSpan, fromLocalInput, toLocalInput } from '../../../components/projects/pmUi'
@@ -65,13 +66,23 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
   const [fetched, setFetched] = useState<{ key: string; sprints: Sprint[]; tasks: TaskCard[] } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const timeSource = useMemo(() => taskTime(code), [code])
 
+  // What is being written right now is not replaced when the task is read again (time was logged, a comment added).
+  const writing = useRef({ desc: false, acc: false })
+  writing.current = { desc: editingDesc, acc: editingAcc }
   const load = () =>
     projectsApi.task(code)
-      .then((r) => { setTask({ ...r.task, reviews: r.task.reviews ?? [], comments: r.task.comments ?? [], attachments: r.task.attachments ?? [], checklist: r.task.checklist ?? [] }); setPerms(r.perms); setTitle(r.task.title); setDesc(r.task.description ?? ''); setAcc(r.task.acceptance ?? ''); setMissing(false) })
+      .then((r) => {
+        setTask({ ...r.task, reviews: r.task.reviews ?? [], comments: r.task.comments ?? [], attachments: r.task.attachments ?? [], checklist: r.task.checklist ?? [] }); setPerms(r.perms); setMissing(false)
+        const inTitle = document.activeElement instanceof HTMLElement && document.activeElement.dataset.field === 'task-title'
+        if (!inTitle) setTitle(r.task.title)
+        if (!writing.current.desc) setDesc(r.task.description ?? '')
+        if (!writing.current.acc) setAcc(r.task.acceptance ?? '')
+      })
       .catch(() => setMissing(true))
 
-  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setReviewOpen(false); setEditingAcc(false); setNewSub(''); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setReviewOpen(false); setEditingAcc(false); setEditingDesc(false); setNewSub(''); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
   // Opened away from its board (My Tasks): read the project's sprints and tasks once, for the Sprint and Part of fields.
   const agileKey = task?.agile ? task.projectKey : ''
   useEffect(() => {
@@ -170,6 +181,7 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
         {/* Title */}
         {canEdit ? (
           <textarea
+            data-field="task-title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={() => { if (title.trim() && title !== task.title) patch({ title: title.trim() }); else setTitle(task.title) }}
@@ -455,8 +467,7 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
               <LabelPicker quiet popoverWidth="w-full" labels={labels} value={task.labels.map((l) => l.id)} disabled={!canEdit} onChange={(ids) => patch({ labelIds: ids })}
                 onCreate={async (name) => { try { const r = await projectsApi.createLabel(task.projectKey, { name }); onLabelCreated(r.label); return r.label } catch (e) { addToast({ type: 'error', message: errMsg(e) }); return null } }} />
             </dd>
-            <dt className={dtCls}>Estimate</dt>
-            <dd className="flex items-center gap-2"><input type="number" min={0} step={0.5} defaultValue={task.estimateHours ?? ''} key={`e${task.estimateHours}`} disabled={!canEdit} onBlur={(e) => { const v = e.target.value === '' ? null : Number(e.target.value); if (v !== task.estimateHours) patch({ estimateHours: v }) }} className={cn(propCls, 'w-24')} placeholder="0" aria-label="Estimate in hours" /><span className="text-body-sm text-ink-muted">hours</span></dd>
+            <TimeRows source={timeSource} canEdit={canEdit} dtCls={dtCls} fieldClassName={propCls} onChanged={load} />
             <dt className={dtCls}>Watching</dt>
             <dd className="flex items-center gap-2">
               <span className="flex -space-x-1.5">{task.watchers.slice(0, 6).map((w) => <PersonAvatar key={w.id} person={w} size={22} ring />)}</span>

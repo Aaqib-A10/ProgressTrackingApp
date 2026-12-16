@@ -7,7 +7,7 @@ import { PersonAvatar, fieldCls, fromLocalInput, toLocalInput } from '../../../c
 import { errMsg } from '../../../lib/projectsApi'
 import { socialApi, type PostCard, type PostDetail, type Problem, type Project, type Step, type StepInput } from '../../../lib/socialApi'
 import { cn } from '../../../lib/cn'
-import { STEP_LABEL, accountName, NetworkMark } from './socialUi'
+import { STEP_LABEL, accountName, NetworkMark, when } from './socialUi'
 
 /**
  * The steps of a post, each as one small window: hand it to a designer, say the design is ready,
@@ -87,6 +87,14 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
     socialApi.check(post.id).then((r) => { if (on) setProblems(r.problems) }).catch(() => { if (on) setProblems([]) })
     return () => { on = false }
   }, [step, post.id])
+  // SCHEDULE: the project's next free posting time, offered under the time box.
+  const [queue, setQueue] = useState<{ next: string | null; slots: number } | null>(null)
+  useEffect(() => {
+    if (step !== 'SCHEDULE') return
+    let on = true
+    socialApi.schedule(project.slug).then((r) => { if (on) setQueue({ next: r.next, slots: r.slots.length }) }).catch(() => undefined)
+    return () => { on = false }
+  }, [step, project.slug])
   const refused = project.publish ? (problems ?? []).filter((p) => p.stops) : []
   const notes = (problems ?? []).filter((p) => !refused.includes(p))
 
@@ -240,6 +248,9 @@ export function StepDialog({ post, step, project, onClose, onDone }: {
                 <Label>Goes out on</Label>
                 <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={fieldCls} />
                 <span className="mt-1 block text-body-sm text-ink-muted">It shows on the calendar on this day, in your own time zone.</span>
+                {queue && (queue.next
+                  ? <span className="mt-1 block text-body-sm text-ink-muted">Next free posting time of this project: <button type="button" onClick={() => setAt(toLocalInput(queue.next))} className="font-medium text-primary-ink hover:underline">{when(queue.next)}</button></span>
+                  : !queue.slots && <span className="mt-1 block text-body-sm text-ink-faint">This project has no posting times yet. With them set (Posting Schedule), a post can be put on the next free one.</span>)}
               </label>
             )}
             <div className="space-y-1.5 rounded-btn border border-line px-3 py-2 text-body-sm">
