@@ -15,7 +15,7 @@ import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
 import { BLOCKED_EXT, FILES_DIR, MAX_BIG_FILE_BYTES, PIECE_BYTES, cleanName, extOf, removeStored } from '../lib/pm/files'
 import { loadSocial, loadSocialById, needManage, needWork, socialMe, socialMeFor, type SocialCtx, type SocialMe } from '../lib/social/access'
 import { NETS, NetError, netOf, type NetAccount } from '../lib/social/net'
-import { APP_URL, STATE_COOKIE, autoLink, connectionFor, linkAccount, makeState, mayUse, netAccounts, readState, redirectUri, refreshKeys, sameAccount, saveConnection, seesProject, unlinkAccount } from '../lib/social/connect'
+import { ADD_ALL_MAX, APP_URL, STATE_COOKIE, addAll, autoLink, connectionFor, linkAccount, makeState, mayUse, netAccounts, readState, redirectUri, refreshKeys, sameAccount, saveConnection, seesProject, unlinkAccount } from '../lib/social/connect'
 import { appFor, appsOf, mayChangeApp, removeApp as takeAppOut, saveApp, type OwnApp } from '../lib/social/apps'
 import { syncAccount } from '../lib/social/sync'
 import { analyticsCsv, analyticsReport } from '../lib/social/analytics'
@@ -153,13 +153,18 @@ export async function callback(req: Request, res: Response): Promise<void> {
       const connection = await saveConnection(me, net, signIn)
       const theirs = await netAccounts(connection)
       await refreshKeys(connection, theirs)
-      const linked = await autoLink(ctx, connection, theirs)
+      const before = await prisma.brandProfile.count({ where: { brandId: ctx.brand.id, connectionId: connection.id } })
+      await autoLink(ctx, connection, theirs)
+      // Every other page, profile and channel of the sign-in comes in too (one sign-in brings the whole business account).
+      // The sign-in itself is done: a page that could not come in is said by the numbers, not as a failed sign-in.
+      await addAll(ctx, connection, theirs).catch((e) => console.error('[social-connect] add all', e))
+      const linked = await prisma.brandProfile.count({ where: { brandId: ctx.brand.id, connectionId: connection.id } })
       // The accounts tied just now get their numbers straight away, so the screen is not empty.
-      const fresh = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, connectionId: connection.id, syncedAt: null }, select: { id: true }, take: 12 })
+      const fresh = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, connectionId: connection.id, syncedAt: null }, select: { id: true }, take: ADD_ALL_MAX })
       // Not waited for: reading a dozen accounts can take longer than the browser waits for this page.
       void (async () => { for (const f of fresh) await syncAccount(f.id) })().catch((e) => console.error('[social-sync]', e))
-      await recordActivity(me.id, 'social.connect', 'Brand', ctx.brand.id, { after: { summary: `Signed in to ${net.label} for ${ctx.brand.name}: ${theirs.length} page${theirs.length === 1 ? '' : 's'} found, ${linked} connected` } })
-      res.redirect(backTo(slug, { connect: 'ok', network: net.key, id: connection.id, linked: String(linked), found: String(theirs.length) }))
+      await recordActivity(me.id, 'social.connect', 'Brand', ctx.brand.id, { after: { summary: `Signed in to ${net.label} for ${ctx.brand.name}: ${theirs.length} page${theirs.length === 1 ? '' : 's'} found, ${linked} connected here, ${linked - before} of them new` } })
+      res.redirect(backTo(slug, { connect: 'ok', network: net.key, id: connection.id, linked: String(linked), added: String(linked - before), found: String(theirs.length) }))
     } catch (e) {
       const why = e instanceof HttpError || e instanceof NetError ? e.message : 'Something went wrong while connecting'
       if (!(e instanceof HttpError) && !(e instanceof NetError)) console.error('[social-connect]', e)
@@ -218,6 +223,30 @@ export async function link(req: AuthedRequest, res: Response): Promise<void> {
   const read = await syncAccount(profile.id)
   await recordActivity(me.id, 'social.account.link', 'BrandProfile', profile.id, { after: { summary: `Connected ${NETWORKS[theirs.platform]?.label ?? theirs.platform} (${theirs.name}) of ${ctx.brand.name}` } })
   res.status(201).json({ accountId: profile.id, read })
+}
+
+/** POST /api/social/projects/:slug/connections/:id/add-all: every page of a sign-in that no account has yet comes into this project. */
+export async function linkAll(req: AuthedRequest, res: Response): Promise<void> {
+  const me = await socialMe(req)
+  await connectOn(me)
+  const ctx = await loadSocial(me, req.params.slug)
+  needManage(ctx)
+  if (!ctx.brand.isActive) throw new HttpError(409, 'This project is archived')
+  const c = await connectionFor(me, req.params.id)
+  let theirs: NetAccount[]
+  try { theirs = await netAccounts(c) } catch (e) {
+    if (e instanceof NetError) throw new HttpError(409, e.reconnect ? `Sign in to ${netOf(c.network)?.label ?? 'the network'} again: ${e.message}` : e.message)
+    throw e
+  }
+  // The accounts typed in the project that are plainly these pages first, so none of them is made twice.
+  const before = await prisma.brandProfile.count({ where: { brandId: ctx.brand.id, connectionId: c.id } })
+  await autoLink(ctx, c, theirs)
+  await addAll(ctx, c, theirs)
+  const added = (await prisma.brandProfile.count({ where: { brandId: ctx.brand.id, connectionId: c.id } })) - before
+  const fresh = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, connectionId: c.id, syncedAt: null }, select: { id: true }, take: ADD_ALL_MAX })
+  void (async () => { for (const f of fresh) await syncAccount(f.id) })().catch((e) => console.error('[social-sync]', e))
+  if (added) await recordActivity(me.id, 'social.account.link', 'Brand', ctx.brand.id, { after: { summary: `Added every page of the ${netOf(c.network)?.label ?? c.network} sign-in "${c.name}" to ${ctx.brand.name}: ${added} connected` } })
+  res.json({ added, found: theirs.length })
 }
 
 async function accountCtx(req: AuthedRequest): Promise<{ me: SocialMe; ctx: SocialCtx; profile: { id: string; brandId: string; platform: string; handle: string | null; externalId: string | null; externalName: string | null } }> {

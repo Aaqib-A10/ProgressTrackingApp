@@ -622,8 +622,8 @@ describe('the posting schedule and the queue', () => {
     const saved = (await put(sam, Q, { slots }).expect(200)).body
     expect(saved.slots).toHaveLength(14)
     expect(saved.canEdit).toBe(true)
-    // Two weeks of posting times, all free, in order.
-    expect(saved.queue.length).toBeGreaterThanOrEqual(27)
+    // Two weeks of posting times, all free, in order (28, less today's times that have passed: 26 after 15:00).
+    expect(saved.queue.length).toBeGreaterThanOrEqual(26)
     expect(saved.queue.every((q: { slot: boolean; post: unknown }) => q.slot && q.post === null)).toBe(true)
     expect(saved.queue.map((q: { at: string }) => q.at)).toEqual([...saved.queue.map((q: { at: string }) => q.at)].sort())
     expect(saved.next).toBe(saved.queue.find((q: { at: string }) => Date.parse(q.at) > Date.now() + 5 * 60000).at)

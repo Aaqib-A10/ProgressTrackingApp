@@ -187,6 +187,34 @@ export async function autoLink(ctx: SocialCtx, c: SocialConnection, theirs: NetA
   return n
 }
 
+/** The most accounts one sign-in adds to a project by itself (a business account can run hundreds of pages). */
+export const ADD_ALL_MAX = 50
+
+/**
+ * After a sign-in (or "Add all" on a sign-in): every page, profile and channel it runs that no account of the
+ * company has yet becomes an account of this project, the way Mixpost brings in every page of a business
+ * account. Where the project has exactly one typed account of a network that is not connected and the sign-in
+ * runs exactly one page of that network at all, the two are the same and are tied together; otherwise each page
+ * is a new account (with two pages, which one the typed account means is not known). A page connected in another project stays there. Says how many were added or tied.
+ */
+export async function addAll(ctx: SocialCtx, c: SocialConnection, theirs: NetAccount[]): Promise<number> {
+  const taken = await prisma.brandProfile.findMany({ where: { companyId: ctx.me.companyId, externalId: { in: theirs.map((t) => t.externalId) } }, select: { platform: true, externalId: true } })
+  const used = new Set(taken.map((t) => `${t.platform}:${t.externalId}`))
+  const left = theirs.filter((t) => !used.has(`${t.platform}:${t.externalId}`))
+  const typed = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, externalId: null, status: { not: 'ARCHIVED' } }, select: { id: true, platform: true } })
+  let n = 0
+  for (const t of left) {
+    if (n >= ADD_ALL_MAX) break
+    const same = theirs.filter((x) => x.platform === t.platform)
+    const mine = typed.filter((m) => m.platform === t.platform)
+    try {
+      await linkAccount(ctx, c, t, same.length === 1 && mine.length === 1 ? mine[0].id : null)
+      n++
+    } catch (e) { if (!(e instanceof HttpError)) throw e }
+  }
+  return n
+}
+
 /** After someone signed in again: every account that goes through this sign-in, in any project, gets its fresh key. */
 export async function refreshKeys(c: SocialConnection, theirs: NetAccount[]): Promise<void> {
   const tied = await prisma.brandProfile.findMany({ where: { connectionId: c.id, externalId: { not: null } }, select: { id: true, platform: true, externalId: true } })

@@ -14,8 +14,9 @@ import { Chip, NetworkMark, fieldBare, networkLabel, num } from './socialUi'
 /**
  * The accounts of a social project and how each is tied to its network. An account is added with its
  * name and link; "Connect" then signs in to the network once (Facebook and Instagram together,
- * LinkedIn, YouTube), the person picks which page is this account, and from then on Metriq reads its
- * followers and posts by itself and can post to it. The networks Metriq does not sign in to (X,
+ * LinkedIn, YouTube) and every page, profile and channel of that sign-in comes into the project by
+ * itself (a typed account takes the page that is plainly it), the way Mixpost brings in a whole business
+ * account. From then on Metriq reads their followers and posts by itself and can post to them. The networks Metriq does not sign in to (X,
  * TikTok, Reddit, Google Business) keep typed counts. No key is ever shown here.
  *
  * A network can be signed in to once the keys of its developer app are there. Whoever runs the project
@@ -56,14 +57,17 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
     told.current = params.toString() // said once, also where an effect runs twice
     const id = params.get('id')
     if (state === 'ok') {
-      const linked = Number(params.get('linked') ?? 0), found = Number(params.get('found') ?? 0)
-      addToast({ type: 'success', message: found === 0 ? 'Signed in, but that sign-in runs no page or channel' : linked ? `Signed in: ${linked} of this project's accounts connected by itself` : `Signed in: ${found} page${found === 1 ? '' : 's'} found. Pick which one is which account.` })
-      if (id && found > 0) setPages({ connectionId: id })
+      const linked = Number(params.get('linked') ?? 0), added = Number(params.get('added') ?? 0), found = Number(params.get('found') ?? 0)
+      const s = (n: number) => (n === 1 ? '' : 's')
+      addToast({ type: 'success', message: found === 0 ? 'Signed in, but that sign-in runs no page or channel'
+        : `Signed in: ${found} page${s(found)} found, ${linked} connected in this project${added ? ` (${added} new)` : ''}${found > linked ? `. See "Its pages" for the other ${found - linked}` : ''}` })
+      // Nothing of it is in this project: the window says where each page is.
+      if (id && found > 0 && !linked) setPages({ connectionId: id })
       void onReload()
       void loadSetup()
     } else if (state === 'cancelled') addToast({ type: 'info', message: 'The sign-in was cancelled. Nothing was connected.' })
     else addToast({ type: 'error', message: params.get('why') || 'The sign-in did not work. Press Connect again.' })
-    setParams((prev) => { const p = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'found', 'why']) p.delete(k); return p }, { replace: true })
+    setParams((prev) => { const p = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'added', 'found', 'why']) p.delete(k); return p }, { replace: true })
   }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const signIn = async (network: string) => {
@@ -164,6 +168,7 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
                 <span className="min-w-0 truncate text-ink">{c.name}</span>
                 <span className="text-ink-muted">{c.status === 'OK' ? `${c.accounts} account${c.accounts === 1 ? '' : 's'} connected` : c.error ?? 'Sign in again'}{c.by && !c.mine ? ` · signed in by ${c.by.name}` : ''}</span>
                 <span className="ml-auto flex items-center gap-1">
+                  {live && c.status === 'OK' && <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} disabled={busy === `all:${c.id}`} onClick={() => void act(`all:${c.id}`, async () => { const r = await socialApi.linkAll(project.slug, c.id); return r.added ? `${r.added} account${r.added === 1 ? '' : 's'} added to ${project.name}` : `No new page to add here: see "Its pages" for where each one is` })}>{busy === `all:${c.id}` ? 'Adding…' : 'Add all its pages'}</Button>}
                   {live && c.status === 'OK' && <Button size="sm" variant="ghost" leadingIcon={<Link2 size={13} />} onClick={() => setPages({ connectionId: c.id })}>Its pages</Button>}
                   {live && c.status !== 'OK' && <Button size="sm" variant="secondary" onClick={() => void signIn(c.network)}>Sign in again</Button>}
                   {can && <Button size="sm" variant="ghost" onClick={() => { if (window.confirm(`Take out the ${c.label} sign-in "${c.name}"? ${c.accounts ? `${c.accounts} account${c.accounts === 1 ? ' is' : 's are'} disconnected, in every project that uses it. ` : ''}Counts and posts are kept.`)) void act(`rm:${c.id}`, async () => { const r = await socialApi.removeConnection(c.id); return `Sign-in taken out${r.disconnected ? `, ${r.disconnected} account${r.disconnected === 1 ? '' : 's'} disconnected` : ''}` }) }}>Remove</Button>}

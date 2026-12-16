@@ -507,6 +507,8 @@ export const socialApi = {
   connectionPages: (id: string, slug: string) => api.get<{ connection: { id: string; network: string; name: string }; accounts: NetPage[] }>(`/social/connections/${e(id)}/accounts${qs({ project: slug })}`),
   removeConnection: (id: string) => api.del<{ ok: true; disconnected: number }>(`/social/connections/${e(id)}`),
   linkAccount: (slug: string, body: { connectionId: string; platform: string; externalId: string; accountId?: string | null }) => api.post<{ accountId: string; read: SyncResult }>(`/social/projects/${e(slug)}/link`, body),
+  /** Every page, profile and channel of a sign-in that no account has yet comes into the project. */
+  linkAll: (slug: string, connectionId: string) => api.post<{ added: number; found: number }>(`/social/projects/${e(slug)}/connections/${e(connectionId)}/add-all`),
   unlinkAccount: (id: string) => api.post<{ ok: true }>(`/social/accounts/${e(id)}/unlink`),
   syncAccount: (id: string) => api.post<{ read: SyncResult }>(`/social/accounts/${e(id)}/sync`),
   analytics: (q: AnalyticsQuery) => api.get<Analytics>(`/social/analytics${qs({ ...q })}`),

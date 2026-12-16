@@ -74,7 +74,9 @@ const net = {
   more: [] as object[],
   /** The same for the posts of the Facebook Page. */
   moreFb: [] as object[],
-  reset() { this.calls = []; this.fail.clear(); this.igBusy = 0; this.more = []; this.moreFb = [] },
+  /** The only pages the sign-in runs (for one test); null: all of them. */
+  only: null as string[] | null,
+  reset() { this.calls = []; this.fail.clear(); this.igBusy = 0; this.more = []; this.moreFb = []; this.only = null },
   posted(path: string) { return this.calls.filter((c) => c.method === 'POST' && c.path.endsWith(path)) },
 }
 const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -97,7 +99,7 @@ async function pretend(url: string, init?: RequestInit): Promise<Response> {
     { id: 'page-1', name: 'RTI Recycling', link: 'https://www.facebook.com/rti', username: 'rti', access_token: KEY, followers_count: net.fbFollowers,
       instagram_business_account: { id: 'ig-1', username: 'rti', name: 'RTI', followers_count: net.igFollowers } },
     { id: 'page-2', name: 'Another Page', link: 'https://www.facebook.com/another', access_token: `${KEY}-2`, followers_count: 10 },
-  ] })
+  ].filter((p) => !net.only || net.only.includes(p.id)) })
   // Instagram
   if (path === '/ig-1' && method === 'GET') return json({ followers_count: net.igFollowers })
   if (path === '/ig-1/insights') return json({ data: [{ name: 'reach', total_value: { value: 900 } }, { name: 'views', total_value: { value: 1500 } }, { name: 'total_interactions', total_value: { value: 80 } }] })
@@ -246,13 +248,16 @@ describe('connecting an account to its network', () => {
     expect(net.calls).toHaveLength(0)
   })
 
-  it('after the sign-in the accounts that are plainly these pages are tied, read at once, and no key ever reaches a screen', async () => {
+  it('after the sign-in the accounts that are plainly these pages are tied, every other page comes in as an account, all are read at once, and no key ever reaches a screen', async () => {
     const a = await signIn(sam)
     const back = await a.back().expect(302)
     const to = new URL(back.headers.location)
     expect(to.pathname).toBe(`/app/social/p/${S}`)
-    expect(Object.fromEntries(to.searchParams)).toMatchObject({ view: 'settings', connect: 'ok', network: 'META', linked: '2', found: '3' })
+    expect(Object.fromEntries(to.searchParams)).toMatchObject({ view: 'settings', connect: 'ok', network: 'META', linked: '3', added: '3', found: '3' })
     connectionId = to.searchParams.get('id')!
+    // The page no account was typed for came in by itself, as a new account of the project (the way Mixpost brings in a business account).
+    const another = await prisma.brandProfile.findFirstOrThrow({ where: { externalId: 'page-2' } })
+    expect(another).toMatchObject({ platform: 'FACEBOOK', handle: 'Another Page', connectionId, brandId: (await prisma.brandProfile.findUniqueOrThrow({ where: { id: fb } })).brandId })
     // The first read is not waited for by the sign-in page (a dozen accounts take longer than a browser waits): it follows at once.
     await until(async () => (await prisma.brandProfile.count({ where: { id: { in: [insta, fb] }, syncedAt: { not: null } } })) === 2 && (await prisma.socialNetPost.count()) === 3)
 
@@ -280,9 +285,9 @@ describe('connecting an account to its network', () => {
     expect(link(insta)).toMatchObject({ connected: true, name: 'RTI', error: null, reconnect: false, network: { key: 'META', ready: true } })
     expect(link(x)).toMatchObject({ connected: false, network: null })
     const setup = await get(sam, '/api/social/connect/setup').expect(200)
-    expect(setup.body.connections).toEqual([expect.objectContaining({ id: connectionId, network: 'META', name: 'Sam at Facebook', status: 'OK', mine: true, accounts: 2 })])
+    expect(setup.body.connections).toEqual([expect.objectContaining({ id: connectionId, network: 'META', name: 'Sam at Facebook', status: 'OK', mine: true, accounts: 3 })])
     const pages = await get(sam, `/api/social/connections/${connectionId}/accounts?project=${S}`).expect(200)
-    expect(pages.body.accounts.map((p: { name: string; linkedTo: { here: boolean } | null }) => [p.name, p.linkedTo?.here ?? null])).toEqual([['RTI Recycling', true], ['RTI', true], ['Another Page', null]])
+    expect(pages.body.accounts.map((p: { name: string; linkedTo: { here: boolean } | null }) => [p.name, p.linkedTo?.here ?? null])).toEqual([['RTI Recycling', true], ['RTI', true], ['Another Page', true]])
     for (const body of [project.body, setup.body, pages.body, (await get(sam, '/api/social/analytics')).body]) {
       const text = JSON.stringify(body)
       expect(text).not.toContain(KEY); expect(text).not.toContain(LONG); expect(text).not.toMatch(/tokenBox|refreshBox|access_token/)
@@ -297,6 +302,13 @@ describe('connecting an account to its network', () => {
   it('a page is tied by hand, to one project only; an account disconnected keeps its counts', async () => {
     const other = await post(sam, '/api/social/projects', { name: 'Second Brand' }).expect(201)
     const slug = other.body.project.slug as string
+    // "Add all" on the sign-in: nothing new for a project whose pages are all connected elsewhere.
+    expect((await post(sam, `/api/social/projects/${slug}/connections/${connectionId}/add-all`).expect(200)).body).toEqual({ added: 0, found: 3 })
+    await post(dana, `/api/social/projects/${S}/connections/${connectionId}/add-all`).expect(403)
+    // RTI does not post on the page that came in by itself: "Not used any more" lets it go, and another project can take it.
+    const came = await prisma.brandProfile.findFirstOrThrow({ where: { externalId: 'page-2' } })
+    await patch(sam, `/api/social/accounts/${came.id}`, { status: 'ARCHIVED' }).expect(200)
+    expect(await prisma.brandProfile.findUniqueOrThrow({ where: { id: came.id } })).toMatchObject({ status: 'ARCHIVED', externalId: null })
     const taken = await post(sam, `/api/social/projects/${slug}/link`, { connectionId, platform: 'FACEBOOK', externalId: 'page-1' }).expect(409)
     expect(taken.body.error).toMatch(/already connected in the project RTI/)
     await post(dana, `/api/social/projects/${S}/link`, { connectionId, platform: 'FACEBOOK', externalId: 'page-2' }).expect(403)
@@ -315,6 +327,30 @@ describe('connecting an account to its network', () => {
     expect(await prisma.brandProfile.findUniqueOrThrow({ where: { id: second.id } })).toMatchObject({ externalId: null, connectionId: null, tokenBox: null })
     await post(sam, `/api/social/accounts/${second.id}/sync`).expect(409)
     expect(await prisma.socialAccountStat.count({ where: { profileId: second.id } })).toBe(1)
+
+    const addAll = async () => (await post(sam, `/api/social/projects/${slug}/connections/${connectionId}/add-all`).expect(200)).body
+    const page2 = () => prisma.brandProfile.findUniqueOrThrow({ where: { id: second.id } })
+    // "Add all" first ties the typed account that is plainly a page (here by its link), so no account is made twice.
+    await patch(sam, `/api/social/accounts/${second.id}`, { handle: 'Our Facebook' }).expect(200)
+    expect(await addAll()).toEqual({ added: 1, found: 3 })
+    expect(await page2()).toMatchObject({ externalId: 'page-2', connectionId, handle: 'Our Facebook' })
+    expect(await prisma.brandProfile.count({ where: { brandId: second.brandId } })).toBe(1)
+    await post(sam, `/api/social/accounts/${second.id}/unlink`).expect(200)
+
+    // A typed account that is not plainly a page, with two Facebook pages on the sign-in: which one it means is not
+    // known, so it is left alone and the free page comes in as an account of its own.
+    await patch(sam, `/api/social/accounts/${second.id}`, { url: null }).expect(200)
+    expect(await addAll()).toEqual({ added: 1, found: 3 })
+    expect((await page2()).externalId).toBeNull()
+    const came2 = await prisma.brandProfile.findFirstOrThrow({ where: { brandId: second.brandId, externalId: 'page-2' } })
+    expect(came2).toMatchObject({ handle: 'Another Page', platform: 'FACEBOOK' })
+    await patch(sam, `/api/social/accounts/${came2.id}`, { status: 'ARCHIVED' }).expect(200)
+
+    // A sign-in that runs one Facebook page only: the one typed Facebook account is that page.
+    net.only = ['page-2']
+    expect(await addAll()).toEqual({ added: 1, found: 1 })
+    expect(await page2()).toMatchObject({ externalId: 'page-2', handle: 'Our Facebook' })
+    await post(sam, `/api/social/accounts/${second.id}/unlink`).expect(200)
   })
 })
 
