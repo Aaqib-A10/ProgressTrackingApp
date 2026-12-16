@@ -13,6 +13,9 @@
  *                           empty = every question goes to METRA_MODEL as before
  *   METRA_HARD_BASE_URL     where it is served, default https://openrouter.ai/api/v1
  *   METRA_HARD_API_KEY      its key, default OPENROUTER_API_KEY (or METRA_LLM_API_KEY when METRA_LLM_BASE_URL is the same)
+ *
+ * When Metra runs on another provider (OpenRouter) and the server also has GROQ_API_KEY, Groq's free models are the
+ * last backup: an account out of credit (402) or refusing the key does not leave Metra without an answer.
  */
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -70,27 +73,52 @@ export function endpoints(): Endpoint[] {
     const [base, model, key] = s.split('|').map((x) => x?.trim())
     return { id: `${base}#${model}`, base: (base ?? '').replace(/\/+$/, ''), key: key || 'none', model: model ?? '' }
   }).filter((e) => e.base && e.model)
-  return [...main, ...backups]
+  // The free Groq models as the last backup, when Metra runs elsewhere and the server has a Groq key (the note taker's).
+  const groq = (process.env.GROQ_API_KEY ?? '').trim()
+  const groqBase = 'https://api.groq.com/openai/v1'
+  const last = groq && llmBase() !== groqBase
+    ? ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'].map((model) => ({ id: `${groqBase}#${model}`, base: groqBase, key: groq, model }))
+    : []
+  const all = [...main, ...backups, ...last]
+  return all.filter((e, i) => all.findIndex((x) => x.id === e.id) === i)
+}
+
+/** OpenRouter's "can only afford 641" (tokens): what is left on the account for this answer. */
+export function affordable(text: string): number | null {
+  const m = /can only afford (\d+)/i.exec(text)
+  return m ? Number(m[1]) : null
+}
+
+/** In plain words, why no model would answer (never the provider's raw answer). */
+export function refusedSays(status: number): string {
+  if (status === 402) return 'Metra cannot answer now: the AI account it uses has run out of credit. Tell whoever runs Metriq.'
+  if (status === 401 || status === 403) return 'Metra cannot answer now: the AI account refused its key. Tell whoever runs Metriq.'
+  return ''
 }
 
 /** Endpoints that were busy or down recently, and until when (the next question goes straight to one that is free). */
 const busyUntil = new Map<string, number>()
+/** Endpoints that refused us (401/402/403) and are left alone for it, so a later question says why, not "busy". */
+const refusedBy = new Map<string, number>()
 let usedId = ''
 /** Tests: forget which models were busy. */
-export function resetModelBusy(): void { busyUntil.clear() }
+export function resetModelBusy(): void { busyUntil.clear(); refusedBy.clear() }
 
 /** One streamed model turn. On a rate limit or an outage it moves to the next endpoint; when all are busy it waits (up to 30 s). */
 export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
   const strong = o.hard ? hardEndpoint() : null
   const list = strong ? [strong, ...endpoints()] : o.model && o.model !== llmModel() ? [{ id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model }, ...endpoints()] : endpoints()
-  const bodyFor = (model: string) => JSON.stringify({
+  // An endpoint whose account can only pay for a shorter answer is asked again for that much (once).
+  const cap = new Map<string, number>()
+  const bodyFor = (e: { id: string; model: string }) => { const model = e.model; const most = cap.get(e.id); const size = (n: number) => (most ? Math.min(n, most) : n); return JSON.stringify({
     model, messages: o.messages, stream: true,
-    ...(isClaude(model) ? { max_tokens: Math.max(4000, o.maxTokens ?? 1800) } : { temperature: 0.2, max_completion_tokens: o.maxTokens ?? 1800, max_tokens: o.maxTokens ?? 1800 }),
+    ...(isClaude(model) ? { max_tokens: size(Math.max(4000, o.maxTokens ?? 1800)) } : { temperature: 0.2, max_completion_tokens: size(o.maxTokens ?? 1800), max_tokens: size(o.maxTokens ?? 1800) }),
     ...(o.tools?.length ? { tools: o.tools, tool_choice: o.toolChoice ?? 'auto', ...(isClaude(model) ? {} : { parallel_tool_calls: true }) } : {}),
     ...(/gpt-oss/.test(model) ? { reasoning_effort: process.env.METRA_REASONING || 'low' } : {}),
     stream_options: { include_usage: true },
-  })
+  }) }
   let res: Response | null = null
+  let refused = 0
   let used = list[0]
   for (let attempt = 0; attempt < list.length + 4; attempt++) {
     // The first endpoint that is not known to be busy; if all are, the one free soonest.
@@ -102,13 +130,15 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
       o.onWait?.(Math.ceil(wait / 1000))
       await sleep(wait)
     }
+    // What stopped the last try (a refusal is said in plain words only when it was the last thing that happened).
+    refused = 0
     // An endpoint gets 90 s to start answering (a local model may be loading); then it counts as down.
     const ctl = new AbortController()
     const stopTimer = setTimeout(() => ctl.abort(), 90_000)
     const onAbort = () => ctl.abort()
     o.signal?.addEventListener('abort', onAbort)
     try {
-      res = await fetch(`${used.base}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${used.key}`, 'Content-Type': 'application/json' }, body: bodyFor(used.model), signal: ctl.signal })
+      res = await fetch(`${used.base}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${used.key}`, 'Content-Type': 'application/json' }, body: bodyFor(used), signal: ctl.signal })
     } catch (e) {
       if (o.signal?.aborted) throw e
       res = null
@@ -128,13 +158,23 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
     // 401/402/403: this provider will not serve us now (a wrong key, no credit left: OpenRouter answered 402 to the
     // stronger model on 1 Dec 2026). It is left alone for 10 minutes and the next model answers, so a hard question
     // falls back to the usual model instead of failing.
-    if ((res.status === 401 || res.status === 402 || res.status === 403) && list.some((e) => e.id !== used.id && (busyUntil.get(e.id) ?? 0) <= Date.now())) {
-      busyUntil.set(used.id, Date.now() + 10 * 60_000)
+    if (res.status === 401 || res.status === 402 || res.status === 403) {
+      const said = await res.text().catch(() => '')
+      refused = res.status
+      // Credit for a shorter answer is left: that answer is better than none.
+      // (A Claude model thinks before it answers: a few hundred tokens would leave it empty, so it is not asked.)
+      const left = res.status === 402 && !isClaude(used.model) ? affordable(said) : null
+      if (left && left >= 300 && !cap.has(used.id)) { cap.set(used.id, left - 20); res = null; continue }
+      // With another model to go to this one is left for 10 minutes; when it is the only one, for a minute (credit added
+      // or a passing refusal must not keep Metra down).
+      const others = list.some((e) => e.id !== used.id)
+      busyUntil.set(used.id, Date.now() + (others ? 10 * 60_000 : 60_000))
+      refusedBy.set(used.id, res.status)
       // eslint-disable-next-line no-console
-      console.warn(`[metra] ${used.model} at ${used.base.replace(/^https?:\/\//, '')} refused (${res.status}); using the next model for 10 minutes`)
-      await res.text().catch(() => '')
+      console.warn(`[metra] ${used.model} at ${used.base.replace(/^https?:\/\//, '')} refused (${res.status}): ${said.slice(0, 200)}`)
       res = null
-      continue
+      if (list.some((e) => e.id !== used.id && (busyUntil.get(e.id) ?? 0) <= Date.now())) continue
+      break
     }
     if (res.status !== 429 && res.status < 500) break
     const ra = Number(res.headers.get('retry-after'))
@@ -146,6 +186,10 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
   usedId = used.id
   // eslint-disable-next-line no-console
   if (process.env.METRA_DEBUG) console.log(`[metra] answered by ${used.model} at ${used.base.replace(/^https?:\/\//, '')}`)
+  if (res?.ok) refusedBy.delete(used.id)
+  // Nothing answered: if the models were left alone because they refused us, say that (not "busy, try in a minute").
+  const why = refused || (!res ? list.map((e) => ((busyUntil.get(e.id) ?? 0) > Date.now() ? refusedBy.get(e.id) : undefined)).find(Boolean) ?? 0 : 0)
+  if (!res && why) throw new LlmError(refusedSays(why), why)
   if (!res || !res.ok || !res.body) {
     const t = res ? (await res.text().catch(() => '')).slice(0, 300) : ''
     throw new LlmError(!res || res.status === 429 ? 'The AI model is busy (rate limit). Try again in a minute.' : `The AI model answered ${res?.status ?? 'nothing'}${t ? `: ${t}` : ''}`, res?.status ?? 0)
