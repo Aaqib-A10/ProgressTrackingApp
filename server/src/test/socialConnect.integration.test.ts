@@ -303,7 +303,7 @@ describe('connecting an account to its network', () => {
     const other = await post(sam, '/api/social/projects', { name: 'Second Brand' }).expect(201)
     const slug = other.body.project.slug as string
     // "Add all" on the sign-in: nothing new for a project whose pages are all connected elsewhere.
-    expect((await post(sam, `/api/social/projects/${slug}/connections/${connectionId}/add-all`).expect(200)).body).toEqual({ added: 0, found: 3 })
+    expect((await post(sam, `/api/social/projects/${slug}/connections/${connectionId}/add-all`).expect(200)).body).toEqual({ added: 0, found: 3, elsewhere: 0, projects: [] })
     await post(dana, `/api/social/projects/${S}/connections/${connectionId}/add-all`).expect(403)
     // RTI does not post on the page that came in by itself: "Not used any more" lets it go, and another project can take it.
     const came = await prisma.brandProfile.findFirstOrThrow({ where: { externalId: 'page-2' } })
@@ -332,25 +332,30 @@ describe('connecting an account to its network', () => {
     const page2 = () => prisma.brandProfile.findUniqueOrThrow({ where: { id: second.id } })
     // "Add all" first ties the typed account that is plainly a page (here by its link), so no account is made twice.
     await patch(sam, `/api/social/accounts/${second.id}`, { handle: 'Our Facebook' }).expect(200)
-    expect(await addAll()).toEqual({ added: 1, found: 3 })
+    expect(await addAll()).toMatchObject({ added: 1, found: 3, elsewhere: 0 })
     expect(await page2()).toMatchObject({ externalId: 'page-2', connectionId, handle: 'Our Facebook' })
     expect(await prisma.brandProfile.count({ where: { brandId: second.brandId } })).toBe(1)
     await post(sam, `/api/social/accounts/${second.id}/unlink`).expect(200)
 
-    // A typed account that is not plainly a page, with two Facebook pages on the sign-in: which one it means is not
-    // known, so it is left alone and the free page comes in as an account of its own.
+    // A typed account that is not plainly a page: "RTI Recycling" carries the name of the project RTI, so "Another Page"
+    // is the one Facebook page of the sign-in for this project, and the one typed Facebook account of it is that page.
     await patch(sam, `/api/social/accounts/${second.id}`, { url: null }).expect(200)
-    expect(await addAll()).toEqual({ added: 1, found: 3 })
-    expect((await page2()).externalId).toBeNull()
-    const came2 = await prisma.brandProfile.findFirstOrThrow({ where: { brandId: second.brandId, externalId: 'page-2' } })
-    expect(came2).toMatchObject({ handle: 'Another Page', platform: 'FACEBOOK' })
-    await patch(sam, `/api/social/accounts/${came2.id}`, { status: 'ARCHIVED' }).expect(200)
-
-    // A sign-in that runs one Facebook page only: the one typed Facebook account is that page.
-    net.only = ['page-2']
-    expect(await addAll()).toEqual({ added: 1, found: 1 })
+    expect(await addAll()).toMatchObject({ added: 1, found: 3, elsewhere: 0 })
     expect(await page2()).toMatchObject({ externalId: 'page-2', handle: 'Our Facebook' })
+    expect(await prisma.brandProfile.count({ where: { brandId: second.brandId } })).toBe(1)
     await post(sam, `/api/social/accounts/${second.id}/unlink`).expect(200)
+    net.only = ['page-2']
+
+    // A project per brand: a page goes to the project whose name it carries, not to the one the sign-in came from.
+    // (Tied, the account took the page's link; without it, nothing in this project is plainly that page.)
+    await patch(sam, `/api/social/accounts/${second.id}`, { url: null }).expect(200)
+    const brand = (await post(sam, '/api/social/projects', { name: 'Another', accounts: [{ platform: 'FACEBOOK', handle: 'Facebook' }] }).expect(201)).body.project
+    expect(await addAll()).toEqual({ added: 0, found: 1, elsewhere: 1, projects: ['Another'] })
+    const there = await prisma.brandProfile.findFirstOrThrow({ where: { brandId: brand.id, platform: 'FACEBOOK' } })
+    expect(there).toMatchObject({ externalId: 'page-2', connectionId, handle: 'Facebook' })
+    expect((await page2()).externalId).toBeNull()
+    await post(sam, `/api/social/accounts/${there.id}/unlink`).expect(200)
+    await patch(sam, `/api/social/accounts/${there.id}`, { status: 'ARCHIVED' }).expect(200)
   })
 })
 

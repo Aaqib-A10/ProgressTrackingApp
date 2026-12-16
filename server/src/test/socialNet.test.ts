@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { checkTarget, stops, kindOf, defaultKind, canAuto, textFor, type RuleFile, type RulePost, type RuleTarget } from '../lib/social/rules'
 import { imageSize, mediaType, mediaUrl, mediaOpen } from '../lib/social/media'
-import { makeState, readState, sameAccount } from '../lib/social/connect'
+import { makeState, namesProject, readState, sameAccount } from '../lib/social/connect'
 import { sumPosts, rateOf, interactionsOf, bestTimes, csvCell } from '../lib/social/analytics'
 import { address } from '../lib/social/sync'
 import { call, setNetFetch, NetError, type NetFetch } from '../lib/social/net/http'
@@ -738,5 +738,23 @@ describe('YouTube', () => {
     expect(await error(linkedin.renew!(APP, 'li-lasting'))).toMatchObject({ reconnect: false, code: 'invalid_client' })
     pretend(() => ({ status: 400, json: { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' } }))
     expect(await error(youtube.renew!(APP, 'yt-lasting'))).toMatchObject({ reconnect: true, message: 'Token has been expired or revoked.' })
+  })
+})
+
+describe('which project a page belongs to', () => {
+  const page = (name: string, handle: string | null = null) => ({ name, handle })
+  it('a page carries the name of its brand: it starts with it, or holds a long one', () => {
+    expect(namesProject(page('PC Mart Official'), 'PC MART')).toBe(true)
+    expect(namesProject(page('Shop', '@pcmart_us'), 'PC MART')).toBe(true)
+    expect(namesProject(page('Recycle Technologies LLC'), 'Recycle Technologies')).toBe(true)
+    expect(namesProject(page('Welcome to Minnesota Computers'), 'Minnesota Computers')).toBe(true)
+    expect(namesProject(page('RTI Recycling'), 'RTI')).toBe(true)
+  })
+  it('a part of a name, or a short name inside another word, is not the brand', () => {
+    expect(namesProject(page('Computers'), 'Minnesota Computers')).toBe(false)
+    expect(namesProject(page('Technologies'), 'Recycle Technologies')).toBe(false)
+    expect(namesProject(page('Artisan Co'), 'RTI')).toBe(false)
+    expect(namesProject(page('Mart'), 'PC MART')).toBe(false)
+    expect(namesProject(page('Anything'), 'AB')).toBe(false)
   })
 })

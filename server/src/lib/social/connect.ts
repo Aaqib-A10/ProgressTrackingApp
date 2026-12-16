@@ -190,29 +190,81 @@ export async function autoLink(ctx: SocialCtx, c: SocialConnection, theirs: NetA
 /** The most accounts one sign-in adds to a project by itself (a business account can run hundreds of pages). */
 export const ADD_ALL_MAX = 50
 
+/** A name boiled down to its letters and digits, for "is this page of that brand". */
+const plain = (s: string | null | undefined): string => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/**
+ * Does this page carry the name of that project ("PC MART" and the page "PC Mart Official" or @pcmart_us)? Its
+ * name starts with the project's, or holds a project name of five letters or more; a page named "Computers" is
+ * not the project "Minnesota Computers", and "Artisan Co" is not "RTI".
+ */
+export function namesProject(page: Pick<NetAccount, 'name' | 'handle'>, project: string): boolean {
+  const p = plain(project)
+  if (p.length < 3) return false
+  return [page.name, page.handle].some((x) => { const n = plain(x); return n.startsWith(p) || (p.length >= 5 && n.includes(p)) })
+}
+
+export interface AddAllResult { here: number; elsewhere: number; projects: string[] }
+
 /**
  * After a sign-in (or "Add all" on a sign-in): every page, profile and channel it runs that no account of the
- * company has yet becomes an account of this project, the way Mixpost brings in every page of a business
- * account. Where the project has exactly one typed account of a network that is not connected and the sign-in
- * runs exactly one page of that network at all, the two are the same and are tied together; otherwise each page
- * is a new account (with two pages, which one the typed account means is not known). A page connected in another project stays there. Says how many were added or tied.
+ * company has yet comes in as an account, the way Mixpost brings in every page of a business account.
+ *
+ * A company with one social project per brand signs in once for all of them, so each page goes to the project it
+ * belongs to: the project with a typed account that is plainly that page (its name or link), else the project
+ * whose name the page carries (the page "PC Mart" to the project "PC MART"), else this project. A page that is
+ * plainly of a project this person does not run is left alone. In the project it goes to, where there is exactly
+ * one typed account of the network that is not connected and the sign-in runs exactly one page of that network
+ * for that project, the two are the same and are tied; otherwise the page is a new account. A page connected
+ * anywhere in the company stays where it is. At most ADD_ALL_MAX at a time.
  */
-export async function addAll(ctx: SocialCtx, c: SocialConnection, theirs: NetAccount[]): Promise<number> {
+export async function addAll(ctx: SocialCtx, c: SocialConnection, theirs: NetAccount[]): Promise<AddAllResult> {
+  const out: AddAllResult = { here: 0, elsewhere: 0, projects: [] }
   const taken = await prisma.brandProfile.findMany({ where: { companyId: ctx.me.companyId, externalId: { in: theirs.map((t) => t.externalId) } }, select: { platform: true, externalId: true } })
   const used = new Set(taken.map((t) => `${t.platform}:${t.externalId}`))
   const left = theirs.filter((t) => !used.has(`${t.platform}:${t.externalId}`))
-  const typed = await prisma.brandProfile.findMany({ where: { brandId: ctx.brand.id, externalId: null, status: { not: 'ARCHIVED' } }, select: { id: true, platform: true } })
+  if (!left.length) return out
+
+  const brands = await prisma.brand.findMany({ where: { companyId: ctx.me.companyId, isActive: true }, select: { id: true, name: true } })
+  const typed = await prisma.brandProfile.findMany({ where: { brandId: { in: brands.map((b) => b.id) }, externalId: null, status: { not: 'ARCHIVED' } }, select: { id: true, brandId: true, platform: true, handle: true, url: true } })
+
+  // Where each page belongs.
+  const home = (t: NetAccount): string => {
+    const byAccount = [...new Set(typed.filter((m) => m.platform === t.platform && sameAccount(m, t)).map((m) => m.brandId))]
+    if (byAccount.length === 1) return byAccount[0]
+    if (byAccount.includes(ctx.brand.id)) return ctx.brand.id
+    // The longest project name the page carries; two of the same length are not known apart: it stays here.
+    const byName = brands.filter((b) => namesProject(t, b.name))
+    const longest = Math.max(0, ...byName.map((b) => plain(b.name).length))
+    const best = byName.filter((b) => plain(b.name).length === longest)
+    return best.length === 1 ? best[0].id : ctx.brand.id
+  }
+  const goes = new Map(theirs.map((t) => [`${t.platform}:${t.externalId}`, home(t)]))
+  const ctxs = new Map<string, SocialCtx | null>([[ctx.brand.id, ctx]])
+  const ctxOf = async (brandId: string): Promise<SocialCtx | null> => {
+    if (!ctxs.has(brandId)) ctxs.set(brandId, await loadSocialById(ctx.me, brandId).then((x) => (x.manages && x.brand.isActive ? x : null), () => null))
+    return ctxs.get(brandId) ?? null
+  }
+
   let n = 0
   for (const t of left) {
     if (n >= ADD_ALL_MAX) break
-    const same = theirs.filter((x) => x.platform === t.platform)
-    const mine = typed.filter((m) => m.platform === t.platform)
+    const brandId = goes.get(`${t.platform}:${t.externalId}`)!
+    const to = await ctxOf(brandId)
+    if (!to) continue // plainly a page of a project this person does not run
+    const pick = typed.filter((m) => m.brandId === brandId && m.platform === t.platform)
+    const plainly = pick.filter((m) => sameAccount(m, t))
+    const same = theirs.filter((x) => x.platform === t.platform && goes.get(`${x.platform}:${x.externalId}`) === brandId)
+    const accountId = plainly.length === 1 ? plainly[0].id : same.length === 1 && pick.length === 1 ? pick[0].id : null
     try {
-      await linkAccount(ctx, c, t, same.length === 1 && mine.length === 1 ? mine[0].id : null)
+      await linkAccount(to, c, t, accountId)
+      if (accountId) typed.splice(typed.findIndex((m) => m.id === accountId), 1)
       n++
+      if (brandId === ctx.brand.id) out.here++
+      else { out.elsewhere++; if (!out.projects.includes(to.brand.name)) out.projects.push(to.brand.name) }
     } catch (e) { if (!(e instanceof HttpError)) throw e }
   }
-  return n
+  return out
 }
 
 /** After someone signed in again: every account that goes through this sign-in, in any project, gets its fresh key. */

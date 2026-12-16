@@ -40,7 +40,7 @@ export default function SocialHome() {
     if (!params.get('connect') || told.current === params.toString()) return
     told.current = params.toString() // said once, also where an effect runs twice
     addToast({ type: params.get('connect') === 'cancelled' ? 'info' : 'error', message: params.get('connect') === 'cancelled' ? 'The sign-in was cancelled. Nothing was connected.' : params.get('why') || 'The sign-in did not work. Open the project, Settings, and press Connect again.' })
-    setParams((prev) => { const next = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'added', 'found', 'why', 'view']) next.delete(k); return next }, { replace: true })
+    setParams((prev) => { const next = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'added', 'found', 'elsewhere', 'projects', 'why', 'view']) next.delete(k); return next }, { replace: true })
   }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

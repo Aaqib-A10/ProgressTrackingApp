@@ -58,16 +58,18 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
     const id = params.get('id')
     if (state === 'ok') {
       const linked = Number(params.get('linked') ?? 0), added = Number(params.get('added') ?? 0), found = Number(params.get('found') ?? 0)
+      const elsewhere = Number(params.get('elsewhere') ?? 0), projects = params.get('projects') ?? ''
       const s = (n: number) => (n === 1 ? '' : 's')
+      const rest = found - linked - elsewhere
       addToast({ type: 'success', message: found === 0 ? 'Signed in, but that sign-in runs no page or channel'
-        : `Signed in: ${found} page${s(found)} found, ${linked} connected in this project${added ? ` (${added} new)` : ''}${found > linked ? `. See "Its pages" for the other ${found - linked}` : ''}` })
+        : `Signed in: ${found} page${s(found)} found, ${linked} connected in this project${added ? ` (${added} new)` : ''}${elsewhere ? `, ${elsewhere} in ${projects || 'other projects'}` : ''}${rest > 0 ? `. See "Its pages" for the other ${rest}` : ''}` })
       // Nothing of it is in this project: the window says where each page is.
       if (id && found > 0 && !linked) setPages({ connectionId: id })
       void onReload()
       void loadSetup()
     } else if (state === 'cancelled') addToast({ type: 'info', message: 'The sign-in was cancelled. Nothing was connected.' })
     else addToast({ type: 'error', message: params.get('why') || 'The sign-in did not work. Press Connect again.' })
-    setParams((prev) => { const p = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'added', 'found', 'why']) p.delete(k); return p }, { replace: true })
+    setParams((prev) => { const p = new URLSearchParams(prev); for (const k of ['connect', 'network', 'id', 'linked', 'added', 'found', 'elsewhere', 'projects', 'why']) p.delete(k); return p }, { replace: true })
   }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const signIn = async (network: string) => {
@@ -168,7 +170,7 @@ export function Accounts({ project, can, onReload }: { project: Project; can: bo
                 <span className="min-w-0 truncate text-ink">{c.name}</span>
                 <span className="text-ink-muted">{c.status === 'OK' ? `${c.accounts} account${c.accounts === 1 ? '' : 's'} connected` : c.error ?? 'Sign in again'}{c.by && !c.mine ? ` · signed in by ${c.by.name}` : ''}</span>
                 <span className="ml-auto flex items-center gap-1">
-                  {live && c.status === 'OK' && <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} disabled={busy === `all:${c.id}`} onClick={() => void act(`all:${c.id}`, async () => { const r = await socialApi.linkAll(project.slug, c.id); return r.added ? `${r.added} account${r.added === 1 ? '' : 's'} added to ${project.name}` : `No new page to add here: see "Its pages" for where each one is` })}>{busy === `all:${c.id}` ? 'Adding…' : 'Add all its pages'}</Button>}
+                  {live && c.status === 'OK' && <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} disabled={busy === `all:${c.id}`} onClick={() => void act(`all:${c.id}`, async () => { const r = await socialApi.linkAll(project.slug, c.id); return r.added || r.elsewhere ? `${r.added} account${r.added === 1 ? '' : 's'} added to ${project.name}${r.elsewhere ? `, ${r.elsewhere} to ${r.projects.join(', ')}` : ''}` : `No new page to add here: see "Its pages" for where each one is` })}>{busy === `all:${c.id}` ? 'Adding…' : 'Add all its pages'}</Button>}
                   {live && c.status === 'OK' && <Button size="sm" variant="ghost" leadingIcon={<Link2 size={13} />} onClick={() => setPages({ connectionId: c.id })}>Its pages</Button>}
                   {live && c.status !== 'OK' && <Button size="sm" variant="secondary" onClick={() => void signIn(c.network)}>Sign in again</Button>}
                   {can && <Button size="sm" variant="ghost" onClick={() => { if (window.confirm(`Take out the ${c.label} sign-in "${c.name}"? ${c.accounts ? `${c.accounts} account${c.accounts === 1 ? ' is' : 's are'} disconnected, in every project that uses it. ` : ''}Counts and posts are kept.`)) void act(`rm:${c.id}`, async () => { const r = await socialApi.removeConnection(c.id); return `Sign-in taken out${r.disconnected ? `, ${r.disconnected} account${r.disconnected === 1 ? '' : 's'} disconnected` : ''}` }) }}>Remove</Button>}
