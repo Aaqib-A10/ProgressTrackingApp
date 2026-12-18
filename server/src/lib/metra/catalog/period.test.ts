@@ -75,3 +75,26 @@ describe('the dates a read is sent with', () => {
     expect(period({ from: c.period!.from, to: c.period!.to }, c, 'month').query).toEqual({ range: 'custom', start: '2026-11-23', end: TODAY })
   })
 })
+
+describe('tomorrow, kal and parson', () => {
+  it('reads tomorrow and the day after', () => {
+    expect(periodIn('what is due tomorrow')).toEqual({ unit: 'day', offset: 1 })
+    expect(periodIn('meetings the day after tomorrow')).toEqual({ unit: 'day', offset: 2 })
+    expect(periodIn('what happened the day before yesterday')).toEqual({ unit: 'day', offset: -2 })
+  })
+  it('reads "kal" as tomorrow with a present verb and as yesterday with a past one', () => {
+    expect(periodIn('kal meri koi meeting hai?')).toEqual({ unit: 'day', offset: 1 })
+    expect(periodIn('kal maine kitni calls ki thi')).toEqual({ unit: 'day', offset: -1 })
+    expect(periodIn('kal kitne leads aaye')).toEqual({ unit: 'day', offset: -1 })
+    expect(periodIn('parson kya due hai')).toEqual({ unit: 'day', offset: 2 })
+  })
+})
+
+describe('"kal" with words that only look past', () => {
+  it('reads them as tomorrow', () => {
+    expect(periodIn('kal ke liye kya plan hai?')).toEqual({ unit: 'day', offset: 1 })
+    expect(periodIn('kal kia due hai?')).toEqual({ unit: 'day', offset: 1 })
+    expect(periodIn('kal kon aaye ga?')).toEqual({ unit: 'day', offset: 1 })
+    expect(periodIn('kal kitne leads aaye')).toEqual({ unit: 'day', offset: -1 })
+  })
+})

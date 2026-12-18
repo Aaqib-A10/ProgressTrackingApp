@@ -106,7 +106,7 @@ function FileTile({ file, onRemove }: { file: TaskAttachment; onRemove?: () => v
       <span className="group/file relative block h-20 w-20 shrink-0">
         <button type="button" onClick={() => setView({ href, name: file.originalName, kind, size: fmtBytes(file.size) })} title={`${file.originalName} · ${fmtBytes(file.size)}`} className="block h-full w-full overflow-hidden rounded-md border border-line bg-slate-100">
           {kind === 'image'
-            ? <img src={`${href}?inline=1`} alt={file.originalName} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+            ? <img src={`${href}?inline=1&w=480`} alt={file.originalName} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
             : <span className="relative block h-full w-full bg-slate-950"><video src={`${href}?inline=1#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} onError={() => setFailed(true)} className="pointer-events-none h-full w-full object-cover" /><span className="absolute inset-0 flex items-center justify-center"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-card/90 text-ink"><Play size={11} className="translate-x-px" /></span></span></span>}
         </button>
         {onRemove

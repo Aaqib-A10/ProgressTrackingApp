@@ -163,3 +163,25 @@ export function checkNumbers(answer: string, evidence: string[]): string[] {
   for (const c of claims) if (!facts.some((f) => near(f, c.value, c.decimals) || (c.pct && near(f * 100, c.value, c.decimals)))) bad.push(c.raw)
   return [...new Set(bad)]
 }
+
+// ------------------------------------------------------------------ the letters of the answer
+
+const DEVANAGARI = /[\u0900-\u097F]/
+const ARABIC = /[\u0600-\u06FF\u0750-\u077F]/
+/**
+ * The answer is in other letters than the question: Hindi (Devanagari) letters for a question in English letters, or
+ * Urdu letters for one in English letters (metra:check, 19 Dec 2026: "mere qualified leads kaun se hain?" was answered
+ * in Hindi letters). Names and words quoted from the data in those letters are fine when the question has them too.
+ */
+export function wrongScript(question: string, answer: string): boolean {
+  // Devanagari is never right unless the question used it. Urdu letters are wrong only when much of the answer is in
+  // them: an English or Roman Urdu answer may quote a name or a note written in Urdu letters, which stays as it is.
+  if (DEVANAGARI.test(answer) && !DEVANAGARI.test(question)) return true
+  if (!ARABIC.test(answer) || ARABIC.test(question)) return false
+  const urdu = (answer.match(/[\u0600-\u06FF]/g) ?? []).length
+  const latin = (answer.match(/[A-Za-z]/g) ?? []).length
+  return urdu > latin
+}
+
+/** Is the question Roman Urdu (Urdu in English letters)? */
+export const isRomanUrdu = (question: string): boolean => HAS_ROMAN.test(` ${question.toLowerCase()} `)

@@ -63,7 +63,7 @@ export function PostCardView({ post, onOpen, showProject, showStage, className }
       className={cn('group w-full rounded-lg border border-line bg-card text-left shadow-xs transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-card focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40', onOpen && 'cursor-pointer', className)}>
       {post.cover && (
         <div className="aspect-[16/9] w-full overflow-hidden rounded-t-lg border-b border-line bg-slate-100">
-          <img src={`${assetHref(post.cover)}?inline=1`} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
+          <img src={`${assetHref(post.cover)}?inline=1&w=480`} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
         </div>
       )}
       <div className="space-y-1.5 p-2.5">
@@ -189,7 +189,7 @@ export function PostList({ posts, onOpen, showProject }: { posts: PostCard[]; on
           <div key={p.id} role="button" tabIndex={0} onClick={() => onOpen(p.id)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(p.id) }}
             className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-line px-4 py-2.5 last:border-b-0 hover:bg-slate-50 focus:outline-none focus-visible:bg-slate-50 md:grid-cols-[minmax(0,2.4fr)_130px_120px_minmax(0,1fr)_minmax(0,1fr)_120px]">
             <div className="flex min-w-0 items-center gap-3">
-              {p.cover ? <img src={`${assetHref(p.cover)}?inline=1`} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-md border border-line object-cover" /> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line bg-slate-50 text-ink-faint"><ImageIcon size={15} /></span>}
+              {p.cover ? <img src={`${assetHref(p.cover)}?inline=1&w=160`} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-md border border-line object-cover" /> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line bg-slate-50 text-ink-faint"><ImageIcon size={15} /></span>}
               <div className="min-w-0">
                 <p className="truncate text-[13.5px] font-medium text-ink">{p.title}</p>
                 <p className="truncate text-[11.5px] text-ink-muted">{showProject ? `${p.project.name} · ` : ''}{FORMAT_LABEL[p.format] ?? p.format}{p.changedAfterApproval ? ' · changed after approval' : ''}{p.sendFailed && <span className="font-medium text-danger-ink"> · not posted</span>}</p>

@@ -29,6 +29,10 @@ const THIS = '(?:this|current|is|iss)'
 const NEXT = '(?:next|coming|upcoming|agle|agla|aglay|aane wale)'
 const NUMS = `\\d+|${Object.keys(NUM).join('|')}`
 
+/** Roman Urdu past-tense verbs: "kal" with one of these is yesterday. */
+// Past forms only: not "kia" (a spelling of kya), "liye" ("ke liye": for) or "the" (English); and none followed by
+// ga/gi/ge ("aaye ga": will come). Second read, 19 Dec 2026.
+const PAST_VERB = /\b(?:tha|thi|thay|kiya|kiye|kiyi|hua|hui|huwa|huwi|hue|hoa|gaya|gayi|gaye|gai|gya|liya|li thi|diya|diye|aya|aaya|aayi|ayi|aaye|aye|mila|mili|mile|bheja|bheji|bheje|lagaya|lagayi|banaya|banayi|bhara|bhari)\b(?!\s+(?:ga|gi|ge|gay|gaa)\b)/
 /** Read the period named in one message, or null when it names none. */
 export function periodIn(text: string): PeriodAsk | null {
   const q = ` ${text.toLowerCase().replace(/[?!.,;:'"()’]/g, ' ').replace(/\s+/g, ' ')} `
@@ -48,6 +52,16 @@ export function periodIn(text: string): PeriodAsk | null {
   if (has(`\\b${NEXT} ${MONTH}\\b`)) return { unit: 'month', offset: 1 }
   if (has('\\b(?:last|previous|pichle) (?:year|saal)\\b')) return { unit: 'year', offset: -1 }
   if (has('\\b(?:this|is) (?:year|saal)\\b')) return { unit: 'year', offset: 0 }
+  // "kal" is tomorrow with a present or future verb ("kal meri meeting hai") and yesterday with a past one ("kal kitni
+  // calls ki thi"); "parson" the same two days away. (metra:check, 19 Dec 2026: "kal meri koi meeting hai?" was read as today.)
+  if (has('\\bday after tomorrow\\b')) return { unit: 'day', offset: 2 }
+  if (has('\\bday before yesterday\\b')) return { unit: 'day', offset: -2 }
+  if (has('\\btomorrow\\b')) return { unit: 'day', offset: 1 }
+  if ((m = has('\\b(kal|parson|parso)\\b'))) {
+    const back = PAST_VERB.test(q) || /\byesterday\b/.test(q)
+    const n = m[1] === 'kal' ? 1 : 2
+    return { unit: 'day', offset: back ? -n : n }
+  }
   if (has('\\byesterday\\b')) return { unit: 'day', offset: -1 }
   if (has('\\b(?:today|aaj)\\b')) return { unit: 'day', offset: 0 }
   return null

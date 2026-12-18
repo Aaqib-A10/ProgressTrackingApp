@@ -66,6 +66,8 @@ export const metraApi = {
   conversation: (id: string) => api.get<{ conversation: { id: string; title: string; pinned: boolean }; messages: MetraMessage[] }>(`/metra/conversations/${encodeURIComponent(id)}`),
   update: (id: string, body: { title?: string; pinned?: boolean }) => api.patch<{ ok: true }>(`/metra/conversations/${encodeURIComponent(id)}`, body),
   remove: (id: string) => api.del<{ ok: true }>(`/metra/conversations/${encodeURIComponent(id)}`),
+  /** Up to three questions the person may ask next (buttons under the latest answer); none when anything goes wrong. */
+  next: (messageId: string) => api.get<{ questions: string[] }>(`/metra/messages/${encodeURIComponent(messageId)}/next`).then((r) => (Array.isArray(r.questions) ? r.questions.filter((q) => typeof q === 'string').slice(0, 3) : [])).catch(() => [] as string[]),
   feedback: (messageId: string, feedback: MetraFeedback, note?: string) => api.post<{ ok: true }>(`/metra/messages/${encodeURIComponent(messageId)}/feedback`, { feedback, ...(note ? { note } : {}) }),
   decide: (messageId: string, actionId: string, decision: 'confirm' | 'dismiss', args?: Record<string, unknown>) =>
     api.post<{ action: MetraAction }>(`/metra/messages/${encodeURIComponent(messageId)}/actions/${encodeURIComponent(actionId)}`, { decision, ...(args ? { arguments: args } : {}) }).then((r) => r.action),

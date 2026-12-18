@@ -154,7 +154,7 @@ export default function SocialPosts() {
                             <td className="py-2 pl-4"><input type="checkbox" checked={on} onChange={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])} aria-label={`Pick ${p.title}`} className="h-4 w-4 accent-primary" /></td>
                             <td className="max-w-[420px] py-2 pr-3">
                               <button type="button" onClick={() => set({ post: p.id })} className="flex w-full items-center gap-2.5 text-left">
-                                {p.cover ? <img src={`${assetHref(p.cover)}?inline=1`} alt="" loading="lazy" decoding="async" className="h-10 w-10 shrink-0 rounded-md border border-line object-cover" />
+                                {p.cover ? <img src={`${assetHref(p.cover)}?inline=1&w=160`} alt="" loading="lazy" decoding="async" className="h-10 w-10 shrink-0 rounded-md border border-line object-cover" />
                                   : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-line bg-slate-50 text-ink-faint">{p.assetCount ? <ImageIcon size={15} /> : <FileText size={15} />}</span>}
                                 <span className="min-w-0">
                                   <span className="block truncate font-medium text-ink group-hover:text-primary-ink">{p.title}</span>

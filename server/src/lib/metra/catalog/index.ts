@@ -200,6 +200,11 @@ export async function readData(a: Asker, me: { id: string; role: Role; name: str
     args.from = p.from; args.to = p.to; args.date = p.from === p.to ? p.from : undefined; args.range = undefined
     if ((fromWas && fromWas !== p.from) || (toWas && toWas !== p.to) || (dateWas && dateWas !== args.date) || (rangeWas && p.from !== p.to)) switched.push(`The dates sent (${[rangeWas && `range ${rangeWas}`, dateWas && `date ${dateWas}`, fromWas && `from ${fromWas}`, toWas && `to ${toWas}`].filter(Boolean).join(', ')}) were replaced by the period the person named.`)
   }
+  // A one-day data set asked for several days: the asker's own row of the period data set answers it.
+  if (e.wide && args.from && args.to && args.from !== args.to) {
+    const wide = entryOf(a, e.wide)
+    if (wide) { switched.push(`${e.label} covers one day; for ${args.from} to ${args.to} this is ${wide.label}, ${me.name}'s own row (days logged and listings).`); e = wide; args.person = 'me'; args.date = undefined }
+  }
   // An entry that breaks on data it did not expect says so; it never takes the whole answer down.
   try {
     const got = await e.load!(ctx, args)

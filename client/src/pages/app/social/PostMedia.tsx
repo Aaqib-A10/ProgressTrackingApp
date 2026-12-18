@@ -1,3 +1,4 @@
+import { PIECES_FROM, pieceSizeFor, sendInPieces } from '../../../lib/pieces'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, BookmarkPlus, Crop, Download, ExternalLink, FileText, Film, ImagePlus, Images, Link2, Maximize2, Play, RotateCcw, Upload, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
@@ -20,7 +21,12 @@ import { MediaPicker } from './suiteUi'
  * The file as it was uploaded is kept, so a cut can be taken back.
  */
 
-const SMALL = 25 * 1024 * 1024
+/**
+ * Files up to this size go in one request; bigger ones in pieces, several at once (lib/pieces.ts). A picture up to
+ * 25 MB still goes in one request, where the server reads its real size in pixels from the file itself.
+ */
+const SMALL = PIECES_FROM
+const SMALL_PICTURE = 25 * 1024 * 1024
 const LARGE = 250 * 1024 * 1024
 const LONG_SIDE = 4096
 
@@ -142,15 +148,15 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
 
   async function sendOne(f: File): Promise<PostDetail> {
     const m = await measure(f, f.name)
-    if (f.size <= SMALL) return (await socialApi.uploadAsset(post.id, f, f.name, m)).post
-    // A large file (a video) goes up in pieces, in order.
+    if (f.size <= (f.type.startsWith('image/') ? SMALL_PICTURE : SMALL)) return (await socialApi.uploadAsset(post.id, f, f.name, m)).post
+    // A larger file (a video) goes up in pieces, several at once.
     const { uploadId, pieceSize } = await socialApi.startUpload(post.id, { name: f.name, mime: f.type || undefined, size: f.size, ...m })
     try {
-      const pieces = Math.ceil(f.size / pieceSize)
-      for (let i = 0; i < pieces; i++) {
-        setBusy(`${f.name}: ${Math.round((i / pieces) * 100)}%`)
-        await socialApi.uploadPiece(uploadId, i, f.slice(i * pieceSize, (i + 1) * pieceSize))
-      }
+      await sendInPieces({
+        file: f, pieceSize: pieceSizeFor(f.size, pieceSize),
+        onProgress: (p) => setBusy(`${f.name}: ${Math.round(p * 100)}%`),
+        send: (at, index, piece) => socialApi.uploadPiece(uploadId, index, piece, at),
+      })
       setBusy(`${f.name}: finishing`)
       return (await socialApi.finishUpload(uploadId)).post
     } catch (e) {
@@ -236,7 +242,7 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
                     <div key={a.id} className="group relative">
                       {isPicture(a) ? (
                         <button type="button" onClick={() => open(a)} className={cn('block w-full overflow-hidden rounded-md border bg-slate-100', alone ? 'aspect-video' : 'aspect-square', edge)} title={warn ? warn.message : `${a.name}${sizeOf(a) ? ` · ${sizeOf(a)}` : ''}`}>
-                          <img src={`${assetHref(a.id)}?inline=1&v=${a.size}`} alt={a.altText || a.name} loading="lazy" decoding="async" className={cn('h-full w-full', alone ? 'object-contain' : 'object-cover')} />
+                          <img src={`${assetHref(a.id)}?inline=1&v=${a.size}&w=${alone ? 960 : 480}`} alt={a.altText || a.name} loading="lazy" decoding="async" className={cn('h-full w-full', alone ? 'object-contain' : 'object-cover')} />
                         </button>
                       ) : a.file && isVideoFile(a) ? (
                         <VideoPreview asset={a} poster={now && cover ? `${assetHref(cover.id)}?inline=1&v=${cover.size}` : undefined} large={alone} edge={edge} title={warn ? warn.message : `${a.name}${sizeOf(a) ? ` · ${sizeOf(a)}` : ''}`} onOpen={() => open(a)} />
@@ -286,7 +292,7 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
         <div className="mb-2 flex items-center gap-3 rounded-btn border border-line px-2.5 py-2">
           {cover ? (
             <button type="button" onClick={() => (canEdit ? setTool(cover.id) : setView({ href: assetHref(cover.id), name: cover.name, kind: 'image', size: fmtBytes(cover.size) }))} className="h-16 w-16 shrink-0 overflow-hidden rounded-md border border-line bg-slate-100" title={cover.name}>
-              <img src={`${assetHref(cover.id)}?inline=1&v=${cover.size}`} alt="Cover" className="h-full w-full object-cover" />
+              <img src={`${assetHref(cover.id)}?inline=1&v=${cover.size}&w=160`} alt="Cover" className="h-full w-full object-cover" />
             </button>
           ) : <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-md border border-dashed border-line text-ink-faint"><ImagePlus size={18} /></span>}
           <div className="min-w-0 flex-1">

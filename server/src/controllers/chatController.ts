@@ -2,11 +2,13 @@ import type { Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { removeThumbs, sendThumb } from '../lib/thumbs'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { HttpError, TASK_CODE_RE, loadProjectCtx, visibleProjectIds } from '../lib/pm/access'
+import { piecesComplete, takePiece } from '../lib/pieces'
 import { parse, viewer } from '../lib/pm/http'
 import { presenceOf as basePresence, setTyping, touch, typingIn } from '../lib/pm/presence'
 import { pmNotify, trunc } from '../lib/pm/pmNotify'
@@ -626,24 +628,15 @@ function ownUpload(req: AuthedRequest): PendingUpload {
 /** POST /api/chat/uploads/:uploadId/piece?index=n — raw bytes, in order. */
 export async function uploadPiece(req: AuthedRequest, res: Response): Promise<void> {
   const u = ownUpload(req)
-  const index = Number(req.query.index)
-  const buf = req.body as Buffer
-  if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, 'Empty piece')
-  if (index < u.pieces) { res.json({ ok: true, received: u.received }); return } // a retry of a piece we already have
-  if (index !== u.pieces) throw new HttpError(409, `Expected piece ${u.pieces}`)
-  if (u.received + buf.length > u.size) throw new HttpError(400, 'More data than the file size')
-  await fs.appendFile(u.tmp, buf)
-  u.pieces++
-  u.received += buf.length
-  u.lastAt = Date.now()
-  res.json({ ok: true, received: u.received })
+  // In order (?index=) or by place (?at=, several pieces at once): lib/pieces.ts.
+  res.json({ ok: true, received: await takePiece(u, req.query, req.body) })
 }
 
 /** POST /api/chat/uploads/:uploadId/finish { caption } — the file is complete: post it. */
 export async function finishUpload(req: AuthedRequest, res: Response): Promise<void> {
   const me = viewer(req)
   const u = ownUpload(req)
-  if (u.received !== u.size) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
+  if (!piecesComplete(u)) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
   // Still in the chat? (someone may have left or been removed since the upload started)
   const m = await membership(u.conversationId, me.id).catch(async (e) => { uploads.delete(u.id); await fs.rm(u.tmp, { force: true }); throw e })
   rateLimitSend(me.id)
@@ -690,6 +683,8 @@ export async function downloadFile(req: AuthedRequest, res: Response): Promise<v
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
   // Raster images and videos (call recordings) may play inline; everything else is forced to download.
   const isMedia = /^(image\/(png|jpe?g|gif|webp)|video\/(webm|mp4|quicktime|ogg|x-m4v)|audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac))$/i.test(msg.fileMime ?? '')
+  // A picture in the conversation comes as a small copy when the page asks for one (?w=, lib/thumbs.ts).
+  if (isMedia && req.query.inline === '1' && /^image\//i.test(msg.fileMime ?? '') && await sendThumb(req.query, res, filePath, msg.fileName ?? 'file', 'private, max-age=604800, immutable')) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
   // A sent file never changes: let the browser keep it instead of fetching it on every view.
   res.setHeader('Cache-Control', 'private, max-age=604800, immutable')
@@ -723,7 +718,7 @@ export async function deleteMessage(req: AuthedRequest, res: Response): Promise<
   // A deleted message stops being pinned.
   await prisma.chatMessage.update({ where: { id: msg.id }, data: { deletedAt: new Date(), ...(msg.pinnedAt ? { pinnedAt: null, pinnedById: null } : {}) } })
   if (msg.pinnedAt) await prisma.chatConversation.update({ where: { id: msg.conversationId }, data: { pinsVersion: { increment: 1 } } })
-  if (msg.fileStoredName) await fs.rm(path.join(UPLOAD_DIR, msg.fileStoredName), { force: true }).catch(() => undefined)
+  if (msg.fileStoredName) { await fs.rm(path.join(UPLOAD_DIR, msg.fileStoredName), { force: true }).catch(() => undefined); await removeThumbs(path.join(UPLOAD_DIR, msg.fileStoredName)) }
   res.status(204).end()
 }
 

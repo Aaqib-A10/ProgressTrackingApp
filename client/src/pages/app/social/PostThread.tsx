@@ -190,7 +190,7 @@ function FileTile({ file, onLook, onRemove }: { file: CommentFile; onLook: () =>
       <span className="group/file relative block h-16 w-16 shrink-0">
         <button type="button" onClick={onLook} title={`${file.name} · ${fmtBytes(file.size)}`} className="block h-full w-full overflow-hidden rounded-md border border-line bg-slate-100">
           {kind === 'image'
-            ? <img src={`${href}?inline=1`} alt={file.name} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+            ? <img src={`${href}?inline=1&w=480`} alt={file.name} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover" />
             : <span className="relative block h-full w-full bg-slate-950"><video src={`${href}?inline=1#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} onError={() => setFailed(true)} className="pointer-events-none h-full w-full object-cover" /><span className="absolute inset-0 flex items-center justify-center"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-card/90 text-ink"><Play size={11} className="translate-x-px" /></span></span></span>}
         </button>
         {onRemove
@@ -215,7 +215,7 @@ function FileTile({ file, onLook, onRemove }: { file: CommentFile; onLook: () =>
 }
 
 function AssetLook({ asset }: { asset: PostAsset }) {
-  if (isPicture(asset)) return <img src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} alt={asset.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+  if (isPicture(asset)) return <img src={`${assetHref(asset.id)}?inline=1&v=${asset.size}&w=480`} alt={asset.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
   return <span className="flex h-full w-full items-center justify-center text-ink-muted">{asset.file && isVideoFile(asset) ? <Film size={16} /> : asset.file ? <FileText size={16} /> : <ExternalLink size={16} />}</span>
 }
 

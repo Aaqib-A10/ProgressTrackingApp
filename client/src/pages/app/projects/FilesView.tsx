@@ -1,3 +1,4 @@
+import { eachAtOnce } from '../../../lib/pieces'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Download, Eye, File as FileIcon, ScrollText, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderPlus, Globe, History, Link2, Lock, MoreHorizontal, Paperclip, Pencil, RotateCcw, Search, Share2, Trash2, Upload, Users, X } from 'lucide-react'
@@ -103,16 +104,22 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const here = inTasks || category ? null : folder
   const intoCategory = async (f: PmFileItem) => { if (pickedCategory) await projectsApi.updateFile(f.id, { categoryId: pickedCategory.id }) }
 
-  async function uploadMany(list: File[]) {
-    if (!list.length || !canAdd) return
-    let done = 0
-    for (const f of list) {
-      const label = `Uploading ${done + 1} of ${list.length}: ${f.name}`
-      setBusy(label)
-      if (f.size > MAX_FILE_BYTES) { addToast({ type: 'error', message: `${f.name} is over 250 MB` }); done++; continue }
-      try { await intoCategory(await sendProjectFile(f, { key: projectKey, folderId: here }, (p) => p < 1 && setBusy(`${label} (${Math.round(p * 100)}%)`))) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
-      done++
-    }
+  async function uploadMany(all: File[]) {
+    if (!all.length || !canAdd) return
+    const list = all.filter((f) => f.size <= MAX_FILE_BYTES || (addToast({ type: 'error', message: `${f.name} is over 250 MB` }), false))
+    if (!list.length) return
+    // Three files go up side by side (each big one in pieces, several at once: lib/pieces.ts); progress counts bytes.
+    const total = list.reduce((n, f) => n + f.size, 0) || 1
+    const sent = new Map<File, number>()
+    let finished = 0
+    const show = () => setBusy(`Uploading ${list.length === 1 ? list[0].name : `${list.length} files, ${finished} done`} (${Math.round(([...sent.values()].reduce((a, b) => a + b, 0) / total) * 100)}%)`)
+    show()
+    await eachAtOnce(list, 3, async (f) => {
+      try { await intoCategory(await sendProjectFile(f, { key: projectKey, folderId: here }, (p) => { sent.set(f, p * f.size); show() })) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
+      sent.set(f, f.size)
+      finished++
+      show()
+    })
     setBusy('')
     await load()
   }

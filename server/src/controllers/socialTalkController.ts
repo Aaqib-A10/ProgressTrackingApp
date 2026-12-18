@@ -77,12 +77,12 @@ export async function commentFile(req: AuthedRequest, res: Response): Promise<vo
   if (type && /^video\//.test(type)) {
     res.setHeader('Content-Type', type)
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Cache-Control', 'private, no-cache')
     res.setHeader('Content-Disposition', 'inline')
     await new Promise<void>((done) => res.sendFile(storedPath(file.storedName), (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
     return
   }
-  await sendStored(req, res, file.storedName, file.name)
+  await sendStored(req, res, file.storedName, file.name, 'private, max-age=300, stale-while-revalidate=604800')
 }
 
 /** DELETE /api/social/comment-files/:id: take a file off the comment being written (its uploader, before it is sent). */

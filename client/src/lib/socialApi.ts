@@ -527,7 +527,7 @@ export const socialApi = {
   uploadAsset: (id: string, file: Blob, name: string, more: { role?: 'COVER'; w?: number | null; h?: number | null; ms?: number | null; replaces?: string; crop?: string } = {}) =>
     api.postRaw<P>(`/social/posts/${e(id)}/assets${qs({ name, ...more })}`, file, file.type || 'application/octet-stream'),
   startUpload: (id: string, body: { name: string; mime?: string; size: number; w?: number; h?: number; ms?: number }) => api.post<{ uploadId: string; pieceSize: number }>(`/social/posts/${e(id)}/uploads`, body),
-  uploadPiece: (uploadId: string, index: number, piece: Blob) => api.postRaw<{ ok: true; received: number }>(`/social/uploads/${e(uploadId)}/piece?index=${index}`, piece, 'application/octet-stream'),
+  uploadPiece: (uploadId: string, index: number, piece: Blob, at?: number) => api.postRaw<{ ok: true; received: number }>(`/social/uploads/${e(uploadId)}/piece?index=${index}${at === undefined ? '' : `&at=${at}`}`, piece, 'application/octet-stream'),
   finishUpload: (uploadId: string) => api.post<P>(`/social/uploads/${e(uploadId)}/finish`),
   cancelUpload: (uploadId: string) => api.del<unknown>(`/social/uploads/${e(uploadId)}`),
   updateAsset: (id: string, body: { altText: string | null }) => api.patch<P>(`/social/assets/${e(id)}`, body),

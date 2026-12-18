@@ -2,11 +2,13 @@ import type { Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { sendThumb } from '../lib/thumbs'
 import { z } from 'zod'
 import type { PmFile, PmFolder, PmProject } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { HttpError, loadProjectCtx, type PmViewer, type ProjectCtx } from '../lib/pm/access'
+import { piecesComplete, takePiece } from '../lib/pieces'
 import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
 import { applyStatus, recordFileEvent } from '../lib/pm/docs'
@@ -1013,13 +1015,19 @@ export async function trashFile(req: AuthedRequest, res: Response): Promise<void
   res.status(204).end()
 }
 
-/** Send a stored file: PDFs and pictures may open in the browser; everything else downloads. */
-export async function sendStored(req: { query: Record<string, unknown> }, res: Response, storedName: string, name: string): Promise<void> {
+/**
+ * Send a stored file: PDFs and pictures may open in the browser; everything else downloads.
+ * Something looked at in the page is kept by the browser and checked again each time (`keep`, the default asks the
+ * server every time and gets "not changed" with no bytes when it is the same file); a picture asked for with `?w=`
+ * comes as a small copy (lib/thumbs.ts). A download is never kept.
+ */
+export async function sendStored(req: { query: Record<string, unknown> }, res: Response, storedName: string, name: string, keep = 'private, no-cache'): Promise<void> {
   const filePath = path.join(FILES_DIR, storedName)
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
   const preview = req.query.inline === '1' ? PREVIEW_TYPES[extOf(name)] : undefined
+  if (preview?.startsWith('image/') && await sendThumb(req.query, res, filePath, name, keep)) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Cache-Control', preview ? keep : 'private, no-store')
   if (preview) {
     res.setHeader('Content-Type', preview)
     if (preview.startsWith('image/')) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
@@ -1189,23 +1197,14 @@ function ownUpload(req: AuthedRequest): PendingUpload {
 /** POST /api/projects/files/uploads/:uploadId/piece?index=n — raw bytes, in order. */
 export async function uploadPiece(req: AuthedRequest, res: Response): Promise<void> {
   const u = ownUpload(req)
-  const index = Number(req.query.index)
-  const buf = req.body as Buffer
-  if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, 'Empty piece')
-  if (index < u.pieces) { res.json({ ok: true, received: u.received }); return } // a retry of a piece we already have
-  if (index !== u.pieces) throw new HttpError(409, `Expected piece ${u.pieces}`)
-  if (u.received + buf.length > u.size) throw new HttpError(400, 'More data than the file size')
-  await fs.appendFile(u.tmp, buf)
-  u.pieces++
-  u.received += buf.length
-  u.lastAt = Date.now()
-  res.json({ ok: true, received: u.received })
+  // In order (?index=) or by place (?at=, several pieces at once): lib/pieces.ts.
+  res.json({ ok: true, received: await takePiece(u, req.query, req.body) })
 }
 
 /** POST /api/projects/files/uploads/:uploadId/finish — the file is complete: save it. */
 export async function finishUpload(req: AuthedRequest, res: Response): Promise<void> {
   const u = ownUpload(req)
-  if (u.received !== u.size) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
+  if (!piecesComplete(u)) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
   uploads.delete(u.id)
   try {
     const { a, folderId, version } = await pieceTarget(req, u.target)

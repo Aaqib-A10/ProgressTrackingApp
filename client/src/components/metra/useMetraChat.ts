@@ -14,6 +14,8 @@ export interface ChatMessage extends MetraMessage {
   question?: string
   /** The AI model is busy: the server tries again at `until` (ms), `total` seconds after it said so. */
   queue?: { until: number; total: number }
+  /** Questions the person may ask next, shown as buttons under the latest answer (fetched after it is done). */
+  next?: string[]
 }
 
 /** "The AI model is busy, trying again in 12 s" → 12. */
@@ -129,7 +131,11 @@ export function useMetraChat(opts: { onConversation?: (id: string, title: string
       sources: (s) => patch(key, (x) => ({ ...x, sources: s })),
       delta: (t) => { gotText = true; patch(key, (x) => ({ ...x, queue: undefined, content: x.content + t })) },
       action: (a) => patch(key, (x) => ({ ...x, actions: [...x.actions.filter((y) => y.id !== a.id), a] })),
-      done: (d) => patch(key, (x) => ({ ...x, id: d.messageId || x.id, content: d.content, sources: d.sources ?? x.sources, actions: d.actions ?? x.actions, pending: false, statusText: undefined, queue: undefined })),
+      done: (d) => {
+        patch(key, (x) => ({ ...x, id: d.messageId || x.id, content: d.content, sources: d.sources ?? x.sources, actions: d.actions ?? x.actions, pending: false, statusText: undefined, queue: undefined }))
+        // Follow-up questions come from their own request after the answer, so the next question never waits on them.
+        if (d.messageId && d.content && !d.actions?.length) void metraApi.next(d.messageId).then((q) => { if (q.length) patch(key, (x) => ({ ...x, next: q })) })
+      },
       error: (e) => patch(key, (x) => ({ ...x, pending: false, statusText: undefined, queue: undefined, error: e.error || 'Metra could not answer just now. Try again.' })),
     }, ctl.signal)
       .catch((e) => {

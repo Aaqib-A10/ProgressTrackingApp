@@ -83,11 +83,11 @@ export const MetraChat = forwardRef<MetraChatHandle, MetraChatProps>(function Me
           </div>
         ) : (
           <ol className="mx-auto max-w-3xl space-y-5" aria-label="Conversation">
-            {chat.messages.map((m) => (
+            {chat.messages.map((m, i) => (
               <li key={m.key}>
                 {m.role === 'USER'
                   ? <UserBubble text={m.content} disabled={chat.streaming} onEdit={(t) => composer.current?.setText(t)} />
-                  : <Answer m={m} chat={chat} onNavigate={onNavigate} selected={selectedKey === m.key} onSelect={onSelect} />}
+                  : <Answer m={m} chat={chat} onNavigate={onNavigate} selected={selectedKey === m.key} onSelect={onSelect} onAsk={i === chat.messages.length - 1 && llm ? ask : undefined} />}
               </li>
             ))}
           </ol>
@@ -125,7 +125,7 @@ function UserBubble({ text, onEdit, disabled }: { text: string; onEdit: (t: stri
   )
 }
 
-function Answer({ m, chat, onNavigate, selected, onSelect }: { m: ChatMessage; chat: UseMetraChat; onNavigate?: () => void; selected?: boolean; onSelect?: (key: string) => void }) {
+function Answer({ m, chat, onNavigate, selected, onSelect, onAsk }: { m: ChatMessage; chat: UseMetraChat; onNavigate?: () => void; selected?: boolean; onSelect?: (key: string) => void; /** Only the latest answer offers its follow-up questions. */ onAsk?: (q: string) => void }) {
   const [copied, setCopied] = useState(false)
   const [why, setWhy] = useState<'closed' | 'open' | 'sent'>('closed')
   const [note, setNote] = useState('')
@@ -189,6 +189,15 @@ function Answer({ m, chat, onNavigate, selected, onSelect }: { m: ChatMessage; c
           </form>
         )}
         {m.feedback === 'DOWN' && why === 'sent' && <p role="status" className="mt-1.5 text-body-sm text-ink-muted">Thanks. Your note was sent with your question.</p>}
+        {onAsk && !m.pending && !chat.streaming && !!m.next?.length && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Ask next" onClick={(e) => e.stopPropagation()}>
+            {m.next.map((q) => (
+              <button key={q} type="button" onClick={() => onAsk(q)} className="tone-indigo g-wash g-ring g-lift rounded-full border bg-card px-3 py-1 text-left text-body-sm text-ink shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -36,8 +36,8 @@ interface DayBody {
 export const ECOMMERCE: Entry[] = [
   {
     key: 'ecommerce.listings', label: 'Listings by person', area: 'E-commerce', app: '/app/ecommerce/team',
-    about: 'How many listings each person on the e-commerce team logged in a period (today, this week, this month or any dates), by marketplace and by type of work, and who has logged nothing.',
-    says: ['listings', 'listing', 'listed', 'how many listings', 'my listings', 'listings this month', 'listings this week', 'listings today', 'team listings', 'ecommerce numbers', 'e-commerce numbers', 'amazon', 'ebay', 'walmart', 'marketplace', 'top lister', 'who listed the most', 'daily log', 'kitni listings', 'kitni listing', 'listing ki', 'team view'],
+    about: 'How many listings each person on the e-commerce team logged in a period (today, this week, this month or any dates), on how many days each one logged, by marketplace and by type of work, and who has logged nothing.',
+    says: ['days did i log', 'days logged', 'days i logged', 'how many days', 'fill in my daily log', 'filled in my log', 'kitne din', 'listings', 'listing', 'listed', 'how many listings', 'my listings', 'listings this month', 'listings this week', 'listings today', 'team listings', 'ecommerce numbers', 'e-commerce numbers', 'amazon', 'ebay', 'walmart', 'marketplace', 'top lister', 'who listed the most', 'daily log', 'kitni listings', 'kitni listing', 'listing ki', 'team view'],
     who: inTeam, pin: own, takes: ['range'],
     blocks: ['ecom-team', 'ecom-log'], apis: ['/api/ecommerce/team'], models: ['EcommerceDailyEntry', 'EcommerceListingLine'],
     async load(ctx, a) {
@@ -67,9 +67,9 @@ export const ECOMMERCE: Entry[] = [
     tip: 'For one person pass person (their name, or "me"). "Log status" is for the period read: with range today it means today\'s log.',
   },
   {
-    key: 'ecommerce.my_day', label: 'My daily log', area: 'E-commerce', app: '/app/ecommerce/log',
+    key: 'ecommerce.my_day', label: 'My daily log', area: 'E-commerce', app: '/app/ecommerce/log', wide: 'ecommerce.listings',
     about: "The asker's own e-commerce daily log for ONE day: listings per type of work and marketplace, the notes and the pricing notes they wrote.",
-    says: ['my daily log', 'my log', 'daily log', 'fill in my daily log', 'days did i log', 'days logged', 'what did i log', 'my entry', 'todays log', 'yesterday log', 'pricing notes', 'my notes for the day', 'did i submit', 'did i log', 'aaj ka log', 'mera log'],
+    says: ['my daily log', 'my log', 'daily log', 'what did i log', 'my entry', 'todays log', 'yesterday log', 'pricing notes', 'my notes for the day', 'did i submit', 'did i log', 'aaj ka log', 'mera log'],
     who: inTeam, pin: own, takes: ['date'],
     blocks: ['ecom-log'], apis: ['/api/ecommerce/entries'], models: ['EcommerceDailyEntry', 'EcommerceListingLine', 'Tag'],
     async load(ctx, a) {
@@ -96,7 +96,7 @@ export const ECOMMERCE: Entry[] = [
       columns: [{ key: 'type', label: 'type of work' }, { key: 'field', label: 'work' }, { key: 'marketplace', label: 'marketplace' }, { key: 'listings', label: 'listings', kind: 'number' }],
       groups: ['marketplace', 'type'], sums: ['listings'],
     },
-    tip: 'One day only. For a week, a month or other people use what="ecommerce.listings".',
+    tip: 'One day only. For a week, a month, on how many days someone logged, or other people use what="ecommerce.listings" (person "me" for the asker).',
   },
   {
     key: 'ecommerce.tasks', label: 'Task board', area: 'E-commerce', app: '/app/ecommerce/board',
@@ -153,7 +153,7 @@ export const ECOMMERCE: Entry[] = [
   },
   {
     key: 'ecommerce.meeting_notes', label: 'Meeting notes', area: 'E-commerce', app: '/app/ecommerce/notes',
-    about: 'Notes and decisions the e-commerce team wrote after its meetings: title, the meeting date, a deadline if one was set, who wrote it and the full text. Newest meeting first.',
+    about: 'Notes and decisions the e-commerce team wrote after its meetings: title, the meeting date, a deadline if one was set, who wrote it and the full text. Newest meeting first. Written after a meeting: the notes or agenda ON a meeting or call still to come (today, tomorrow, next week) are in "calendar.my".',
     says: ['meeting notes', 'meeting note', 'last meeting', 'team meeting', 'what was decided', 'decisions', 'notes from the meeting', 'minutes', 'deadline', 'what did we discuss', 'meeting mein kya', 'meeting ke notes', 'pichli meeting'],
     who: inTeam, pin: own,
     blocks: ['ecom-notes'], apis: ['/api/ecommerce/meeting-notes'], models: ['MeetingNote'],

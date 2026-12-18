@@ -79,7 +79,8 @@ describe('the two models', () => {
     const calls = models((c) => (c.body.model.startsWith('anthropic/') ? says('You have 2,500 leads.') : says("I couldn't find a count of your leads.")))
     const shown: string[] = []
     const r = await answer(asker, [], 'hello, what can you do for me', (e, d) => { if (e === 'status') shown.push(String(d)) })
-    expect(calls.map((c) => c.body.model)).toEqual(['openai/gpt-oss-120b', 'anthropic/claude-haiku-5.5'])
+    // The fast model gave up without looking anything up: it is told to look it up once, then the stronger model answers.
+    expect(calls.map((c) => c.body.model)).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-120b', 'anthropic/claude-haiku-5.5'])
     expect(r.content).toBe('You have 2,500 leads.')
     expect(r.tier).toBe('escalated: gave up')
     expect(shown).toContain('Checking with a stronger model')
@@ -104,8 +105,10 @@ describe('the two models', () => {
     setUp(false)
     const calls = models(() => says("I couldn't find that."))
     const r = await answer(asker, [], 'why did my calls drop this week?', () => undefined)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].body.model).toBe('openai/gpt-oss-120b')
+    // Asked once more to look it up (it gave up without a lookup), never sent to another model.
+    expect(calls).toHaveLength(2)
+    expect(calls.every((c) => c.body.model === 'openai/gpt-oss-120b')).toBe(true)
+    expect(r.content).toBe("I couldn't find that.")
     expect(r.tier).toBeUndefined()
   })
 })

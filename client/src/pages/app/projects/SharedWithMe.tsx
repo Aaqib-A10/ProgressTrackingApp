@@ -1,3 +1,4 @@
+import { eachAtOnce } from '../../../lib/pieces'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronRight, Download, Eye, Folder, FolderPlus, History, Inbox, Link2, Pencil, Trash2, Upload, X } from 'lucide-react'
@@ -127,13 +128,21 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
   const openFolder = (id: string | null) => setParams(id ? { share: shareId, folder: id } : { share: shareId })
   const here = data?.folder?.id ?? null
 
-  async function uploadMany(list: File[]) {
-    for (const [i, f] of list.entries()) {
-      if (f.size > MAX_FILE_BYTES) { addToast({ type: 'error', message: `${f.name} is over 250 MB` }); continue }
-      const label = `Uploading ${i + 1} of ${list.length}: ${f.name}`
-      setBusy(label)
-      try { await sendProjectFile(f, { shareId, folderId: here }, (p) => p < 1 && setBusy(`${label} (${Math.round(p * 100)}%)`)) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
-    }
+  async function uploadMany(all: File[]) {
+    const list = all.filter((f) => f.size <= MAX_FILE_BYTES || (addToast({ type: 'error', message: `${f.name} is over 250 MB` }), false))
+    if (!list.length) return
+    // Three files side by side, as on a project's Files (FilesView); progress counts bytes.
+    const total = list.reduce((n, f) => n + f.size, 0) || 1
+    const sent = new Map<File, number>()
+    let finished = 0
+    const show = () => setBusy(`Uploading ${list.length === 1 ? list[0].name : `${list.length} files, ${finished} done`} (${Math.round(([...sent.values()].reduce((a, b) => a + b, 0) / total) * 100)}%)`)
+    show()
+    await eachAtOnce(list, 3, async (f) => {
+      try { await sendProjectFile(f, { shareId, folderId: here }, (p) => { sent.set(f, p * f.size); show() }) } catch (e) { addToast({ type: 'error', message: `${f.name}: ${errMsg(e, 'upload failed')}` }) }
+      sent.set(f, f.size)
+      finished++
+      show()
+    })
     setBusy(''); await load()
   }
 

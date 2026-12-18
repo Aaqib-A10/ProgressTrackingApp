@@ -193,7 +193,7 @@ export async function uploadToLibrary(slug: string, files: File[], said: (messag
 export function MediaThumb({ item, className }: { item: Pick<MediaItem, 'id' | 'name' | 'kind' | 'size'>; className?: string }) {
   const [failed, setFailed] = useState(false)
   const src = `${mediaHref(item.id)}?inline=1&v=${item.size}`
-  if (item.kind === 'image' && !failed) return <img src={src} alt={item.name} loading="lazy" decoding="async" onError={() => setFailed(true)} className={cn('h-full w-full object-cover', className)} />
+  if (item.kind === 'image' && !failed) return <img src={`${src}&w=480`} alt={item.name} loading="lazy" decoding="async" onError={() => setFailed(true)} className={cn('h-full w-full object-cover', className)} />
   if (item.kind === 'video' && !failed) {
     return (
       <span className={cn('relative block h-full w-full bg-slate-950', className)}>

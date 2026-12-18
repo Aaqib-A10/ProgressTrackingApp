@@ -129,6 +129,11 @@ export interface Entry {
    * "my attendance last week" was answered with the whole team's table).
    */
   personal?: string
+  /**
+   * A data set of ONE day (the asker's daily log): asked for several days ("on how many days did I log this month"),
+   * the asker's own row of this data set is read instead (person "me"), which covers any period.
+   */
+  wide?: string
   /** A starter question shown under a new chat to the people whose own screen this is. */
   suggest?: string
   /** One line for the person's "Your day" brief from this data set's rows, or null when there is nothing to say. */

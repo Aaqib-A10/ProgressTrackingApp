@@ -3,6 +3,7 @@ import path from 'node:path'
 import { prisma } from '../prisma'
 import { removeStored } from './files'
 import { noteWrite } from '../metra/indexer'
+import { removeThumbs } from '../thumbs'
 
 /**
  * Deleting a project for good: the project and everything that belongs to it (board, tasks with their comments
@@ -32,7 +33,8 @@ export async function projectContents(projectId: string): Promise<ProjectContent
 }
 
 const off = async (dir: string, names: (string | null)[]) => {
-  for (const n of names) if (n) await fs.rm(path.join(dir, n), { force: true }).catch(() => undefined)
+  // The small preview copies of a picture go with it (lib/thumbs.ts).
+  for (const n of names) if (n) { await fs.rm(path.join(dir, n), { force: true }).catch(() => undefined); await removeThumbs(path.join(dir, n)) }
 }
 
 /** Returns the ids of the project's chat conversations and of its shares (their notifications lead nowhere afterwards). */

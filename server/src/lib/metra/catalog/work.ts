@@ -172,7 +172,7 @@ export const WORK: Entry[] = [
   },
   {
     key: 'wfh.requests', label: 'Work-from-home requests', area: 'Attendance', app: '/app/attendance/me',
-    about: 'Requests to work from home: the asker\'s own, and for a team lead their team\'s, with the day asked for, the reason and whether it was approved.',
+    about: 'Requests to work from home: the asker\'s own, and for a team lead their team\'s, with the day asked for, the reason and whether it was approved. The work-from-home DAYS recorded for people (how many, who, which dates) are in "leave.team", not here.',
     says: ['work from home request', 'wfh request', 'wfh requests', 'remote request', 'pending wfh', 'approve wfh', 'did my wfh get approved', 'ghar se kaam'],
     who: everyone,
     blocks: ['attendance'], apis: ['/api/attendance/wfh-requests/mine', '/api/attendance/wfh-requests/team'], models: ['WfhRequest'],

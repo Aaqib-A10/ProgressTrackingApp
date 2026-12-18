@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireAuth } from '../middleware/auth'
 import { asyncHandler } from '../lib/asyncHandler'
-import { adminFeedback, adminProblems, chat, decideAction, deleteConversation, feedback, getConversation, listConversations, listInsights, listMemories, deleteMemory, reindex, sendFeedback, setFeedbackHandled, status, updateConversation, updateInsight } from '../controllers/metraController'
+import { adminFeedback, adminProblems, chat, decideAction, deleteConversation, feedback, nextFor, getConversation, listConversations, listInsights, listMemories, deleteMemory, reindex, sendFeedback, setFeedbackHandled, status, updateConversation, updateInsight } from '../controllers/metraController'
 
 /** Metra, the AI assistant (docs/metra/DESIGN.md). Every signed-in person; behind the company switch `metra`. */
 export const metraRouter = Router()
@@ -16,6 +16,7 @@ metraRouter.get('/conversations/:id', asyncHandler(getConversation))
 metraRouter.patch('/conversations/:id', asyncHandler(updateConversation))
 metraRouter.delete('/conversations/:id', asyncHandler(deleteConversation))
 metraRouter.post('/messages/:id/feedback', asyncHandler(feedback))
+metraRouter.get('/messages/:id/next', asyncHandler(nextFor))
 metraRouter.post('/messages/:id/actions/:actionId', asyncHandler(decideAction))
 metraRouter.post('/feedback', asyncHandler(sendFeedback))
 metraRouter.post('/admin/reindex', asyncHandler(reindex))

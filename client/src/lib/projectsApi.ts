@@ -1,3 +1,4 @@
+import { PIECES_FROM, pieceSizeFor, sendInPieces } from './pieces'
 import { api, ApiError } from './api'
 
 // ---------- Types (mirror server/src/controllers/projectsController + pmTasksController) ----------
@@ -522,8 +523,8 @@ export function errMsg(e: unknown, fallback = 'Something went wrong'): string {
   return fallback
 }
 
-/** Files up to this size go in one request; bigger ones (up to 250 MB) in pieces. */
-export const ONE_GO_BYTES = 20 * 1024 * 1024
+/** Files up to this size go in one request; bigger ones (up to 250 MB) in pieces, several at once (lib/pieces.ts). */
+export const ONE_GO_BYTES = PIECES_FROM
 export const MAX_FILE_BYTES = 250 * 1024 * 1024
 
 /**
@@ -544,18 +545,10 @@ export async function sendProjectFile(file: File, target: FileTarget, onProgress
   }
   const start = await api.post<{ uploadId: string; pieceSize: number }>('/projects/files/uploads', { name: file.name, mime, size: file.size, ...target })
   try {
-    for (let offset = 0, index = 0; offset < file.size; index++) {
-      const blob = file.slice(offset, offset + start.pieceSize)
-      for (let attempt = 1; ; attempt++) {
-        try { await api.postRaw(`/projects/files/uploads/${start.uploadId}/piece?index=${index}`, blob); break } catch (e) {
-          if (e instanceof ApiError && e.status < 500 && e.status !== 408 && e.status !== 429) throw e
-          if (attempt >= 4) throw e
-          await new Promise((ok) => setTimeout(ok, 1500 * attempt))
-        }
-      }
-      offset += blob.size
-      onProgress(offset / file.size)
-    }
+    await sendInPieces({
+      file, pieceSize: pieceSizeFor(file.size, start.pieceSize), onProgress,
+      send: (at, index, piece) => api.postRaw(`/projects/files/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, piece),
+    })
     return (await api.post<{ file: PmFileItem }>(`/projects/files/uploads/${start.uploadId}/finish`)).file
   } catch (e) {
     void api.del(`/projects/files/uploads/${start.uploadId}`).catch(() => undefined)

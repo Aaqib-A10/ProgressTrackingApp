@@ -611,12 +611,12 @@ export async function assetFile(req: AuthedRequest, res: Response): Promise<void
   if (type && /^video\//.test(type)) {
     res.setHeader('Content-Type', type)
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Cache-Control', 'private, no-cache')
     res.setHeader('Content-Disposition', 'inline')
     await new Promise<void>((done) => res.sendFile(storedPath(asset.storedName!), (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
     return
   }
-  await sendStored(req, res, asset.storedName, asset.name)
+  await sendStored(req, res, asset.storedName, asset.name, 'private, max-age=300, stale-while-revalidate=604800')
 }
 
 /** DELETE /api/social/assets/:id */

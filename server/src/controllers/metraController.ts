@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { isOn } from '../lib/flags'
 import { askerOf } from '../lib/metra/access'
+import { nextQuestions } from '../lib/metra/nextQuestions'
 import { answer, suggestionsFor, GAVE_UP, WRITE_TOOLS, type ActionCard, type Emit, type ToolUse } from '../lib/metra/agent'
 import { llmReady, LlmError } from '../lib/metra/llm'
 import { embedStatus } from '../lib/metra/embed'
@@ -148,6 +149,32 @@ async function myMessage(req: AuthedRequest, res: Response) {
   const m = await prisma.aiMessage.findFirst({ where: { id: req.params.id, role: 'ASSISTANT', conversation: { userId: req.user!.id } } })
   if (!m) res.status(404).json({ error: 'Message not found' })
   return m
+}
+
+/** When each person last asked for follow-up questions (GET /next), for its limit. */
+const nextAsked = new Map<string, number[]>()
+
+/**
+ * GET /api/metra/messages/:id/next — up to three questions the person may ask next, as buttons under the latest
+ * answer (lib/metra/nextQuestions). Asked after the answer is shown, so the answer never waits; an answer older than
+ * ten minutes, or one with no words, gets none. Never an error: no buttons is the worst case.
+ */
+export async function nextFor(req: AuthedRequest, res: Response): Promise<void> {
+  if (!(await on(req, res))) return
+  // At most 20 a person every 10 minutes: each one is a model call.
+  const now = Date.now()
+  const asked = (nextAsked.get(req.user!.id) ?? []).filter((t) => now - t < 600_000)
+  if (asked.length >= 20) { nextAsked.set(req.user!.id, asked); res.json({ questions: [] }); return }
+  nextAsked.set(req.user!.id, [...asked, now])
+  const m = await myMessage(req, res)
+  if (!m) return
+  if (!m.content.trim() || m.error || Date.now() - m.createdAt.getTime() > 10 * 60_000) { res.json({ questions: [] }); return }
+  const q = await prisma.aiMessage.findFirst({ where: { conversationId: m.conversationId, role: 'USER', createdAt: { lte: m.createdAt } }, orderBy: { createdAt: 'desc' }, select: { content: true } })
+  if (!q?.content.trim()) { res.json({ questions: [] }); return }
+  const ctl = new AbortController()
+  req.on('close', () => ctl.abort())
+  const questions = await nextQuestions(await askerOf(req.user!.id), q.content, m.content, ctl.signal).catch(() => [])
+  res.json({ questions })
 }
 
 /** POST /api/metra/messages/:id/feedback { feedback: UP|DOWN|null, note? } */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Asker } from './access'
-import { checkNumbers, followUp, isFollowUp, numbersIn, pageNote, plainWords } from './talk'
+import { checkNumbers, followUp, isFollowUp, isRomanUrdu, numbersIn, pageNote, plainWords, wrongScript } from './talk'
 import { guideFor, pick, unclear } from './catalog'
 
 const asker = (role: Asker['role'], kinds: string[]): Asker => ({ id: 'u1', name: 'Sara Khan', role, companyId: 'c1', departmentId: 'd1', departmentName: null, kinds: kinds as never, principals: new Set(), sources: new Set() })
@@ -143,5 +143,28 @@ describe('a count of what was listed is a fact', () => {
     expect(checkNumbers('You have 19 to-dos today.', [todos])).toEqual(['19'])
     const table = ['item | status', ...Array.from({ length: 11 }, (_, i) => `Item ${String.fromCharCode(65 + i)} | Low stock`)].join('\n')
     expect(checkNumbers('There are 11 items low in stock.', [table])).toEqual([])
+  })
+})
+
+describe('the letters of an answer', () => {
+  it('flags Hindi or Urdu letters for a question in English letters', () => {
+    expect(wrongScript('mere qualified leads kaun se hain?', 'आपके योग्य लीड्स: 2')).toBe(true)
+    expect(wrongScript('mere qualified leads kaun se hain?', 'Aap ke 2 qualified leads hain: Lucia Ferrand aur Hugo Marsh.')).toBe(false)
+    expect(wrongScript('میری چھٹیاں کتنی ہیں؟', 'آپ کی 12 چھٹیاں باقی ہیں')).toBe(false)
+    expect(wrongScript('how many leaves do I have?', 'آپ کی 12 چھٹیاں باقی ہیں')).toBe(true)
+    // a name or note written in Urdu letters, quoted in an English answer, is left alone
+    expect(wrongScript('who wrote the last note?', 'The last note was written by Ali on 12 Dec: "کل کال کریں" (call tomorrow).')).toBe(false)
+  })
+  it('knows Roman Urdu', () => {
+    expect(isRomanUrdu('mere qualified leads kaun se hain?')).toBe(true)
+    expect(isRomanUrdu('which leads are qualified?')).toBe(false)
+  })
+})
+
+describe('follow-up questions under an answer', () => {
+  it('keeps short questions, drops numbering, repeats and other lines', async () => {
+    const { pickQuestions } = await import('./nextQuestions')
+    const got = pickQuestions('1. How many calls did I make this week?\n- **Which leads are overdue?**\nHere are some ideas:\nHow many calls did I make this week?\nhow many leads came in today?\nWhat about last month?\nA fifth one?', 'how many leads came in today?')
+    expect(got).toEqual(['How many calls did I make this week?', 'Which leads are overdue?', 'What about last month?'])
   })
 })

@@ -839,7 +839,7 @@ function FileBubble({ file, mine }: { file: NonNullable<ChatMessage['file']>; mi
       ) : isImage ? (
         <div className="group/img relative inline-block max-w-full">
           <button type="button" onClick={() => setOpen(true)} className="block max-w-full cursor-zoom-in" aria-label={`Open ${name}`}>
-            <img src={`${href}?inline=1`} alt={name} onError={() => setMissing(true)} className="max-h-64 max-w-full rounded-btn border border-line object-contain" loading="lazy" decoding="async" />
+            <img src={`${href}?inline=1&w=960`} alt={name} onError={() => setMissing(true)} className="max-h-64 max-w-full rounded-btn border border-line object-contain" loading="lazy" decoding="async" />
           </button>
           <a href={href} onClick={(e) => e.stopPropagation()} className="absolute right-1.5 top-1.5 hidden h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black/80 group-hover/img:inline-flex" aria-label="Download" title="Download">
             <Download size={15} />

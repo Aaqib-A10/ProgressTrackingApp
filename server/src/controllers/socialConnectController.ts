@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma'
 import { HOME_COMPANY_ID } from '../lib/company'
 import type { AuthedRequest } from '../middleware/auth'
 import { HttpError } from '../lib/pm/access'
+import { piecesComplete, takePiece } from '../lib/pieces'
 import { parse } from '../lib/pm/http'
 import { recordActivity } from '../lib/audit'
 import { isOn } from '../lib/flags'
@@ -397,23 +398,14 @@ function own(req: AuthedRequest): Pending {
 /** POST /api/social/uploads/:uploadId/piece?index=n — raw bytes, in order. */
 export async function uploadPiece(req: AuthedRequest, res: Response): Promise<void> {
   const u = own(req)
-  const index = Number(req.query.index)
-  const buf = req.body as Buffer
-  if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, 'Empty piece')
-  if (index < u.pieces) { res.json({ ok: true, received: u.received }); return } // a piece sent again
-  if (index !== u.pieces) throw new HttpError(409, `Expected piece ${u.pieces}`)
-  if (u.received + buf.length > u.size) throw new HttpError(400, 'More data than the file size')
-  await fs.appendFile(u.tmp, buf)
-  u.pieces++
-  u.received += buf.length
-  u.lastAt = Date.now()
-  res.json({ ok: true, received: u.received })
+  // In order (?index=) or by place (?at=, several pieces at once): lib/pieces.ts.
+  res.json({ ok: true, received: await takePiece(u, req.query, req.body) })
 }
 
 /** POST /api/social/uploads/:uploadId/finish — the file is complete: it joins the post. */
 export async function finishUpload(req: AuthedRequest, res: Response): Promise<void> {
   const u = own(req)
-  if (u.received !== u.size) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
+  if (!piecesComplete(u)) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
   uploads.delete(u.id)
   let storedName: string | null = null
   try {

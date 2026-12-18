@@ -2,6 +2,7 @@ import type { Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { removeThumbs, sendThumb } from '../lib/thumbs'
 import { z } from 'zod'
 import type { PmColumnCategory, Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
@@ -661,9 +662,11 @@ export async function downloadAttachment(req: AuthedRequest, res: Response): Pro
   const filePath = path.join(UPLOAD_DIR, a.storedName)
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
   const look = req.query.inline === '1' ? LOOK_TYPES[path.extname(a.originalName).replace('.', '').toLowerCase()] : undefined
+  // A picture in a comment comes as a small copy when the page asks for one (?w=, lib/thumbs.ts).
+  if (look?.startsWith('image/') && await sendThumb(req.query, res, filePath, a.originalName, 'private, max-age=3600')) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  // A picture looked at in a comment may be kept a few minutes (the task window is opened again and again); a download is not kept.
-  res.setHeader('Cache-Control', look ? 'private, max-age=300' : 'private, no-store')
+  // A picture looked at in a comment is kept an hour (an attachment never changes under its address); a download is not kept.
+  res.setHeader('Cache-Control', look ? 'private, max-age=3600' : 'private, no-store')
   if (look) {
     res.setHeader('Content-Type', look)
     if (look.startsWith('image/')) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
@@ -681,6 +684,7 @@ export async function deleteAttachment(req: AuthedRequest, res: Response): Promi
   if (a.uploadedById !== ctx.me.id && !ctx.canManage) throw new HttpError(403, 'You can only remove files you uploaded')
   await prisma.pmAttachment.delete({ where: { id: a.id } })
   await fs.rm(path.join(UPLOAD_DIR, a.storedName), { force: true }).catch(() => undefined)
+  await removeThumbs(path.join(UPLOAD_DIR, a.storedName))
   // A comment that was only files, and has none left, has nothing to say any more: it goes too.
   if (a.commentId) await prisma.pmComment.updateMany({ where: { id: a.commentId, body: '', deletedAt: null, files: { none: {} } }, data: { deletedAt: new Date() } })
   await logActivity(a.taskId, ctx.me.id, 'attachment_removed', { name: a.originalName })

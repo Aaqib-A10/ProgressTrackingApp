@@ -105,9 +105,10 @@ let usedId = ''
 export function resetModelBusy(): void { busyUntil.clear(); refusedBy.clear() }
 
 /** One streamed model turn. On a rate limit or an outage it moves to the next endpoint; when all are busy it waits (up to 30 s). */
-export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
+export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** Ask only `model`, never the usual ones or their backups (follow-up suggestions must not use the answers' budget). */ alone?: boolean; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
   const strong = o.hard ? hardEndpoint() : null
-  const list = strong ? [strong, ...endpoints()] : o.model && o.model !== llmModel() ? [{ id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model }, ...endpoints()] : endpoints()
+  const own = o.model ? { id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model } : null
+  const list = o.alone && own ? [own] : strong ? [strong, ...endpoints()] : own && o.model !== llmModel() ? [own, ...endpoints()] : endpoints()
   // An endpoint whose account can only pay for a shorter answer is asked again for that much (once).
   const cap = new Map<string, number>()
   const bodyFor = (e: { id: string; model: string }) => { const model = e.model; const most = cap.get(e.id); const size = (n: number) => (most ? Math.min(n, most) : n); return JSON.stringify({

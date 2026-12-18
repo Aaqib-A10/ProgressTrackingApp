@@ -1,3 +1,4 @@
+import { pieceSizeFor, sendInPieces } from './pieces'
 import { api, ApiError } from './api'
 import { onLive, type LivePoke } from './live'
 import { holdUpdates } from './silentUpdate'
@@ -133,29 +134,15 @@ export function uploadChatFile(conversationId: string, file: File, caption: stri
     const start = await api.post<{ uploadId: string; pieceSize: number }>(`/chat/conversations/${conversationId}/uploads`, { name: file.name, mime: file.type, size: file.size })
     uploadId = start.uploadId
     const piece = start.pieceSize
-    let offset = 0
-    let index = 0
-    onProgress(0)
-    while (offset < file.size) {
-      if (cancelled) throw new Error('cancelled')
-      const blob = file.slice(offset, offset + piece)
-      let attempt = 0
-      for (;;) {
-        try {
-          await api.postRaw(`/chat/uploads/${uploadId}/piece?index=${index}`, blob)
-          break
-        } catch (e) {
-          if (cancelled) throw new Error('cancelled')
-          if (e instanceof ApiError && e.status === 413) throw Object.assign(new Error('smaller'), { smaller: true })
-          if (e instanceof ApiError && e.status < 500 && e.status !== 408 && e.status !== 429) throw e
-          if (++attempt >= 4) throw e
-          await new Promise((ok) => setTimeout(ok, 1500 * attempt))
-        }
-      }
-      offset += blob.size
-      index++
-      onProgress(offset / file.size)
-    }
+    // Several pieces at once (lib/pieces.ts); a network that refuses big pieces (413) starts again with small ones.
+    const id = uploadId
+    await sendInPieces({
+      file, pieceSize: pieceSizeFor(file.size, piece), onProgress, cancelled: () => cancelled,
+      send: (at, index, blob) => api.postRaw(`/chat/uploads/${id}/piece?index=${index}&at=${at}`, blob).catch((e) => {
+        if (e instanceof ApiError && e.status === 413) throw Object.assign(new Error('smaller'), { smaller: true })
+        throw e
+      }),
+    })
     if (cancelled) throw new Error('cancelled')
     const r = await api.post<{ message: ChatMessage }>(`/chat/uploads/${uploadId}/finish`, { caption })
     return r.message
@@ -180,10 +167,11 @@ export function uploadChatFile(conversationId: string, file: File, caption: stri
 async function smallPieces(conversationId: string, file: File, caption: string, onProgress: (p: number) => void, isCancelled: () => boolean): Promise<ChatMessage> {
   const piece = 512 * 1024
   const start = await api.post<{ uploadId: string }>(`/chat/conversations/${conversationId}/uploads`, { name: file.name, mime: file.type, size: file.size })
-  for (let offset = 0, index = 0; offset < file.size; offset += piece, index++) {
-    if (isCancelled()) { void api.del(`/chat/uploads/${start.uploadId}`).catch(() => undefined); throw new Error('cancelled') }
-    await api.postRaw(`/chat/uploads/${start.uploadId}/piece?index=${index}`, file.slice(offset, offset + piece))
-    onProgress(Math.min(1, (offset + piece) / file.size))
+  try {
+    await sendInPieces({ file, pieceSize: piece, onProgress, cancelled: isCancelled, send: (at, index, blob) => api.postRaw(`/chat/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, blob) })
+  } catch (e) {
+    void api.del(`/chat/uploads/${start.uploadId}`).catch(() => undefined)
+    throw e
   }
   return (await api.post<{ message: ChatMessage }>(`/chat/uploads/${start.uploadId}/finish`, { caption })).message
 }

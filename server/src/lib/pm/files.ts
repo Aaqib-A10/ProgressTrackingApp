@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { removeThumbs } from '../thumbs'
 import { prisma } from '../prisma'
 import type { ProjectCtx } from './access'
 
@@ -178,7 +179,7 @@ export function shareCovering(tree: Tree, shares: ShareRow[], item: { fileId?: s
 // ---------- Files on disk ----------
 
 export async function removeStored(storedNames: (string | null)[]): Promise<void> {
-  for (const n of storedNames) if (n) await fs.rm(path.join(FILES_DIR, n), { force: true }).catch(() => undefined)
+  for (const n of storedNames) if (n) { await fs.rm(path.join(FILES_DIR, n), { force: true }).catch(() => undefined); await removeThumbs(path.join(FILES_DIR, n)) }
 }
 
 /** Delete one Trash item for good: a file (with its earlier versions), or a folder with everything in it. Returns the files removed. */
@@ -237,14 +238,57 @@ async function loadUnpdf(): Promise<Unpdf> {
 }
 type Unpdf = { getDocumentProxy: (d: Uint8Array) => Promise<unknown>; extractText: (pdf: unknown, o: { mergePages: true }) => Promise<{ text: string }> }
 
+/**
+ * Reading a big PDF takes seconds of work; on the server's own thread it held up every other request meanwhile (the
+ * pieces of other uploads, downloads, pages). It is read on a thread of its own, one PDF at a time; when that thread
+ * cannot start (tests, a missing module) it is read as before.
+ */
+const PDF_THREAD = `
+const { parentPort, workerData } = require('node:worker_threads')
+const fs = require('node:fs/promises')
+;(async () => {
+  let u
+  try { u = await import('unpdf') } catch (e) { parentPort.postMessage({ noLib: true }); return }
+  const pdf = await u.getDocumentProxy(new Uint8Array(await fs.readFile(workerData)))
+  const r = await u.extractText(pdf, { mergePages: true })
+  parentPort.postMessage({ text: String(r.text || '') })
+})().catch((e) => parentPort.postMessage({ error: String((e && e.message) || e) }))
+`
+let pdfLine: Promise<unknown> = Promise.resolve()
+function pdfOnThread(filePath: string): Promise<string> {
+  const run = pdfLine.then(() => new Promise<string>((resolve, reject) => {
+    let worker: import('node:worker_threads').Worker
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { Worker } = require('node:worker_threads') as typeof import('node:worker_threads')
+      worker = new Worker(PDF_THREAD, { eval: true, workerData: filePath, resourceLimits: { maxOldGenerationSizeMb: 512 } })
+    } catch (e) { reject(Object.assign(e as Error, { noThread: true })); return }
+    // Too long, or a PDF that cannot be read: it has no words (reading it again here would only hold the server up).
+    const timer = setTimeout(() => { void worker.terminate(); resolve('') }, 120_000)
+    worker.once('message', (m: { text?: string; error?: string; noLib?: boolean }) => {
+      clearTimeout(timer)
+      void worker.terminate()
+      // The thread could not load the PDF reader (where it looks for it differs from here): read it here, as before.
+      if (m.noLib) reject(Object.assign(new Error('The PDF reader did not load in the thread'), { noThread: true }))
+      else resolve(m.error ? '' : m.text ?? '')
+    })
+    worker.once('error', (e) => { clearTimeout(timer); reject(Object.assign(e, { noThread: true })) })
+  }))
+  pdfLine = run.catch(() => undefined)
+  return run
+}
+
 /** The words in a PDF or text file on disk ('' when there are none, the file is too big, or it cannot be read). */
 export async function textOf(filePath: string, name: string, size: number): Promise<string> {
   const ext = extOf(name)
   let text = ''
   if (ext === 'pdf' && size <= MAX_PDF_READ_BYTES) {
-    const { getDocumentProxy, extractText } = await loadUnpdf()
-    const pdf = await getDocumentProxy(new Uint8Array(await fs.readFile(filePath)))
-    text = (await extractText(pdf, { mergePages: true })).text
+    // Read here only when the thread could not start at all.
+    text = await pdfOnThread(path.resolve(filePath)).catch(async () => {
+      const { getDocumentProxy, extractText } = await loadUnpdf()
+      const pdf = await getDocumentProxy(new Uint8Array(await fs.readFile(filePath)))
+      return (await extractText(pdf, { mergePages: true })).text
+    })
   } else if (PLAIN_TEXT.has(ext) && size <= MAX_PLAIN_READ_BYTES) {
     text = await fs.readFile(filePath, 'utf8')
   }

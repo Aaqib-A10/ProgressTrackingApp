@@ -110,7 +110,9 @@ async function bizAll(ctx: Ctx): Promise<Biz[] | { error: string }> {
 async function bizOf(ctx: Ctx, given: unknown, must: boolean): Promise<{ hit: Biz | null } | { error: string }> {
   const list = await bizAll(ctx)
   if ('error' in list) return list
-  const g = typeof given === 'string' ? given.trim() : ''
+  // "me", "all", "any" are not a business: the model sends them when it means the person or every business.
+  const g0 = typeof given === 'string' ? given.trim() : ''
+  const g = /^(me|my|mine|myself|i|all|any|every|everyone|none|mera|mere|meri)$/i.test(g0) ? '' : g0
   if (!g && !must) return { hit: null }
   if (!list.length) return { error: 'Nothing here: this person works no lead business yet.' }
   return one(list, (b) => b.name, g, 'business')

@@ -62,11 +62,13 @@ export function renderTable(e: Entry, d: Loaded, a: Args, ctx: Ctx): string {
   const applied: string[] = []
 
   // ---- person
+  // A data set that is the asker's own already (My leave, My numbers): no person column, and every number is theirs.
+  const ownSet = /^my\b/i.test(e.label) || /^the asker['’]s\b/i.test(e.about ?? '')
   const p = str(a.person)
   if (p && !ALL_WORDS.test(p)) {
     const isMe = ME_WORDS.test(p) || sameName(p, ctx.me.name) || p === ctx.me.id
     const named = (r: Row, name: string) => (t.people ?? []).some((k) => sameName(name, String(r[k] ?? '')))
-    if (!t.mine && !t.people?.length) notes.push('This data is not kept per person, so the person was left out.')
+    if (!t.mine && !t.people?.length) notes.push(isMe && !ownSet ? `This data is not kept per person: every number below is for everyone it covers, NOT ${ctx.me.name}'s own. Never give one of them as their own number: read their own data set (their daily report or their own list) or say that this screen has no per-person number.` : 'This data is not kept per person, so the person was left out.')
     else if (isMe) {
       rows = rows.filter((r) => (t.mine ? r[t.mine] === ctx.me.id : named(r, ctx.me.name)))
       applied.push(`${ctx.me.name}'s own`)
