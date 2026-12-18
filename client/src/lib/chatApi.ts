@@ -21,6 +21,9 @@ export interface ConversationListItem {
   unread: number
   muted: boolean
   mutedUntil: string | null
+  /** I pinned this chat to the top of my list (only I see it). */
+  pinned?: boolean
+  pinnedAt?: string | null
 }
 
 export interface ConversationDetail {
@@ -36,6 +39,7 @@ export interface ConversationDetail {
   picture?: { by: string; at: string | null } | null
   muted: boolean
   mutedUntil: string | null
+  pinned?: boolean
   members: { id: string; name: string; email: string; isAdmin: boolean; presence: Presence; lastReadSeq: number }[]
 }
 
@@ -67,7 +71,25 @@ export interface MessagesResponse {
   typing: string[]
   reads: { userId: string; lastReadSeq: number }[]
   serverTime: string
+  /** Goes up whenever the pinned messages change; `pins` comes only when they changed since the version sent. */
+  pinsVersion?: number
+  pins?: PinnedMessage[]
 }
+
+/** A message pinned in a chat (everyone in the chat sees it), the one pinned last first. */
+export interface PinnedMessage {
+  id: string
+  seq: number
+  user: { id: string; name: string }
+  body: string
+  createdAt: string
+  pinnedAt: string
+  pinnedBy: { id: string; name: string } | null
+}
+
+/** Chats one person can pin, and messages one chat can pin (the server says so too). */
+export const MAX_PINNED_CHATS = 10
+export const MAX_PINNED_MESSAGES = 20
 
 export interface ChatUser { id: string; name: string; email: string; department: string | null; presence: Presence }
 
@@ -78,7 +100,7 @@ export const chatApi = {
   createGroup: (name: string, userIds: string[]) => api.post<{ conversation: { id: string } }>('/chat/conversations', { type: 'GROUP', name, userIds }),
   leave: (id: string) => api.post(`/chat/conversations/${id}/leave`),
   projectChannel: (key: string) => api.get<{ conversation: { id: string } }>(`/chat/projects/${encodeURIComponent(key)}`),
-  messages: (id: string, q: { after?: number; before?: number; changedSince?: string; limit?: number } = {}) => {
+  messages: (id: string, q: { after?: number; before?: number; changedSince?: string; limit?: number; pinsVersion?: number } = {}) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined).map(([a, b]) => [a, String(b)]))
     return api.get<MessagesResponse>(`/chat/conversations/${id}/messages?${p}`)
   },
@@ -87,6 +109,8 @@ export const chatApi = {
   remove: (messageId: string) => api.del(`/chat/messages/${messageId}`),
   read: (id: string, seq: number) => api.post<{ lastReadSeq: number }>(`/chat/conversations/${id}/read`, { seq }),
   mute: (id: string, until: string | null) => api.post(`/chat/conversations/${id}/mute`, { until }),
+  pinChat: (id: string, pinned: boolean) => api.post<{ pinned: boolean; pinnedAt: string | null }>(`/chat/conversations/${id}/pin`, { pinned }),
+  pinMessage: (messageId: string, pinned: boolean) => api.post<{ pinned: boolean; pins: PinnedMessage[]; pinsVersion: number }>(`/chat/messages/${messageId}/pin`, { pinned }),
   typing: (id: string, typing: boolean) => api.post(`/chat/conversations/${id}/typing`, { typing }),
   react: (messageId: string, emoji: string) => api.post<{ message: ChatMessage }>(`/chat/messages/${messageId}/react`, { emoji }),
   unread: () => api.get<{ total: number; conversations: number; latest?: { id: string; conversationId: string; from: string; text: string; where: string | null; isDirect: boolean; isCall?: boolean } | null }>('/chat/unread'),

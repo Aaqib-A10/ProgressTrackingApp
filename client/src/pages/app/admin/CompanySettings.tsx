@@ -1,7 +1,7 @@
 import { PictureEditor } from '../../../components/ui/Pictures'
 import { avatarUrl, useAvatarIndex } from '../../../lib/avatars'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Plus, Trash2, Pencil, Check, X, Building2, Users, ShieldCheck, Layers, SlidersHorizontal, LayoutGrid, Sparkles, Plug } from 'lucide-react'
+import { Plus, Trash2, Pencil, Check, X, Building2, Users, ShieldCheck, Layers, SlidersHorizontal, LayoutGrid, Sparkles, Plug, Lock } from 'lucide-react'
 import { ApiSettings } from './ApiSettings'
 import { SsoSettings } from '../../../components/account/SsoSettings'
 import { useNavigate } from 'react-router-dom'
@@ -342,6 +342,15 @@ function DepartmentsTab() {
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Attendance lock: who alone changes a department's attendance, breaks and leave (Super Admin only).
+  const { user } = useAuth()
+  const isSuper = user?.role === 'SUPER_ADMIN'
+  const [lockOpen, setLockOpen] = useState<string | null>(null)
+  const [leads, setLeads] = useState<CompanyPerson[] | null>(null)
+  useEffect(() => {
+    if (!lockOpen || leads) return
+    companyApi.people().then((r) => setLeads(r.people.filter((p) => p.role === 'TEAM_LEAD' || p.role === 'SUPER_ADMIN'))).catch(() => setLeads([]))
+  }, [lockOpen, leads])
   const navigate = useNavigate()
   const studio = flagOn('department-studio')
   useEffect(() => { companyApi.departments().then((r) => { setList(r.departments); setKinds(r.kinds) }).catch(() => addToast({ type: 'error', message: 'Could not load departments.' })) }, [addToast])
@@ -391,11 +400,46 @@ function DepartmentsTab() {
                       <div className="flex items-center gap-1">
                         {studio && <Button size="sm" variant="secondary" leadingIcon={<LayoutGrid size={15} />} onClick={() => navigate(`/app/admin/company/departments/${d.id}`)}>{d.layout ? 'Studio · own menus' : 'Open studio'}</Button>}
                         {sections.length > 0 && <Button size="sm" variant={open === d.id ? 'secondary' : 'ghost'} leadingIcon={<SlidersHorizontal size={15} />} onClick={() => setOpen(open === d.id ? null : d.id)}>Sections</Button>}
+                        {isSuper && <Button size="sm" variant={lockOpen === d.id ? 'secondary' : 'ghost'} leadingIcon={<Lock size={15} />} onClick={() => setLockOpen(lockOpen === d.id ? null : d.id)}>{d.attendanceEditors.length ? 'Attendance · locked' : 'Attendance'}</Button>}
                         <Button size="sm" variant="ghost" onClick={() => setEditing({ id: d.id, name: d.name })} aria-label={`Rename ${d.name}`}><Pencil size={15} /></Button>
                         <Button size="sm" variant="ghost" disabled={busy || d.people > 0} title={d.people > 0 ? 'Move its people to another department first' : 'Remove'} onClick={() => run(companyApi.removeDepartment(d.id), `${d.name} removed.`)} aria-label={`Remove ${d.name}`}><Trash2 size={15} /></Button>
                       </div>
                     )}
                   </div>
+                  {lockOpen === d.id && isSuper && (
+                    <div className="mt-3 rounded-card border border-line bg-slate-50/60 p-4">
+                      <p className="text-body-md font-medium text-ink">Who can change attendance in {d.name}</p>
+                      <p className="mt-0.5 text-body-sm text-ink-muted">
+                        {d.attendanceEditors.length
+                          ? `Only the people below can change the check-in and check-out times, breaks, leave and off days, work from home and shifts of the people in ${d.name}, or approve their requests for these. Everyone else, Super Admins too, can only look.`
+                          : `Nobody is named, so the team leads of ${d.name} and the Super Admins can change its attendance, breaks and leave. Name someone to keep these changes to them alone.`}
+                      </p>
+                      {d.attendanceEditors.length > 0 && (
+                        <ul className="mt-3 flex flex-wrap gap-2">
+                          {d.attendanceEditors.map((p) => (
+                            <li key={p.id} className="inline-flex items-center gap-1.5 rounded-pill border border-line bg-card py-1 pl-3 pr-1 text-body-sm text-ink">
+                              {p.name}
+                              <button type="button" disabled={busy} aria-label={`Take ${p.name} off`} className="grid h-6 w-6 place-items-center rounded-pill text-ink-muted hover:bg-slate-100 hover:text-ink"
+                                onClick={() => run(companyApi.setAttendanceEditors(d.id, d.attendanceEditors.filter((x) => x.id !== p.id).map((x) => x.id)), d.attendanceEditors.length === 1 ? `Attendance in ${d.name} is no longer locked.` : `${p.name} can no longer change attendance in ${d.name}.`)}>
+                                <X size={14} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <select className={inputCls + ' !h-9 max-w-xs'} value="" disabled={busy || !leads}
+                          aria-label={`Add someone who can change attendance in ${d.name}`}
+                          onChange={(e) => { const id = e.target.value; if (id) void run(companyApi.setAttendanceEditors(d.id, [...d.attendanceEditors.map((x) => x.id), id]), `${leads?.find((p) => p.id === id)?.name ?? 'They'} can change attendance in ${d.name}.`) }}>
+                          <option value="">{leads ? 'Add a team lead or Super Admin…' : 'Loading…'}</option>
+                          {(leads ?? []).filter((p) => !d.attendanceEditors.some((x) => x.id === p.id)).map((p) => (
+                            <option key={p.id} value={p.id}>{p.name} · {p.roleLabel}{p.department ? ` · ${p.department}` : ''}</option>
+                          ))}
+                        </select>
+                        {d.attendanceEditors.length > 0 && <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(companyApi.setAttendanceEditors(d.id, []), `Attendance in ${d.name} is no longer locked.`)}>Lift the lock</Button>}
+                      </div>
+                    </div>
+                  )}
                   {open === d.id && k && (
                     <div className="mt-3 rounded-card border border-line bg-slate-50/60 p-4">
                       <p className="mb-3 text-body-sm text-ink-muted">What {d.name} uses. A section that is off is hidden and takes no new entries; what is already there is kept and comes back when you turn it on.</p>

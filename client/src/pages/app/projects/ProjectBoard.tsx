@@ -4,7 +4,7 @@ import { AlertTriangle, CalendarRange, CheckCircle2, ChevronDown, ChevronRight, 
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
 import { AvatarStack, PRIORITIES, PRIORITY_META, PersonAvatar, fieldCls } from '../../../components/projects/pmUi'
-import { rankBetween } from '../../../lib/rank'
+import { RANK_STEP, rankBetween } from '../../../lib/rank'
 import { visiblePoll } from '../../../lib/chatApi'
 import { errMsg, projectsApi, type BoardData, type Label, type Sprint, type TaskCard } from '../../../lib/projectsApi'
 import { cn } from '../../../lib/cn'
@@ -23,6 +23,7 @@ import { CompleteSprint, SprintsView } from './SprintsView'
 import { AgileContext, TASK_TYPES, TYPE_META, TypeIcon, daysLeft, fmtPoints, sprintDates } from '../../../components/projects/agileUi'
 import { ProjectPicture } from '../../../components/ui/Pictures'
 import { TaskDrawer } from './TaskDrawer'
+import { usePhone } from '../../../mobile/usePhone'
 
 /**
  * /app/projects/:key — one project's board (or list). Only this project's columns
@@ -39,6 +40,7 @@ export default function ProjectBoard() {
   const { key = '' } = useParams()
   const navigate = useNavigate()
   const { addToast } = useToast()
+  const phone = usePhone()
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState<BoardData | null>(null)
   const [notFound, setNotFound] = useState(false)
@@ -170,9 +172,11 @@ export default function ProjectBoard() {
     const col = data.columns.find((c) => c.id === columnId)
     if (!task || !col) return
     const pos = (id: string | null) => (id ? data.tasks.find((t) => t.id === id)?.position ?? null : null)
+    // No drop spot: the top of the column, as the server puts it.
+    const top = () => { const ps = data.tasks.filter((t) => t.columnId === columnId && t.id !== taskId).map((t) => t.position); return ps.length ? Math.min(...ps) - RANK_STEP : RANK_STEP }
     const snapshot = data
     // Optimistic: place the card now, then let the server confirm (or roll back).
-    upsert({ ...task, columnId, status: col.name, category: col.category, position: rankBetween(pos(beforeId), pos(afterId)), completedAt: col.category === 'DONE' ? task.completedAt ?? new Date().toISOString() : null, isOverdue: col.category === 'DONE' ? false : task.isOverdue })
+    upsert({ ...task, columnId, status: col.name, category: col.category, position: beforeId || afterId ? rankBetween(pos(beforeId), pos(afterId)) : top(), completedAt: col.category === 'DONE' ? task.completedAt ?? new Date().toISOString() : null, isOverdue: col.category === 'DONE' ? false : task.isOverdue })
     pending.current++
     version.current++
     projectsApi.moveTask(task.code, columnId, beforeId, afterId)
@@ -224,10 +228,13 @@ export default function ProjectBoard() {
   const people = data.members.map((m) => ({ id: m.id, name: m.name }))
   const epics = agile ? data.tasks.filter((t) => t.type === 'EPIC') : []
   const canWork = perms.canContribute && project.status === 'ACTIVE'
+  // The plain board (not on a phone, not cut into lanes) is as tall as the screen and scrolls inside its columns,
+  // so the page itself does not grow with a long column. Phones and lanes scroll the page, as before.
+  const fill = !phone && view === 'board' && !group && (data.tasks.length > 0 || creating)
 
   return (
     <AgileContext.Provider value={agile}>
-    <div className="space-y-4">
+    <div className={cn('space-y-4', fill && 'flex h-full flex-col')}>
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3">
         <ProjectPicture project={project} size={36} className="rounded-lg" />
@@ -334,7 +341,9 @@ export default function ProjectBoard() {
           {filtered.length === 0 && <p className="rounded-xl border border-dashed border-line-strong bg-card py-10 text-center text-body-md text-ink-muted">No tasks match these filters.</p>}
         </div>
       ) : view === 'board' ? (
+        <div className={cn(fill && 'min-h-[22rem] flex-1')}>
         <BoardView
+          fill={fill}
           columns={data.columns}
           tasks={filtered}
           canMove={perms.canContribute && project.status === 'ACTIVE'}
@@ -347,12 +356,13 @@ export default function ProjectBoard() {
           onDragState={(d) => { dragging.current = d; version.current++ }}
           showAllDone={filtersOn || !!shownSprint}
         />
+        </div>
       ) : (
         <ListView projectKey={project.key} tasks={filtered} columns={data.columns} members={data.members} canManage={perms.canManage} onOpen={(c) => setParam('task', c)} onChanged={() => load()} />
       )}
 
       {view !== 'files' && view !== 'content' && view !== 'sheets' && view !== 'reviews' && view !== 'backlog' && (data.hiddenDoneCount > 0 || showOld) ? (
-        <button type="button" className="text-[12.5px] text-ink-muted hover:text-ink hover:underline" onClick={() => setShowOld((s) => !s)}>
+        <button type="button" className="self-start text-[12.5px] text-ink-muted hover:text-ink hover:underline" onClick={() => setShowOld((s) => !s)}>
           {showOld ? 'Hide older completed tasks' : `Show ${data.hiddenDoneCount} completed task${data.hiddenDoneCount === 1 ? '' : 's'} older than 14 days`}
         </button>
       ) : null}

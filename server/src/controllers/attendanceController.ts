@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { DateTime } from 'luxon'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
+import { attendanceEditCheck, departmentEditRefusal, departmentsIEdit, lockMessages } from '../lib/attendanceEditors'
 import type { AuthedRequest } from '../middleware/auth'
 import { companyTz, companyToday, dbDateFromString, dateStringFromDb, periodRange, type RangeKey } from '../lib/time'
 import { isOvernight, shiftMinutes, shiftDayString, belongsToPreviousShift, timesForWeekday, type DayTimes } from '../lib/shiftDay'
@@ -1031,9 +1032,12 @@ async function scopedMembers(me: Awaited<ReturnType<typeof loadUser>>, departmen
       orderBy: [{ name: 'asc' }],
     })
   }
-  if (!me.departmentId) return []
+  // A team lead sees their department, and any department that names them to change its attendance.
+  const named = await departmentsIEdit(me.id)
+  const ids = [...new Set([me.departmentId, ...named].filter((x): x is string => !!x))]
+  if (!ids.length) return []
   return prisma.user.findMany({
-    where: { isActive: true, status: 'ACTIVE', departmentId: me.departmentId },
+    where: { isActive: true, status: 'ACTIVE', departmentId: departmentId && ids.includes(departmentId) ? departmentId : { in: ids } },
     include: { department: true },
     orderBy: { name: 'asc' },
   })
@@ -1133,6 +1137,8 @@ export async function teamView(req: AuthedRequest, res: Response): Promise<void>
   const lateCountByUser = new Map<string, number>()
   for (const v of lateRows) lateCountByUser.set(v.userId, (lateCountByUser.get(v.userId) ?? 0) + 1)
 
+  // People whose attendance this lead may not change (a department that names who does: lib/attendanceEditors).
+  const editLocks = await lockMessages(me.id, memberIds)
   const rows = members.map((m) => {
     const shift = shiftByUser.get(m.id)!
     const md = daysByUser.get(m.id) ?? []
@@ -1179,15 +1185,18 @@ export async function teamView(req: AuthedRequest, res: Response): Promise<void>
       remote: m.attendanceRemote,
       workModeToday: (wfhToday.has(m.id) ? 'WFH' : m.attendanceRemote ? 'REMOTE' : null) as 'WFH' | 'REMOTE' | null,
       wfhDays: leaves.filter((l) => l.userId === m.id && l.type === 'WFH' && inRange(l.userId, l.date)).length,
+      // Set when this lead may only look: who may change this person's attendance instead.
+      editLock: editLocks.get(m.id) ?? null,
     }
   })
 
-  const board = rows.map((r) => ({ userId: r.userId, name: r.name, department: r.department, state: r.todayState, checkIn: r.todayCheckIn, workMode: r.workModeToday, openBreak: r.openBreak }))
+  const board = rows.map((r) => ({ userId: r.userId, name: r.name, department: r.department, state: r.todayState, checkIn: r.todayCheckIn, workMode: r.workModeToday, openBreak: r.openBreak, editLock: r.editLock }))
   const count = (s: LiveState) => board.filter((b) => b.state === s).length
 
   res.json({
     range: { ...range, key: rangeKey },
-    canEditShift: true,
+    // A team lead of a department that names who changes its attendance, and is not named, only looks.
+    canEditShift: me.role === 'SUPER_ADMIN' || !(await departmentEditRefusal(me.id, me.departmentId)),
     scope: me.role === 'SUPER_ADMIN' ? 'COMPANY' : 'DEPARTMENT',
     shift: pickDeptShift(shifts, me.role === 'SUPER_ADMIN' ? null : me.departmentId),
     board,
@@ -1286,6 +1295,11 @@ export async function putShift(req: AuthedRequest, res: Response): Promise<void>
     return
   }
   const { departmentId } = await editableShiftScope(me)
+  const shut = me.role === 'TEAM_LEAD' ? await departmentEditRefusal(me.id, departmentId) : null
+  if (shut) {
+    res.status(403).json({ error: shut })
+    return
+  }
   // Null-department can't use upsert on a unique-nullable key — find-then-write.
   const existing = await prisma.attendanceShift.findFirst({ where: { departmentId, userId: null } })
   const data = shiftWriteData(parsed.data)
@@ -1329,15 +1343,8 @@ export async function putUserShift(req: AuthedRequest, res: Response): Promise<v
     return
   }
   const { userId } = req.params
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { departmentId: true } })
-  if (!target) {
-    res.status(404).json({ error: 'User not found' })
-    return
-  }
-  if (me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
-    res.status(403).json({ error: 'Forbidden' })
-    return
-  }
+  const target = await requireManageableTarget(me, userId, res)
+  if (!target) return
   const parsed = shiftSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' })
@@ -1358,15 +1365,8 @@ export async function deleteUserShift(req: AuthedRequest, res: Response): Promis
     return
   }
   const { userId } = req.params
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { departmentId: true } })
-  if (!target) {
-    res.status(404).json({ error: 'User not found' })
-    return
-  }
-  if (me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
-    res.status(403).json({ error: 'Forbidden' })
-    return
-  }
+  const target = await requireManageableTarget(me, userId, res)
+  if (!target) return
   await prisma.attendanceShift.deleteMany({ where: { userId } })
   res.status(204).end()
 }
@@ -1413,15 +1413,9 @@ export async function correctDay(req: AuthedRequest, res: Response): Promise<voi
     return
   }
   const { userId, date } = req.params
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { departmentId: true } })
-  if (!target) {
-    res.status(404).json({ error: 'User not found' })
-    return
-  }
-  if (me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
-    res.status(403).json({ error: 'Forbidden' })
-    return
-  }
+  // Team lead of the person's department or a Super Admin, or someone named for a locked department.
+  const target = await requireManageableTarget(me, userId, res)
+  if (!target) return
   const parsed = correctionSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid time — use HH:mm' })
@@ -1502,7 +1496,7 @@ export async function applyDayCorrection(
   }
 }
 
-/** Guard: caller is TL/Admin and the target is in their scope. Returns the target or null (after responding). */
+/** Guard: caller is TL/Admin and the target is in their scope (or the caller is named for the target's locked department). Returns the target or null (after responding). */
 async function requireManageableTarget(me: Awaited<ReturnType<typeof loadUser>>, userId: string, res: Response) {
   if (me.role !== 'TEAM_LEAD' && me.role !== 'SUPER_ADMIN') {
     res.status(403).json({ error: 'Forbidden' })
@@ -1513,6 +1507,14 @@ async function requireManageableTarget(me: Awaited<ReturnType<typeof loadUser>>,
     res.status(404).json({ error: 'User not found' })
     return null
   }
+  // A department that names who changes its attendance (lib/attendanceEditors): only they may, whatever
+  // their own active department; everyone else is refused, Super Admins too.
+  const lock = await attendanceEditCheck(me.id, userId)
+  if (typeof lock === 'object') {
+    res.status(403).json({ error: lock.refused })
+    return null
+  }
+  if (lock === 'editor') return target
   if (me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
     res.status(403).json({ error: 'Forbidden' })
     return null

@@ -302,7 +302,8 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   if (!status || !['IN_REVIEW', 'APPROVED', 'CHANGES', 'LIVE'].includes(status)) return task
   const who = await nameOf(a.me.id)
   const where = `Project ${a.project.key} ${a.project.name}`
-  const body = note?.trim() ? `${trunc(note.trim(), 160)} (${where})` : where
+  // The whole note, read in full from the notifications list (on a phone it opens in a pop-up).
+  const body = note?.trim() ? `${trunc(note.trim(), 1500)} (${where})` : where
   const link = fileLink(a.project.key, file)
   // The people who wrote it and sent it; for a decision, also who builds it.
   const authors = [file.uploadedById, file.doc?.updatedBy?.id, file.status === 'IN_REVIEW' ? file.statusById : null]
@@ -962,7 +963,7 @@ export async function assignFile(req: AuthedRequest, res: Response): Promise<voi
     const where = `Project ${a.project.key} ${a.project.name}`
     const who = await nameOf(a.me.id)
     const what = whatIs(file)
-    const words = body.note?.trim() ? `${trunc(body.note.trim(), 160)} (${where})` : `${file.status ? `${STATUS_WORD[file.status]}. ` : ''}${where}`
+    const words = body.note?.trim() ? `${trunc(body.note.trim(), 1500)} (${where})` : `${file.status ? `${STATUS_WORD[file.status]}. ` : ''}${where}`
     await pmNotify({
       userIds: [to.id], actorId: a.me.id, type: 'FILE_ASSIGNED',
       title: `${who} handed "${trunc(file.name, 60)}" over to you`,

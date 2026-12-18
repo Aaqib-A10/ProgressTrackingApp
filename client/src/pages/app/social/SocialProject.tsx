@@ -110,9 +110,12 @@ export default function SocialProject() {
 
   const works = !!project?.me.works
   const accounts = project?.accounts.filter((a) => a.status !== 'ARCHIVED') ?? []
+  // The posts board, from tablets up, is as tall as the screen and each column scrolls inside itself, so the page does
+  // not grow with a long column. Phones scroll the page, as before.
+  const board = !!project && view === 'posts' && !!posts && !(!posts.length && showing === 'current') && layout === 'board' && showing !== 'archived'
 
   return (
-    <div className="mx-auto w-full max-w-[1800px] space-y-4">
+    <div className={cn('mx-auto w-full max-w-[1800px] space-y-4', board && 'md:flex md:h-full md:flex-col')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <Link to="/app/social" aria-label="All social projects" title="All social projects" className="mt-1 rounded-btn p-1.5 text-ink-muted hover:bg-slate-100 hover:text-ink"><ChevronLeft size={18} /></Link>
@@ -132,6 +135,8 @@ export default function SocialProject() {
         {works && <Button size="sm" leadingIcon={<Plus size={15} />} onClick={() => setCreating({ day: null })}>New post</Button>}
       </div>
 
+      {/* In its own block, so it keeps its width when the page is a column (the posts board). */}
+      <div>
       <Tabs label="Parts of the project" value={view} onChange={(v) => go({ view: v })} options={[
         { value: 'posts', label: 'Posts', icon: <KanbanSquare size={14} />, count: waiting },
         { value: 'calendar', label: 'Calendar', icon: <CalendarDays size={14} /> },
@@ -139,6 +144,7 @@ export default function SocialProject() {
         { value: 'work', label: 'Team work', icon: <Activity size={14} /> },
         { value: 'settings', label: 'Settings', icon: <Settings2 size={14} /> },
       ]} />
+      </div>
 
       {!project ? <div className="grid grid-cols-1 gap-3 sm:grid-cols-3"><div className="skeleton h-40" /><div className="skeleton h-40" /><div className="skeleton h-40" /></div> : view === 'posts' ? (
         <>
@@ -177,7 +183,7 @@ export default function SocialProject() {
               </div>
             )
             : layout === 'board' && showing !== 'archived'
-              ? <PostBoard posts={shown} onOpen={(id) => go({ post: id })} onStep={(post, step) => setStepFor({ post, step })} onAdd={works ? () => setCreating({ day: null }) : undefined} />
+              ? <div className="md:min-h-[22rem] md:flex-1"><PostBoard posts={shown} onOpen={(id) => go({ post: id })} onStep={(post, step) => setStepFor({ post, step })} onAdd={works ? () => setCreating({ day: null }) : undefined} /></div>
               : <PostList posts={shown} onOpen={(id) => go({ post: id })} />}
         </>
       ) : view === 'calendar' ? (

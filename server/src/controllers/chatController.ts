@@ -196,10 +196,83 @@ export async function listConversations(req: AuthedRequest, res: Response): Prom
       unread: unread.get(c.id) ?? 0,
       muted: !!m.mutedUntil && m.mutedUntil > now,
       mutedUntil: m.mutedUntil?.toISOString() ?? null,
+      pinned: !!m.pinnedAt,
+      pinnedAt: m.pinnedAt?.toISOString() ?? null,
     }
   })
-  list.sort((a, b) => (a.lastMessageAt < b.lastMessageAt ? 1 : -1))
+  list.sort(byPinThenActivity)
   res.json({ conversations: list })
+}
+
+/** My pinned chats first (the one pinned last on top), then the newest activity. */
+function byPinThenActivity(a: { pinnedAt: string | null; lastMessageAt: string }, b: { pinnedAt: string | null; lastMessageAt: string }): number {
+  if (!!a.pinnedAt !== !!b.pinnedAt) return a.pinnedAt ? -1 : 1
+  if (a.pinnedAt && b.pinnedAt && a.pinnedAt !== b.pinnedAt) return a.pinnedAt < b.pinnedAt ? 1 : -1
+  return a.lastMessageAt < b.lastMessageAt ? 1 : a.lastMessageAt > b.lastMessageAt ? -1 : 0
+}
+
+// ---------- Pins ----------
+
+/** Pinned chats per person, and pinned messages per chat. */
+export const MAX_PINNED_CHATS = 10
+export const MAX_PINNED_MESSAGES = 20
+
+/** POST /api/chat/conversations/:id/pin { pinned } — pin a chat to the top of MY chat list (only I see it). */
+export async function pinConversation(req: AuthedRequest, res: Response): Promise<void> {
+  const me = viewer(req)
+  const m = await membership(req.params.id, me.id)
+  const { pinned } = parse(z.object({ pinned: z.boolean() }), req.body ?? {})
+  if (pinned === !!m.pinnedAt) { res.json({ pinned, pinnedAt: m.pinnedAt?.toISOString() ?? null }); return }
+  if (pinned) {
+    const count = await prisma.chatMember.count({ where: { userId: me.id, pinnedAt: { not: null } } })
+    if (count >= MAX_PINNED_CHATS) throw new HttpError(422, `You can pin up to ${MAX_PINNED_CHATS} chats. Unpin one first.`)
+  }
+  const row = await prisma.chatMember.update({ where: { id: m.id }, data: { pinnedAt: pinned ? new Date() : null } })
+  res.json({ pinned, pinnedAt: row.pinnedAt?.toISOString() ?? null })
+}
+
+/** The pinned messages of a chat, the one pinned last first (deleted messages are never pinned). */
+async function pinnedMessages(conversationId: string) {
+  const rows = await prisma.chatMessage.findMany({
+    where: { conversationId, pinnedAt: { not: null }, deletedAt: null },
+    orderBy: { pinnedAt: 'desc' },
+    take: MAX_PINNED_MESSAGES,
+    select: { id: true, seq: true, body: true, fileName: true, fileMime: true, fileStoredName: true, callId: true, pinnedAt: true, pinnedById: true, createdAt: true, user: { select: { id: true, name: true } } },
+  })
+  const byIds = [...new Set(rows.map((r) => r.pinnedById).filter((x): x is string => !!x))]
+  const names = new Map((byIds.length ? await prisma.user.findMany({ where: { id: { in: byIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]))
+  return rows.map((r) => ({
+    id: r.id,
+    seq: r.seq,
+    user: r.user,
+    body: r.body ? trunc(r.body, 200) : r.fileStoredName ? fileLabel(r.fileName, r.fileMime) : r.callId ? 'Call' : '',
+    createdAt: r.createdAt.toISOString(),
+    pinnedAt: r.pinnedAt!.toISOString(),
+    pinnedBy: r.pinnedById ? { id: r.pinnedById, name: names.get(r.pinnedById) ?? 'Someone' } : null,
+  }))
+}
+
+/** POST /api/chat/messages/:id/pin { pinned } — pin or unpin a message for everyone in its chat. */
+export async function pinMessage(req: AuthedRequest, res: Response): Promise<void> {
+  const me = viewer(req)
+  const msg = await prisma.chatMessage.findUnique({ where: { id: req.params.id }, select: { id: true, conversationId: true, deletedAt: true, system: true, pinnedAt: true } })
+  if (!msg || msg.deletedAt) throw new HttpError(404, 'Message not found')
+  // Anyone in the chat may pin or unpin (the same people who may write in it).
+  await membership(msg.conversationId, me.id)
+  const { pinned } = parse(z.object({ pinned: z.boolean() }), req.body ?? {})
+  if (pinned && msg.system) throw new HttpError(422, 'This message cannot be pinned')
+  if (pinned !== !!msg.pinnedAt) {
+    if (pinned) {
+      const count = await prisma.chatMessage.count({ where: { conversationId: msg.conversationId, pinnedAt: { not: null }, deletedAt: null } })
+      if (count >= MAX_PINNED_MESSAGES) throw new HttpError(422, `Up to ${MAX_PINNED_MESSAGES} messages can be pinned in a chat. Unpin one first.`)
+    }
+    await prisma.$transaction([
+      prisma.chatMessage.update({ where: { id: msg.id }, data: pinned ? { pinnedAt: new Date(), pinnedById: me.id } : { pinnedAt: null, pinnedById: null } }),
+      prisma.chatConversation.update({ where: { id: msg.conversationId }, data: { pinsVersion: { increment: 1 } } }),
+    ])
+  }
+  const conv = await prisma.chatConversation.findUniqueOrThrow({ where: { id: msg.conversationId }, select: { pinsVersion: true } })
+  res.json({ pinned, pins: await pinnedMessages(msg.conversationId), pinsVersion: conv.pinsVersion })
 }
 
 const createSchema = z.discriminatedUnion('type', [
@@ -283,6 +356,7 @@ export async function getConversation(req: AuthedRequest, res: Response): Promis
       canManage: c.type === 'GROUP' && m.isAdmin,
       muted: !!m.mutedUntil && m.mutedUntil > new Date(),
       mutedUntil: m.mutedUntil?.toISOString() ?? null,
+      pinned: !!m.pinnedAt,
       members: c.members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, isAdmin: x.isAdmin, presence: presenceOf(x.userId), lastReadSeq: x.lastReadSeq })),
     },
   })
@@ -385,6 +459,11 @@ export async function listMessages(req: AuthedRequest, res: Response): Promise<v
     prisma.chatMember.findMany({ where: { conversationId: m.conversationId }, select: { userId: true, lastReadSeq: true } }),
   ])
   const visible = new Set(visibleIds)
+  // Pinned messages: on the first load, and on a live poll only when they changed since the
+  // version the client has (?pinsVersion=), so most polls cost nothing more.
+  const pinsVersion = m.conversation.pinsVersion
+  const knownPins = req.query.pinsVersion !== undefined ? Number(req.query.pinsVersion) : null
+  const wantPins = knownPins === null ? before === null : knownPins !== pinsVersion
   res.json({
     messages: rows.map((r) => serializeMessage(r, visible)),
     changed: changed.map((r) => serializeMessage(r, visible)),
@@ -392,6 +471,8 @@ export async function listMessages(req: AuthedRequest, res: Response): Promise<v
     typing: typingIn(m.conversationId, me.id),
     reads: members.map((x) => ({ userId: x.userId, lastReadSeq: x.lastReadSeq })),
     serverTime: syncFrom.toISOString(),
+    pinsVersion,
+    ...(wantPins ? { pins: await pinnedMessages(m.conversationId) } : {}),
   })
 }
 
@@ -631,13 +712,17 @@ export async function editMessage(req: AuthedRequest, res: Response): Promise<vo
   if (msg.system || msg.fileStoredName || msg.callId) throw new HttpError(422, 'This message cannot be edited')
   const { body } = parse(z.object({ body: z.string().trim().min(1).max(MAX_BODY) }), req.body)
   const row = await prisma.chatMessage.update({ where: { id: msg.id }, data: { body, editedAt: new Date(), taskRefId: await resolveTaskRef(body) }, include: MESSAGE_INCLUDE })
+  // A pinned message shows its new words in the pinned bar too.
+  if (msg.pinnedAt) await prisma.chatConversation.update({ where: { id: msg.conversationId }, data: { pinsVersion: { increment: 1 } } })
   const visible = new Set(await visibleProjectIds(me, true))
   res.json({ message: serializeMessage(row, visible) })
 }
 
 export async function deleteMessage(req: AuthedRequest, res: Response): Promise<void> {
   const { msg } = await ownMessage(req)
-  await prisma.chatMessage.update({ where: { id: msg.id }, data: { deletedAt: new Date() } })
+  // A deleted message stops being pinned.
+  await prisma.chatMessage.update({ where: { id: msg.id }, data: { deletedAt: new Date(), ...(msg.pinnedAt ? { pinnedAt: null, pinnedById: null } : {}) } })
+  if (msg.pinnedAt) await prisma.chatConversation.update({ where: { id: msg.conversationId }, data: { pinsVersion: { increment: 1 } } })
   if (msg.fileStoredName) await fs.rm(path.join(UPLOAD_DIR, msg.fileStoredName), { force: true }).catch(() => undefined)
   res.status(204).end()
 }

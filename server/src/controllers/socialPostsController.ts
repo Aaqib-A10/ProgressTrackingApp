@@ -360,14 +360,14 @@ export async function step(req: AuthedRequest, res: Response): Promise<void> {
       events.push(eventRow(ctx, post, 'SUBMITTED', { subjectId: reviewerId, note: d.note }))
       after = async () => {
         const to = reviewerId ? [reviewerId] : await managerIds(ctx.brand.id, ctx.brand.departmentId)
-        await tell(ctx, post, to, 'SOCIAL_REVIEW_REQUESTED', 'A post waits for your approval', `${name} sent "${title}" for approval${d.note ? `: ${trunc(d.note, 120)}` : '.'}`, { subject: `For your approval: ${title}`, cta: 'Review the post' })
+        await tell(ctx, post, to, 'SOCIAL_REVIEW_REQUESTED', 'A post waits for your approval', `${name} sent "${title}" for approval${d.note ? `: ${trunc(d.note, 1500)}` : '.'}`, { subject: `For your approval: ${title}`, cta: 'Review the post' })
       }
       break
     }
     case 'APPROVE': {
       Object.assign(data, { approvedById: ctx.me.id, approvedAt: now, reviewerId: null, changedAfterApproval: false, changesNote: null })
       events.push(eventRow(ctx, post, 'APPROVED', { subjectId: sender === ctx.me.id ? null : sender, note: d.note, data: { direct: stage !== 'REVIEW' || sender === ctx.me.id, ...(approved(stage) ? { again: true } : {}) } }))
-      after = () => tell(ctx, post, [sender, post.ownerId, post.designerId], 'SOCIAL_REVIEWED', 'Post approved', `${name} approved "${title}"${d.note ? `: ${trunc(d.note, 120)}` : '.'}`)
+      after = () => tell(ctx, post, [sender, post.ownerId, post.designerId], 'SOCIAL_REVIEWED', 'Post approved', `${name} approved "${title}"${d.note ? `: ${trunc(d.note, 1500)}` : '.'}`)
       break
     }
     case 'CHANGES': {
@@ -377,7 +377,7 @@ export async function step(req: AuthedRequest, res: Response): Promise<void> {
       Object.assign(data, { changesNote: d.note, reviewerId: null, ...(redo ? { designReadyAt: null, round: Math.max(post.round, 1) + (made ? 1 : 0) } : {}) })
       events.push(eventRow(ctx, post, 'CHANGES', { subjectId: sender === ctx.me.id ? null : sender, note: d.note }))
       if (redo) events.push(eventRow(ctx, post, 'BRIEFED', { subjectId: post.designerId, note: d.note, data: { dueAt: null, redo: true } }))
-      after = () => tell(ctx, post, [sender, post.ownerId, redo ? post.designerId : null], 'SOCIAL_REVIEWED', 'Changes needed', `${name} asked for changes to "${title}": ${trunc(d.note!, 160)}`)
+      after = () => tell(ctx, post, [sender, post.ownerId, redo ? post.designerId : null], 'SOCIAL_REVIEWED', 'Changes needed', `${name} asked for changes to "${title}": ${trunc(d.note!, 1500)}`)
       break
     }
     case 'SCHEDULE': {
@@ -672,7 +672,8 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
   })
   const name = await actorName(ctx)
   const title = trunc(post.title, 60)
-  const words = d.body ? trunc(d.body, 160) : `${fileIds.length} file${fileIds.length === 1 ? '' : 's'} attached`
+  // The whole comment, read in full from the notifications list (on a phone it opens in a pop-up).
+  const words = d.body ? trunc(d.body, 1500) : `${fileIds.length} file${fileIds.length === 1 ? '' : 's'} attached`
   await tell(ctx, post, mentions, 'SOCIAL_COMMENT', 'You were mentioned on a post', `${name} on "${title}": ${words}`)
   const others = [post.ownerId, post.designerId, post.stage === 'REVIEW' ? post.reviewerId : null].filter((id) => id && !mentions.includes(id))
   await tell(ctx, post, others, 'SOCIAL_COMMENT', 'New comment on a post', `${name} on "${title}": ${words}`)

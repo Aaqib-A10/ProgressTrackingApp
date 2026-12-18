@@ -9,6 +9,7 @@ import { NotifyTabs } from '../../components/layout/NotifyTabs'
 import { Toggle } from '../../components/ui/Toggle'
 import { cn } from '../../lib/cn'
 import { NotificationPrefsModal } from '../../components/projects/NotificationPrefsModal'
+import { NotificationReader, smallScreen } from '../../components/layout/NotificationReader'
 
 const ICON: Record<string, JSX.Element> = {
   TASK_OVERDUE: <AlertTriangle size={16} className="text-danger-ink" />,
@@ -58,6 +59,8 @@ export default function Notifications() {
   const [unread, setUnread] = useState<Partial<Record<NotifyCategory, number>>>({})
   // System is collapsed by default in the All tab.
   const [systemOpen, setSystemOpen] = useState(false)
+  // On a phone a notification opens in a pop-up with its whole comment first (components/layout/NotificationReader).
+  const [reading, setReading] = useState<StoredNotification | null>(null)
 
   const category = tab === 'all' ? undefined : tab
   const load = (c?: string | null) => getNotificationHistory(c ?? undefined, category).then((r) => { setRows((cur) => (c ? [...(cur ?? []), ...r.notifications] : r.notifications)); setCursor(r.nextCursor) })
@@ -97,13 +100,13 @@ export default function Notifications() {
       <li key={n.id}>
         <button
           type="button"
-          onClick={() => { if (!n.readAt) { markNotificationRead(n.id).then(loadCounts).catch(() => undefined) } setRows((r) => r?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? r); if (n.link) navigate(n.link) }}
+          onClick={() => { if (!n.readAt) { markNotificationRead(n.id).then(loadCounts).catch(() => undefined) } setRows((r) => r?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? r); if (smallScreen()) setReading(n); else if (n.link) navigate(n.link) }}
           className={cn('flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50', !n.readAt && 'bg-primary/[0.04]')}
         >
           <span className="mt-0.5 shrink-0">{ICON[n.type] ?? <Bell size={16} className="text-ink-muted" />}</span>
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className={cn('block text-body-md text-ink', !n.readAt && 'font-semibold')}>{n.title}</span>
-            <span className="block text-body-sm text-ink-muted">{n.body}</span>
+            <span className="block text-body-sm text-ink-muted line-clamp-3">{n.body}</span>
             {(n.leadStatus || isMuted) && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                 {n.leadStatus && <span className="rounded-full bg-primary/10 px-1.5 font-semibold text-primary-ink">{n.leadStatus}</span>}
@@ -171,6 +174,7 @@ export default function Notifications() {
       </div>
       {cursor && <div className="text-center"><Button variant="secondary" size="sm" onClick={() => load(cursor)}>Load older</Button></div>}
       {prefsOpen && <NotificationPrefsModal onClose={() => setPrefsOpen(false)} />}
+      {reading && <NotificationReader n={reading} onClose={() => setReading(null)} onOpen={() => { const to = reading.link; setReading(null); if (to) navigate(to) }} />}
     </div>
   )
 }

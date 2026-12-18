@@ -3,7 +3,7 @@ import { TeamRegister } from './TeamRegister'
 import { useSearchParams } from 'react-router-dom'
 import { TeamWfhInbox } from '../../../components/attendance/WfhRequests'
 import { TeamFixInbox } from '../../../components/attendance/FixRequests'
-import { LogIn, Coffee, LogOut, UserX, Settings2, Pencil, CalendarOff, Trash2, Download, MessageSquare, House } from 'lucide-react'
+import { LogIn, Coffee, LogOut, UserX, Settings2, Pencil, CalendarOff, Trash2, Download, MessageSquare, House, Eye, Lock } from 'lucide-react'
 import { Card } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
@@ -169,8 +169,8 @@ export default function TeamAttendance() {
       header: '',
       align: 'right',
       render: (r) => (
-        <button onClick={(e) => { e.stopPropagation(); setSelected(r) }} className="flex h-8 w-8 items-center justify-center rounded-btn text-ink-muted hover:bg-slate-100 hover:text-primary-ink" title={`Edit ${r.name}'s times`}>
-          <Pencil size={15} />
+        <button onClick={(e) => { e.stopPropagation(); setSelected(r) }} className="flex h-8 w-8 items-center justify-center rounded-btn text-ink-muted hover:bg-slate-100 hover:text-primary-ink" title={r.editLock ? `See ${r.name}'s attendance` : `Edit ${r.name}'s times`}>
+          {r.editLock ? <Eye size={15} /> : <Pencil size={15} />}
         </button>
       ),
     },
@@ -283,7 +283,7 @@ export default function TeamAttendance() {
                         <span className={'text-[11px] font-semibold ' + (b.openBreak.minutes > (b.openBreak.type === 'BRB' ? 20 : 65) ? 'text-danger-ink' : 'text-warning-ink')} title={`On ${b.openBreak.type === 'BRB' ? 'BRB' : 'break'} since ${b.openBreak.since}`}>
                           {b.openBreak.type === 'BRB' ? 'BRB' : 'Break'} {b.openBreak.minutes}m
                         </span>
-                        <button type="button" onClick={() => endBreakNow(b.openBreak!.id, b.name)} className="rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-muted hover:border-primary hover:text-primary-ink" title="End this break now">End</button>
+                        {!b.editLock && <button type="button" onClick={() => endBreakNow(b.openBreak!.id, b.name)} className="rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-muted hover:border-primary hover:text-primary-ink" title="End this break now">End</button>}
                       </>
                     )}
                   </div>
@@ -686,6 +686,8 @@ function MemberModal({ member, range, custom, onClose, onCorrected }: { member: 
   const [overtimeLoaded, setOvertimeLoaded] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  // The department names who changes this person's attendance, and it is not the viewer: look only.
+  const locked = !!member.editLock
 
   function loadRows() {
     getAttendanceHistory(range, custom, member.userId)
@@ -733,10 +735,19 @@ function MemberModal({ member, range, custom, onClose, onCorrected }: { member: 
 
   return (
     <Modal open onClose={onClose} title={member.name} size="lg">
-      <WorkingHoursCard userId={member.userId} onChanged={() => { loadRows(); onCorrected() }} />
-      <RemoteCard userId={member.userId} remote={member.remote} onChanged={onCorrected} />
-      <LeaveCard userId={member.userId} onChanged={() => { loadRows(); onCorrected() }} />
-      <p className="mb-3 text-body-sm text-ink-muted">Attendance history — click a day to correct times, or remove a leave day.</p>
+      {locked ? (
+        <div className="mb-4 flex items-start gap-2.5 rounded-card border border-line bg-bg px-3.5 py-3 text-body-sm text-ink">
+          <Lock size={15} className="mt-0.5 shrink-0 text-primary-ink" />
+          <span>{member.editLock} You can look, not change anything here.</span>
+        </div>
+      ) : (
+        <>
+          <WorkingHoursCard userId={member.userId} onChanged={() => { loadRows(); onCorrected() }} />
+          <RemoteCard userId={member.userId} remote={member.remote} onChanged={onCorrected} />
+          <LeaveCard userId={member.userId} onChanged={() => { loadRows(); onCorrected() }} />
+        </>
+      )}
+      <p className="mb-3 text-body-sm text-ink-muted">{locked ? 'Attendance history.' : 'Attendance history — click a day to correct times, or remove a leave day.'}</p>
       {rows == null ? (
         <div className="py-6 text-center text-body-sm text-ink-muted">Loading…</div>
       ) : rows.length === 0 ? (
@@ -755,7 +766,7 @@ function MemberModal({ member, range, custom, onClose, onCorrected }: { member: 
                   {r.label === 'PRESENT' && r.completed && <span className="ml-2 text-success-ink">Full shift</span>}
                   {r.label === 'PRESENT' && !r.completed && r.shortMin != null && r.shortMin > 0 && <span className="ml-2 text-warning-ink">Short {formatMinutes(r.shortMin)}</span>}
                 </div>
-                {r.label === 'ON_LEAVE' || r.label === 'OFF' || r.label === 'WFH' ? (
+                {locked ? null : r.label === 'ON_LEAVE' || r.label === 'OFF' || r.label === 'WFH' ? (
                   <button onClick={() => unmarkLeave(r.date)} className="flex h-8 w-8 items-center justify-center rounded-btn text-ink-muted hover:bg-danger/10 hover:text-danger-ink" title="Remove leave">
                     <Trash2 size={14} />
                   </button>

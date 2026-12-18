@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { DepartmentType, TagType, Role, LeaveType, UserStatus } from '@prisma/client'
 import { recordActivity } from '../lib/audit'
 import { prisma } from '../lib/prisma'
+import { attendanceEditCheck } from '../lib/attendanceEditors'
 import type { AuthedRequest } from '../middleware/auth'
 import { hashPassword, signInviteToken } from '../lib/auth'
 import { sendInviteEmail } from '../lib/mail'
@@ -884,7 +885,13 @@ export async function createLeave(req: AuthedRequest, res: Response): Promise<vo
     res.status(404).json({ error: 'User not found' })
     return
   }
-  if (me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
+  // A department that names who changes its attendance and leave (lib/attendanceEditors): only they may.
+  const lock = await attendanceEditCheck(me.id, target.id)
+  if (typeof lock === 'object') {
+    res.status(403).json({ error: lock.refused })
+    return
+  }
+  if (lock !== 'editor' && me.role === 'TEAM_LEAD' && (!me.departmentId || target.departmentId !== me.departmentId)) {
     res.status(403).json({ error: 'Forbidden' })
     return
   }
@@ -910,8 +917,15 @@ export async function deleteLeave(req: AuthedRequest, res: Response): Promise<vo
     where: { id: req.params.id },
     include: { user: { select: { departmentId: true } } },
   })
-  if (leave && (me.role === 'SUPER_ADMIN' || (!!me.departmentId && leave.user.departmentId === me.departmentId))) {
-    await prisma.leaveDay.delete({ where: { id: leave.id } }).catch(() => undefined)
+  if (leave) {
+    const lock = await attendanceEditCheck(me.id, leave.userId)
+    if (typeof lock === 'object') {
+      res.status(403).json({ error: lock.refused })
+      return
+    }
+    if (lock === 'editor' || me.role === 'SUPER_ADMIN' || (!!me.departmentId && leave.user.departmentId === me.departmentId)) {
+      await prisma.leaveDay.delete({ where: { id: leave.id } }).catch(() => undefined)
+    }
   }
   res.status(204).end()
 }

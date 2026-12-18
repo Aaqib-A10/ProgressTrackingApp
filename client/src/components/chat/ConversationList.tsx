@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, BellOff, Camera, CheckCheck, LogOut, Plus, Search } from 'lucide-react'
+import { Bell, BellOff, Camera, CheckCheck, LogOut, Pin, PinOff, Plus, Search } from 'lucide-react'
 import { useAuth } from '../../lib/auth'
-import { chatApi, visiblePoll, type ChatUser, type ConversationListItem } from '../../lib/chatApi'
+import { chatApi, visiblePoll, MAX_PINNED_CHATS, type ChatUser, type ConversationListItem } from '../../lib/chatApi'
 import { errMsg } from '../../lib/projectsApi'
 import { ApiError } from '../../lib/api'
 import { Modal } from '../ui/Modal'
@@ -26,8 +26,12 @@ const isNew = (c: ConversationListItem) => c.unread > 0 && !c.muted
 function readTab(): Tab {
   try { const t = localStorage.getItem('chat.tab'); return t === 'projects' || t === 'unread' ? t : 'chats' } catch { return 'chats' }
 }
-/** Newest first; channels that never had a message go last, by name. */
+/** A phone or tablet: no hover, so the pin button on a row is not shown (the chat's menu has it). */
+const TOUCH = typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches
+/** My pinned chats first (the one pinned last on top), then newest first; channels that never had a message go last, by name. */
 function byActivity(a: ConversationListItem, b: ConversationListItem): number {
+  if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1
+  if (a.pinned && b.pinned && a.pinnedAt !== b.pinnedAt) return (a.pinnedAt ?? '') < (b.pinnedAt ?? '') ? 1 : -1
   if (!!a.lastMessage !== !!b.lastMessage) return a.lastMessage ? -1 : 1
   if (!a.lastMessage) return a.title.localeCompare(b.title)
   return a.lastMessageAt < b.lastMessageAt ? 1 : a.lastMessageAt > b.lastMessageAt ? -1 : 0
@@ -84,6 +88,14 @@ export function ConversationList({ activeId, onSelect, compact, refreshKey }: { 
     if (!user) return
     try { const r = await chatApi.openDirect(user.id); await load(); onSelect(r.conversation.id) } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not open your own chat') }) }
   }
+  /** Pin a chat to the top of my list, or take it off (shown at once, then the server's answer). */
+  const togglePin = async (c: ConversationListItem) => {
+    const pinned = !c.pinned
+    if (pinned && all.filter((x) => x.pinned).length >= MAX_PINNED_CHATS) { addToast({ type: 'warning', message: `You can pin up to ${MAX_PINNED_CHATS} chats. Unpin one first.` }); return }
+    setList((cur) => cur && cur.map((x) => (x.id === c.id ? { ...x, pinned, pinnedAt: pinned ? new Date().toISOString() : null } : x)))
+    try { await chatApi.pinChat(c.id, pinned) } catch (e) { addToast({ type: 'error', message: errMsg(e, pinned ? 'Could not pin the chat' : 'Could not unpin the chat') }) }
+    void load()
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -135,7 +147,7 @@ export function ConversationList({ activeId, onSelect, compact, refreshKey }: { 
             {g.title && <p className="px-2 pb-1 pt-2 text-[12px] font-medium text-ink-faint">{g.title}</p>}
             {!g.title && tab !== 'unread' && counts[tab] > 0 && <p className="px-2 pb-1 pt-1.5 text-[11.5px] font-semibold text-primary-ink">{counts[tab]} with new messages</p>}
             <ul className="space-y-px">
-              {g.items.map((c) => <Row key={c.id} c={c} active={activeId === c.id} onSelect={onSelect} showKind={tab === 'unread' && !searching} />)}
+              {g.items.map((c) => <Row key={c.id} c={c} active={activeId === c.id} onSelect={onSelect} onPin={togglePin} showKind={tab === 'unread' && !searching} />)}
             </ul>
           </div>
         ))}
@@ -145,11 +157,11 @@ export function ConversationList({ activeId, onSelect, compact, refreshKey }: { 
   )
 }
 
-function Row({ c, active, onSelect, showKind }: { c: ConversationListItem; active: boolean; onSelect: (id: string) => void; showKind: boolean }) {
+function Row({ c, active, onSelect, onPin, showKind }: { c: ConversationListItem; active: boolean; onSelect: (id: string) => void; onPin: (c: ConversationListItem) => void; showKind: boolean }) {
   const fresh = isNew(c)
   const me = useAuth().user
   return (
-    <li>
+    <li className="group/row relative">
       <button type="button" onClick={() => onSelect(c.id)}
         className={cn('relative flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors',
           active ? 'bg-slate-200/70 dark:bg-slate-700/60' : fresh ? 'bg-primary/[0.07] hover:bg-primary/[0.12]' : 'hover:bg-slate-200/40')}>
@@ -160,6 +172,7 @@ function Row({ c, active, onSelect, showKind }: { c: ConversationListItem; activ
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             <span className={cn('truncate text-[13px]', c.unread > 0 ? 'font-semibold text-ink' : 'font-medium text-ink')}>{c.title}</span>
+            {c.pinned && <Pin size={11} className="shrink-0 text-ink-muted" aria-label="Pinned" />}
             {c.muted && <BellOff size={11} className="shrink-0 text-ink-muted" />}
             {showKind && <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] font-semibold text-ink-muted dark:bg-slate-800">{c.type === 'PROJECT' ? 'Project' : c.type === 'GROUP' ? 'Group' : 'Direct'}</span>}
             {c.lastMessage && <span className={cn('ml-auto shrink-0 text-[11px] tabular-nums', fresh ? 'font-semibold text-primary-ink' : 'text-ink-faint')}>{fmtAgo(c.lastMessage.createdAt)}</span>}
@@ -170,6 +183,14 @@ function Row({ c, active, onSelect, showKind }: { c: ConversationListItem; activ
           </span>
         </span>
       </button>
+      {/* Pin to the top of my list (on hover; on a phone the chat's own menu has it). */}
+      {!TOUCH && (
+        <button type="button" onClick={() => onPin(c)}
+          className="absolute right-1.5 top-1 flex h-6 w-6 items-center justify-center rounded-md border border-line bg-card text-ink-muted opacity-0 shadow-xs transition-opacity hover:text-ink focus:opacity-100 group-hover/row:opacity-100"
+          aria-label={c.pinned ? `Unpin ${c.title}` : `Pin ${c.title} to the top`} title={c.pinned ? 'Unpin chat' : 'Pin chat to the top'}>
+          {c.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+        </button>
+      )}
     </li>
   )
 }
@@ -238,13 +259,17 @@ export function NewChatModal({ onClose, onOpened }: { onClose: () => void; onOpe
 }
 
 /** Header actions for a conversation: mute + (groups) leave. */
-export function ConversationActions({ id, muted, isGroup, onChanged, onLeft, picture }: { id: string; muted: boolean; isGroup: boolean; onChanged: () => void; onLeft: () => void; picture?: { type: string; projectKey: string | null; color: string | null } }) {
+export function ConversationActions({ id, muted, pinned, isGroup, onChanged, onLeft, picture }: { id: string; muted: boolean; pinned?: boolean; isGroup: boolean; onChanged: () => void; onLeft: () => void; picture?: { type: string; projectKey: string | null; color: string | null } }) {
   const { addToast } = useToast()
   const [open, setOpen] = useState(false)
   const [picOpen, setPicOpen] = useState(false)
   const muteFor = async (hours: number | null) => {
     setOpen(false)
     try { await chatApi.mute(id, hours === null ? null : hours < 0 ? new Date(Date.now() + 3650 * 86400000).toISOString() : new Date(Date.now() + hours * 3600000).toISOString()); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+  }
+  const pinFor = async (on: boolean) => {
+    setOpen(false)
+    try { await chatApi.pinChat(id, on); onChanged() } catch (e) { addToast({ type: 'error', message: errMsg(e, on ? 'Could not pin the chat' : 'Could not unpin the chat') }) }
   }
   return (
     <div className="relative">
@@ -259,6 +284,7 @@ export function ConversationActions({ id, muted, isGroup, onChanged, onLeft, pic
               <MenuBtn onClick={() => muteFor(-1)}>Mute until I turn it on</MenuBtn>
             </>
           )}
+          {pinned !== undefined && <MenuBtn onClick={() => void pinFor(!pinned)}>{pinned ? <><PinOff size={13} className="mr-1 inline" />Unpin chat</> : <><Pin size={13} className="mr-1 inline" />Pin chat to the top</>}</MenuBtn>}
           {picture && <MenuBtn onClick={() => { setOpen(false); setPicOpen(true) }}><Camera size={13} className="mr-1 inline" />Change picture</MenuBtn>}
           {isGroup && <MenuBtn danger onClick={async () => { setOpen(false); if (!window.confirm('Leave this group?')) return; try { await chatApi.leave(id); onLeft() } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}><LogOut size={13} className="mr-1 inline" />Leave group</MenuBtn>}
         </div>

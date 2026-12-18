@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { recordActivity } from '../lib/audit'
 import { companyToday } from '../lib/time'
-import { canDecide as canDecideOld } from './wfhRequestController'
+import { decidableOwners } from './wfhRequestController'
 import { APPROVAL_KINDS, LEAVE_KINDS, REQUEST_INCLUDE, advance, approversOf, canDecideNow, chainFor, decide, leaveBalance, requestLine, type FullRequest } from '../lib/approvals'
 
 /**
@@ -19,7 +19,7 @@ type Me = Awaited<ReturnType<typeof me>>
 
 async function view(r: FullRequest, viewer: Me) {
   const step = r.steps.find((s) => s.status === 'PENDING')
-  const waitingOn = step ? await prisma.user.findMany({ where: { id: { in: await approversOf(step.approver, r.requester) } }, select: { id: true, name: true } }) : []
+  const waitingOn = step ? await prisma.user.findMany({ where: { id: { in: await approversOf(step.approver, r.requester, r.kind) } }, select: { id: true, name: true } }) : []
   return {
     id: r.id,
     number: r.number,
@@ -181,11 +181,13 @@ export async function inbox(req: AuthedRequest, res: Response): Promise<void> {
       ? prisma.pmExtensionRequest.count({ where: { status: 'PENDING' } })
       : prisma.pmExtensionRequest.count({ where: { status: 'PENDING', task: { OR: [{ createdById: who.id }, { project: { members: { some: { userId: who.id, role: 'ADMIN' } } } }] } } }),
   ])
+  // The same rule as deciding them (a locked department's requests count only for the people named for it).
+  const [wfhMine, fixMine] = await Promise.all([decidableOwners(who, wfh.map((x) => x.user)), decidableOwners(who, fixes.map((x) => x.user))])
   res.json({
     inbox: [
       { key: 'requests', label: 'Expenses, purchases and leave', count: requests, link: '/app/requests?box=waiting' },
-      { key: 'wfh', label: 'Work from home', count: wfh.filter((x) => canDecideOld(who, x.user)).length, link: '/app/attendance/team?wfh=1' },
-      { key: 'fixes', label: 'Forgotten check-ins', count: fixes.filter((x) => canDecideOld(who, x.user)).length, link: '/app/attendance/team?fixes=1' },
+      { key: 'wfh', label: 'Work from home', count: wfh.filter((x) => wfhMine.has(x.user.id)).length, link: '/app/attendance/team?wfh=1' },
+      { key: 'fixes', label: 'Forgotten check-ins', count: fixes.filter((x) => fixMine.has(x.user.id)).length, link: '/app/attendance/team?fixes=1' },
       { key: 'extensions', label: 'More time on a task', count: extensions, link: '/app/projects' },
     ],
   })

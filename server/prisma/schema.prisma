@@ -117,6 +117,11 @@ model Department {
   /// Department Studio, part B: { member: Card[], lead: Card[] }, the cards on each role's
   /// dashboard (lib/cards.ts). Empty = the dashboard that comes with its kind.
   dashboard   Json?
+  /// Attendance lock (Dec 2026, e-commerce): when not empty, only these people (user ids) change the
+  /// attendance of this department's people: check-in and check-out times, breaks, leave and off days,
+  /// work from home, shifts, and the requests that change them (lib/attendanceEditors.ts).
+  /// Empty = its team leads and the Super Admins, as before.
+  attendanceEditorIds String[] @default([])
   createdAt   DateTime       @default(now())
 
   subDepartments  SubDepartment[]
@@ -3263,6 +3268,9 @@ model ChatConversation {
   avatarById    String?
   /// Secret part of the link that lets people outside Metriq ask to join this chat's calls (null = off).
   guestToken    String?              @unique
+  /// Goes up by one whenever a message is pinned or unpinned here (or a pinned one is edited or
+  /// deleted), so open chats fetch the pinned list again only when it changed.
+  pinsVersion   Int                  @default(0)
   createdAt     DateTime             @default(now())
 
   members  ChatMember[]
@@ -3430,6 +3438,8 @@ model ChatMember {
   lastReadSeq    Int              @default(0) // seq of the last message this member has read
   lastReadAt     DateTime?
   mutedUntil     DateTime?
+  /// This person pinned the chat to the top of their own chat list (only they see it).
+  pinnedAt       DateTime?
   joinedAt       DateTime         @default(now())
 
   @@unique([conversationId, userId])
@@ -3470,10 +3480,14 @@ model ChatMessage {
   fileSize       Int?
   editedAt       DateTime?
   deletedAt      DateTime?
+  /// Pinned in its chat (everyone in the chat sees it in the pinned bar), and by whom (a user id).
+  pinnedAt       DateTime?
+  pinnedById     String?
   createdAt      DateTime         @default(now())
 
   @@unique([seq])
   @@index([conversationId, seq])
+  @@index([conversationId, pinnedAt])
   @@index([companyId])
 }
 

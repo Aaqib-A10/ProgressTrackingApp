@@ -453,7 +453,7 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
   await pmNotify({
     userIds: [file.uploadedById, file.assigneeId, file.doc?.updatedBy?.id, ...thread.map((t) => t.authorId)], actorId: a.me.id, type: 'FILE_COMMENT',
     title: `${c.author.name} ${parent ? 'replied on' : 'commented on'} "${trunc(file.name, 60)}"`,
-    body: trunc(body.body, 160), link: `${fileLink(a.project.key, file)}?panel=comments`,
+    body: trunc(body.body, 1500), link: `${fileLink(a.project.key, file)}?panel=comments`,
   })
   res.status(201).json({ comment: { ...commentOut(c, a), replies: [] } })
 }

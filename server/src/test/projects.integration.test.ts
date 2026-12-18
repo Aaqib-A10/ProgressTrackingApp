@@ -159,6 +159,15 @@ describe('board: drag and drop', () => {
     const actions = act.body.activity.map((x: { action: string }) => x.action)
     expect(actions).toEqual(expect.arrayContaining(['created', 'status_changed', 'completed', 'reopened']))
   })
+
+  it('a status changed without a drop spot (the task, the list) puts the task at the top of its new column', async () => {
+    await request(app).patch(`/api/projects/tasks/${c}/move`).set(...auth(w.itadMember)).send({ columnId: col('To Do') }).expect(200)
+    await request(app).patch(`/api/projects/tasks/${b}`).set(...auth(w.itadMember)).send({ columnId: col('To Do') }).expect(200)
+    const res = await request(app).get('/api/projects/RTI/board').set(...auth(w.itadMember)).expect(200)
+    const todo = res.body.tasks.filter((t: { columnId: string }) => t.columnId === col('To Do'))
+      .sort((x: { position: number }, y: { position: number }) => x.position - y.position).map((t: { title: string }) => t.title)
+    expect(todo.slice(0, 3)).toEqual(['B', 'C', 'A'])
+  })
 })
 
 describe('deadline watcher', () => {

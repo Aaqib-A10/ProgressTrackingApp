@@ -51,7 +51,7 @@ const colKey = (id: string) => `col:${id}`
 const isColKey = (id: string) => id.startsWith('col:')
 const colIdOf = (id: string) => id.slice(4)
 
-export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false }: {
+export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false, fill = false }: {
   columns: BoardColumn[]
   tasks: TaskCard[]
   canMove: boolean
@@ -67,11 +67,16 @@ export function BoardView({ columns, tasks, canMove, canManage, onOpen, onMoveTa
   showAllDone?: boolean
   /** One lane of several stacked boards: only as tall as its cards. */
   compact?: boolean
+  /**
+   * The board fills the height its parent gives it (the parent sets it, e.g. flex-1 in a page as tall as the screen):
+   * a long column scrolls inside itself under its header, and the page does not grow. Phones keep the page scrolling.
+   */
+  fill?: boolean
 }) {
   // Phones: one column at a time, and "Move to" under each card instead of dragging.
   const phone = usePhone()
   if (phone) return <PhoneBoard columns={columns} tasks={tasks} canMove={canMove} onOpen={onOpen} onMoveTask={onMoveTask} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} />
-  return <DeskBoard columns={columns} tasks={tasks} canMove={canMove} canManage={canManage} onOpen={onOpen} onMoveTask={onMoveTask} onReorderColumns={onReorderColumns} onQuickAdd={onQuickAdd} onAddTask={onAddTask} onDragState={onDragState} showAllDone={showAllDone} compact={compact} />
+  return <DeskBoard columns={columns} tasks={tasks} canMove={canMove} canManage={canManage} onOpen={onOpen} onMoveTask={onMoveTask} onReorderColumns={onReorderColumns} onQuickAdd={onQuickAdd} onAddTask={onAddTask} onDragState={onDragState} showAllDone={showAllDone} compact={compact} fill={fill} />
 }
 
 type BoardProps = Parameters<typeof BoardView>[0]
@@ -96,8 +101,9 @@ function PhoneBoard({ columns, tasks, canMove, onOpen, onMoveTask, onQuickAdd, o
   const list = showOld || !tucked.length ? all : all.filter((t) => !tucked.includes(t))
   const moveTo = (t: TaskCard, to: string) => {
     if (to === t.columnId) return
+    // A status changed with "Move to" puts the task at the top of its new column, as one changed in the task does.
     const target = (byCol[to] ?? []).filter((x) => x.id !== t.id)
-    onMoveTask(t.id, to, target.length ? target[target.length - 1].id : null, null)
+    onMoveTask(t.id, to, null, target.length ? target[0].id : null)
   }
   return (
     <div className="space-y-3">
@@ -145,7 +151,7 @@ function PhoneBoard({ columns, tasks, canMove, onOpen, onMoveTask, onQuickAdd, o
   )
 }
 
-function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false }: BoardProps) {
+function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onReorderColumns, onQuickAdd, onAddTask, onDragState, showAllDone = false, compact = false, fill = false }: BoardProps) {
   // Local mirror of "which column holds which card ids, in order" so cards can
   // hop columns while dragging; rebuilt from props whenever not dragging.
   const grouped = useMemo(() => {
@@ -269,11 +275,12 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
 
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={finish}>
-      <div className="-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 xl:mx-0 xl:overflow-x-visible xl:px-0">
+      {/* Filling: the row takes the board's height and each column is at most that tall; its cards scroll inside it. */}
+      <div className={cn('-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 xl:mx-0 xl:overflow-x-visible xl:px-0', fill && 'flex h-full flex-col')}>
         <SortableContext items={orderedCols.map((c) => colKey(c.id))} strategy={horizontalListSortingStrategy}>
-          <div className={cn('flex snap-x snap-mandatory items-start gap-3 sm:snap-none xl:gap-2.5', !compact && 'min-h-[60vh]')}>
+          <div className={cn('flex snap-x snap-mandatory items-start gap-3 sm:snap-none xl:gap-2.5', fill ? 'min-h-0 flex-1' : !compact && 'min-h-[60vh]')}>
             {orderedCols.map((c) => (
-              <Column key={c.id} column={c} ids={view[c.id] ?? []} byId={byId} canMove={canMove} canDragColumn={canManage} onOpen={onOpen} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} keep={justDone.current} activeId={activeId} />
+              <Column key={c.id} column={c} ids={view[c.id] ?? []} byId={byId} canMove={canMove} canDragColumn={canManage} onOpen={onOpen} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} keep={justDone.current} activeId={activeId} fill={fill} />
             ))}
           </div>
         </SortableContext>
@@ -285,7 +292,7 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
   )
 }
 
-function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQuickAdd, onAddTask, showAllDone, keep, activeId }: {
+function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQuickAdd, onAddTask, showAllDone, keep, activeId, fill }: {
   column: BoardColumn
   ids: string[]
   byId: Map<string, TaskCard>
@@ -297,6 +304,8 @@ function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQ
   showAllDone: boolean
   keep: Set<string>
   activeId: string | null
+  /** At most as tall as the board: the cards scroll, the header and "Add task" stay in view. */
+  fill: boolean
 }) {
   const [showOld, setShowOld] = useState(false)
   // Done column: tuck away tasks finished more than a day ago (still in List view and reports).
@@ -318,9 +327,9 @@ function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQ
       ref={sortable.setNodeRef}
       style={style}
       aria-label={`${column.name} column, ${allIds.length} tasks`}
-      className={cn('flex w-[85vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl transition-colors duration-150 sm:w-[272px] xl:w-auto xl:min-w-0 xl:max-w-none xl:flex-1 xl:basis-0', isOver ? 'bg-primary/[0.06] ring-1 ring-inset ring-primary/25' : 'bg-slate-100/60', sortable.isDragging && 'opacity-40')}
+      className={cn('flex w-[85vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl transition-colors duration-150 sm:w-[272px] xl:w-auto xl:min-w-0 xl:max-w-none xl:flex-1 xl:basis-0', fill && 'max-h-full', isOver ? 'bg-primary/[0.06] ring-1 ring-inset ring-primary/25' : 'bg-slate-100/60', sortable.isDragging && 'opacity-40')}
     >
-      <header className="group/col flex h-10 items-center gap-2 px-3 xl:px-2.5">
+      <header className="group/col flex h-10 shrink-0 items-center gap-2 px-3 xl:px-2.5">
         {canDragColumn && (
           <button type="button" {...sortable.attributes} {...sortable.listeners} className="-ml-1.5 cursor-grab touch-none rounded p-0.5 text-ink-faint opacity-0 hover:bg-slate-200 hover:text-ink-muted focus-visible:opacity-100 active:cursor-grabbing group-hover/col:opacity-100" aria-label={`Drag to reorder ${column.name} column`}>
             <GripVertical size={13} />
@@ -338,7 +347,7 @@ function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQ
           </button>
         )}
       </header>
-      <div ref={dropRef} className="flex min-h-[96px] flex-1 flex-col gap-1.5 px-1.5 pb-1.5">
+      <div ref={dropRef} className={cn('flex min-h-[96px] flex-1 flex-col gap-1.5 px-1.5 pb-1.5', fill && 'overflow-y-auto pt-0.5')}>
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           {ids.map((id) => {
             const t = byId.get(id)

@@ -183,9 +183,12 @@ export default function MyTasks() {
 
   if (failed) return <p className="text-body-md text-ink-muted">Could not load your tasks.</p>
   const stats = summary?.stats
+  // From tablets up the board is as tall as the screen and each column scrolls inside itself, so the page does not
+  // grow with a long column. Phones (one column at a time) scroll the page, as before.
+  const fill = view === 'board' && !!cards && rows.length > 0
 
   return (
-    <div className="mx-auto w-full max-w-[1800px] space-y-4">
+    <div className={cn('mx-auto w-full max-w-[1800px] space-y-4', fill && 'md:flex md:h-full md:flex-col')}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-headline-lg text-ink">My Tasks</h1>
@@ -251,7 +254,7 @@ export default function MyTasks() {
           <p className="text-body-md text-ink-muted">{scope === 'mine' ? 'You have no open tasks. Nice work.' : "You haven't given project tasks to others yet."}</p>
         </div>
       ) : view === 'board' ? (
-        <RemoveOther.Provider value={removeOther}><Board rows={shown} statusColumns={statusColumns} onOpen={openRow} onMove={moveTo} showAssignees={scope === 'byme'} /></RemoveOther.Provider>
+        <div className="md:min-h-[22rem] md:flex-1"><RemoveOther.Provider value={removeOther}><Board rows={shown} statusColumns={statusColumns} onOpen={openRow} onMove={moveTo} showAssignees={scope === 'byme'} /></RemoveOther.Provider></div>
       ) : (
         <RemoveOther.Provider value={removeOther}><ListView rows={shown} columns={columns} group={group} sort={sort} onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : 1 }))} onOpen={openRow} onStatus={moveTo} showAssignees={scope === 'byme'} /></RemoveOther.Provider>
       )}
@@ -352,7 +355,8 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
         </div>
         {pc && <BoardColumnView col={pc} rows={byCol.get(pc.name.toLowerCase()) ?? []} onOpen={onOpen} showAssignees={showAssignees} moveTo={{ columns: statusColumns, onMove }} />}
       </div>
-      <div className="flex gap-3 overflow-x-auto pb-3 max-md:hidden">
+      {/* At most as tall as the board's place on the page; the columns stretch to it and their cards scroll inside them. */}
+      <div className="flex max-h-full gap-3 overflow-x-auto pb-3 max-md:hidden">
         {statusColumns.map((c) => <BoardColumnView key={c.name} col={c} rows={byCol.get(c.name.toLowerCase()) ?? []} onOpen={onOpen} showAssignees={showAssignees} />)}
       </div>
       <DragOverlay dropAnimation={{ duration: 200, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' }}>
@@ -365,13 +369,13 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
 function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo }: { col: StatusCol; rows: Row[]; onOpen: (r: Row) => void; showAssignees: boolean; moveTo?: { columns: StatusCol[]; onMove: (c: Card, to: StatusCol) => void } }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col:${col.name.toLowerCase()}`, disabled: !col.tasks })
   return (
-    <section ref={setNodeRef} className={cn('flex max-h-[calc(100vh-300px)] min-h-[260px] flex-1 shrink-0 flex-col rounded-card border bg-slate-100/70 transition-colors dark:bg-white/[0.03]', moveTo ? 'w-full' : 'min-w-[260px] max-w-[340px]', isOver ? 'border-primary bg-primary/[0.06]' : 'border-transparent')}>
-      <header className="flex items-center gap-2 px-3 pb-2 pt-3">
+    <section ref={setNodeRef} className={cn('flex min-h-[260px] flex-1 shrink-0 flex-col rounded-card border max-md:max-h-[calc(100vh-300px)] bg-slate-100/70 transition-colors dark:bg-white/[0.03]', moveTo ? 'w-full' : 'min-w-[260px] max-w-[340px]', isOver ? 'border-primary bg-primary/[0.06]' : 'border-transparent')}>
+      <header className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
         <StatusIcon name={col.name} category={col.category} color={col.color} />
         <h3 className="text-label-md uppercase text-ink-muted">{col.name}</h3>
         <span className="text-body-sm tabular-nums text-ink-faint">{rows.length}</span>
       </header>
-      <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
         {rows.map((r) => (
           <div key={r.id}>
             <BoardCard row={r} onOpen={onOpen} showAssignees={showAssignees} />

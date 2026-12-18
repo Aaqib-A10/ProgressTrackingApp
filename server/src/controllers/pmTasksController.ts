@@ -434,9 +434,10 @@ async function moveTaskTo(ctx: ProjectCtx, taskId: string, columnId: string, bef
   const after = neighbours.find((n) => n.id === afterId)?.position
   let position: number
   if (before === undefined && after === undefined) {
-    // No neighbours given (status dropdown) → bottom of the column.
-    const max = await prisma.pmTask.aggregate({ where: { columnId: target.id, deletedAt: null, id: { not: taskId } }, _max: { position: true } })
-    position = (max._max.position ?? 0) + RANK_STEP
+    // No neighbours given (a status changed in the task, the list or a bulk move) → top of the column,
+    // so whoever looks at the board finds the task first in its new column.
+    const min = await prisma.pmTask.aggregate({ where: { columnId: target.id, deletedAt: null, id: { not: taskId } }, _min: { position: true } })
+    position = min._min.position == null ? RANK_STEP : min._min.position - RANK_STEP
   } else {
     position = rankBetween(before ?? null, after ?? null)
   }
@@ -540,7 +541,7 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
     actorId: ctx.me.id,
     type: 'MENTION',
     title: `${actorName} mentioned you on ${task.code}`,
-    body: trunc(said, 100),
+    body: trunc(said, 1500), // the whole comment, read in full from the notifications list
     link,
     taskId: task.id,
     email: { pref: 'emailMention', subject: `${actorName} mentioned you on ${task.code}`, heading: `You were mentioned on ${task.code}`, lines: [`${actorName} wrote on "${task.title}":`, `"${trunc(said, 400)}"`], cta: 'Reply on the task' },
@@ -551,7 +552,7 @@ export async function addComment(req: AuthedRequest, res: Response): Promise<voi
     actorId: ctx.me.id,
     type: 'TASK_COMMENT',
     title: `${actorName} commented on ${task.code}`,
-    body: trunc(said, 100),
+    body: trunc(said, 1500), // the whole comment, read in full from the notifications list
     link,
     taskId: task.id,
     email: { pref: 'emailComment', subject: `New comment on ${task.code}`, heading: `New comment on ${task.code}`, lines: [`${actorName} commented on "${task.title}":`, `"${trunc(said, 400)}"`], cta: 'Open the task' },
@@ -892,7 +893,7 @@ export async function addReview(req: AuthedRequest, res: Response): Promise<void
     actorId: ctx.me.id,
     type: 'TASK_REVIEW',
     title: `${name} reviewed ${task.code}: ${label}`,
-    body: `"${trunc(task.title, 60)}": ${trunc(body.body, 100)}`,
+    body: `"${trunc(task.title, 60)}": ${trunc(body.body, 1500)}`,
     link: taskLink(ctx.project.key, task.code),
     taskId: task.id,
     email: {

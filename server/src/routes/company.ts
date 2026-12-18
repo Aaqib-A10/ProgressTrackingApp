@@ -34,6 +34,8 @@ companyRouter.post('/departments', asyncHandler(C.createDepartment))
 companyRouter.patch('/departments/:id', asyncHandler(C.renameDepartment))
 companyRouter.patch('/departments/:id/sections', asyncHandler(C.setDepartmentSections))
 companyRouter.put('/departments/:id/layout', asyncHandler(C.setDepartmentLayout))
+// Who alone changes the department's attendance, breaks and leave (Super Admin only).
+companyRouter.put('/departments/:id/attendance-editors', asyncHandler(C.setDepartmentAttendanceEditors))
 companyRouter.put('/departments/:id/dashboard', asyncHandler(C.setDepartmentDashboard))
 // Blocks the company makes itself (Department Studio, part C).
 companyRouter.get('/blocks', asyncHandler(B.listBlocks))

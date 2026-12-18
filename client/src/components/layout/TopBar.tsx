@@ -18,6 +18,7 @@ import { ClockWidget } from '../attendance/ClockWidget'
 import { GlobalSearch } from './GlobalSearch'
 import { ThemeSwitch } from '../ui/ThemeSwitch'
 import { HelpButton } from './HelpButton'
+import { NotificationReader, smallScreen } from './NotificationReader'
 
 export interface TopBarProps {
   user: CurrentUser
@@ -56,6 +57,8 @@ export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, cust
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  // On a phone a notification opens in a pop-up with its whole comment first (NotificationReader).
+  const [reading, setReading] = useState<{ title: string; body: string; link: string } | null>(null)
   const [notifs, setNotifs] = useState<AppNotification[]>([])
   const [seenKey, setSeenKey] = useState('')
   const [muted, setMuted] = useState<NotifyCategory[]>([])
@@ -186,12 +189,13 @@ export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, cust
         setNotifs((ns) => ns.filter((x) => x.id !== n.id)) // clear locally
         markNotificationRead(n.id).catch(() => undefined)
       }
-      if (target) navigate(target)
+      if (target && smallScreen()) setReading({ title: n.title, body: n.body, link: target })
+      else if (target) navigate(target)
     }
     const text = (
       <div className="min-w-0 flex-1">
         <p className={'text-body-md font-medium ' + (isMuted ? 'text-ink-muted' : 'text-ink')}>{n.title}</p>
-        <p className="text-body-sm text-ink-muted">{n.body}</p>
+        <p className={'text-body-sm text-ink-muted' + (target ? ' line-clamp-2' : '')}>{n.body}</p>
         {(n.leadStatus || isMuted) && (
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
             {n.leadStatus && <span className="rounded-full bg-primary/10 px-1.5 font-semibold text-primary-ink">{n.leadStatus}</span>}
@@ -393,6 +397,7 @@ export function TopBar({ user, range, custom, onRangeChange, onApplyCustom, cust
         </div>
       </div>
       {prefsOpen && <NotificationPrefsModal onClose={() => setPrefsOpen(false)} />}
+      {reading && <NotificationReader n={reading} onClose={() => setReading(null)} onOpen={() => { const to = reading.link; setReading(null); navigate(to) }} />}
     </header>
   )
 }

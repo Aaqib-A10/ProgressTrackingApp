@@ -5,7 +5,7 @@ import type { AuthedRequest } from '../middleware/auth'
 import { dbDateFromString, dateStringFromDb } from '../lib/time'
 import { shiftDayString } from '../lib/shiftDay'
 import { resolveShift, isWorkingDate, instantFrom, applyDayCorrection, afterCheckIn } from './attendanceController'
-import { approversFor, canDecide } from './wfhRequestController'
+import { approversFor, decidableOwners, decisionRefusal, teamRequestWhere } from './wfhRequestController'
 
 /**
  * Attendance fix requests (Nov 2026): someone forgot to check in (or out) on a working day. The day shows as
@@ -145,16 +145,16 @@ export async function cancelFixRequest(req: AuthedRequest, res: Response): Promi
 export async function teamFixRequests(req: AuthedRequest, res: Response): Promise<void> {
   const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { id: true, role: true, departmentId: true } })
   const pendingOnly = String(req.query.status ?? 'PENDING') === 'PENDING'
-  const where =
-    me.role === 'SUPER_ADMIN'
-      ? {}
-      : { user: { departmentId: me.departmentId ?? '__none__', role: { notIn: ['TEAM_LEAD', 'SUPER_ADMIN'] as ('TEAM_LEAD' | 'SUPER_ADMIN')[] } } }
-  const rows = await prisma.attendanceFixRequest.findMany({
+  const where = await teamRequestWhere(me)
+  const found = await prisma.attendanceFixRequest.findMany({
     where: { ...where, userId: { not: me.id }, ...(pendingOnly ? { status: 'PENDING' as const } : {}) },
     include,
     orderBy: pendingOnly ? { createdAt: 'asc' } : { createdAt: 'desc' },
     take: 60,
   })
+  // Only what this person may decide (a locked department's requests go to the people named for it).
+  const may = await decidableOwners(me, found.map((r) => r.user))
+  const rows = found.filter((r) => may.has(r.userId))
   res.json({ requests: rows.map(view) })
 }
 
@@ -173,8 +173,10 @@ export async function decideFixRequest(req: AuthedRequest, res: Response): Promi
     res.status(404).json({ error: 'Request not found' })
     return
   }
-  if (!canDecide(me, r.user)) {
-    res.status(403).json({ error: 'You cannot decide this request.' })
+  // The usual rule, and a department that names who changes its attendance (lib/attendanceEditors).
+  const refused = await decisionRefusal(me, r.user)
+  if (refused) {
+    res.status(403).json({ error: refused })
     return
   }
   if (r.status !== 'PENDING') {

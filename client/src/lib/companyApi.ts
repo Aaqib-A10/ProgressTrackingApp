@@ -9,7 +9,7 @@ import { useAuth } from './auth'
 
 export interface CompanyInfo { id: string; name: string; kind: 'TEAM' | 'PERSONAL'; timeZone: string; plan: string; status: string; createdAt: string; home: boolean; supportAccessUntil: string | null; theme: string | null; brandColor: string | null; requireTwoStep?: boolean }
 export interface CompanyUsage { plan: string; people: { used: number; limit: number | null }; storage: { usedBytes: number; limitBytes: number | null }; aiHours: { used: number; limit: number | null } }
-export interface CompanyDepartment { id: string; name: string; type: Department; kind: string; people: number; createdAt: string; sectionsOff: string[]; layout: DepartmentLayout | null; dashboard: DepartmentDashboard | null }
+export interface CompanyDepartment { id: string; name: string; type: Department; kind: string; people: number; createdAt: string; sectionsOff: string[]; layout: DepartmentLayout | null; dashboard: DepartmentDashboard | null; attendanceEditors: { id: string; name: string }[] }
 /** Department Studio, part B: the cards on its member and team lead dashboards. */
 export interface DepartmentDashboard { member: { key: string; size: 1 | 2 | 3 }[]; lead: { key: string; size: 1 | 2 | 3 }[] }
 /** Department Studio: the blocks in its member and team lead menus, in order. */
@@ -36,6 +36,8 @@ export const companyApi = {
   renameDepartment: (id: string, name: string) => api.patch<{ departments: CompanyDepartment[] }>(`/company/departments/${id}`, { name }),
   setLayout: (id: string, layout: DepartmentLayout | { reset: true }) => api.put<{ departments: CompanyDepartment[] }>(`/company/departments/${id}/layout`, layout),
   setDashboard: (id: string, dashboard: DepartmentDashboard | { reset: true }) => api.put<{ departments: CompanyDepartment[] }>(`/company/departments/${id}/dashboard`, dashboard),
+  /** Super Admin: the people who alone change this department's attendance, breaks and leave ([] lifts the lock). */
+  setAttendanceEditors: (id: string, userIds: string[]) => api.put<{ departments: CompanyDepartment[] }>(`/company/departments/${id}/attendance-editors`, { userIds }),
   removeDepartment: (id: string) => api.del<{ departments: CompanyDepartment[] }>(`/company/departments/${id}`),
   roles: () => api.get<RolesData>('/company/roles'),
   addRole: (input: { name: string; baseRole: Role; areasOff: string[]; powers: string[] }) => api.post<{ roles: CompanyRoleRow[] }>('/company/roles', input),

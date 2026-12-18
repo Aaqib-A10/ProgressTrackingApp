@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowDown, Camera, BellOff, CheckCheck, CornerUpLeft, Download, Expand, FileText, Film, Loader2, Mic, MoreHorizontal, Paperclip, Pencil, Phone, PhoneMissed, Send, Smile, SmilePlus, Sparkles, Trash2, Users, Video, X } from 'lucide-react'
-import { chatApi, uploadChatFile, MAX_FILE_BYTES, visiblePoll, type ChatMessage, type ConversationDetail } from '../../lib/chatApi'
+import { AlertTriangle, ArrowDown, Camera, BellOff, CheckCheck, CornerUpLeft, Download, Expand, FileText, Film, Loader2, Mic, MoreHorizontal, Paperclip, Pencil, Phone, PhoneMissed, Pin, PinOff, Send, Smile, SmilePlus, Sparkles, Trash2, Users, Video, X } from 'lucide-react'
+import { chatApi, uploadChatFile, MAX_FILE_BYTES, MAX_PINNED_MESSAGES, visiblePoll, type ChatMessage, type ConversationDetail, type PinnedMessage } from '../../lib/chatApi'
 import { errMsg } from '../../lib/projectsApi'
 import { useToast } from '../ui/Toast'
 import { PersonAvatar, fmtBytes, fmtDateTime } from '../projects/pmUi'
@@ -78,6 +78,13 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   const emojiBtn = useRef<HTMLButtonElement>(null)
   const [notesFor, setNotesFor] = useState<string | null>(null)
   const [picOpen, setPicOpen] = useState(false)
+  // Pinned messages (everyone in the chat sees them), the one pinned last first.
+  const [pins, setPins] = useState<PinnedMessage[]>([])
+  const pinsVersion = useRef<number | undefined>(undefined)
+  const [pinsOpen, setPinsOpen] = useState(false)
+  // A message just jumped to (from the pinned bar): outlined for a moment.
+  const [flash, setFlash] = useState<string | null>(null)
+  const pinnedIds = useMemo(() => new Set(pins.map((p) => p.id)), [pins])
   const scroller = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // Grow the message box to fit what is typed, so a long message can be read before it is sent.
@@ -112,11 +119,14 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   useEffect(() => {
     let alive = true
     setConv(null); setMsgs([]); setReplyTo(null); setEditing(null); lastSeq.current = 0; atBottom.current = true; loaded.current = false; setNewBelow(0)
+    setPins([]); pinsVersion.current = undefined; setPinsOpen(false)
     setText(prefill ?? readDraft(conversationId))
     chatApi.conversation(conversationId).then((r) => alive && setConv(r.conversation)).catch(() => undefined)
     chatApi.messages(conversationId, { limit: 50 }).then((r) => {
       if (!alive) return
       setMsgs(r.messages); setHasMore(r.hasMore); setReads(r.reads); setTyping(r.typing)
+      if (r.pins) setPins(r.pins)
+      pinsVersion.current = r.pinsVersion
       lastSeq.current = r.messages.at(-1)?.seq ?? 0
       lastSync.current = r.serverTime
       loaded.current = true
@@ -129,8 +139,11 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   useEffect(() => visiblePoll(async () => {
     if (!loaded.current) return
     try {
-      const r = await chatApi.messages(conversationId, { after: lastSeq.current, changedSince: lastSync.current ?? undefined })
+      const r = await chatApi.messages(conversationId, { after: lastSeq.current, changedSince: lastSync.current ?? undefined, pinsVersion: pinsVersion.current })
       lastSync.current = r.serverTime
+      // Pinned messages come only when someone pinned, unpinned, edited or deleted one.
+      if (r.pins) setPins((cur) => (sameJson(cur, r.pins) ? cur : r.pins!))
+      if (r.pinsVersion !== undefined) pinsVersion.current = r.pinsVersion
       // Only when something changed: a new array every poll re-drew the whole chat.
       setTyping((cur) => (sameJson(cur, r.typing) ? cur : r.typing))
       setReads((cur) => (sameJson(cur, r.reads) ? cur : r.reads))
@@ -345,7 +358,54 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   const nameOrYou = (id: string) => (id === meId ? 'You' : nameOf(id))
 
   async function remove(m: ChatMessage) {
-    try { await chatApi.remove(m.id); setMsgs((cur) => cur.map((x) => (x.id === m.id ? { ...x, deleted: true, body: '', file: null, task: null } : x))) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+    try {
+      await chatApi.remove(m.id)
+      setMsgs((cur) => cur.map((x) => (x.id === m.id ? { ...x, deleted: true, body: '', file: null, task: null } : x)))
+      setPins((cur) => cur.filter((p) => p.id !== m.id)) // a deleted message is no longer pinned
+    } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
+  }
+
+  /** Pin a message for everyone in this chat, or take the pin off. */
+  async function togglePin(id: string) {
+    const on = !pinnedIds.has(id)
+    if (on && pins.length >= MAX_PINNED_MESSAGES) { addToast({ type: 'warning', message: `Up to ${MAX_PINNED_MESSAGES} messages can be pinned in a chat. Unpin one first.` }); return }
+    try {
+      const r = await chatApi.pinMessage(id, on)
+      setPins(r.pins)
+      pinsVersion.current = r.pinsVersion
+    } catch (e) { addToast({ type: 'error', message: errMsg(e, on ? 'Could not pin the message' : 'Could not unpin the message') }) }
+  }
+
+  /** Scroll to a message (loading older ones first when it is further back) and outline it for a moment. */
+  async function jumpTo(p: PinnedMessage) {
+    setPinsOpen(false)
+    if (!msgs.some((m) => m.id === p.id)) {
+      let first = msgs[0]?.seq
+      let more = hasMore
+      let older: ChatMessage[] = []
+      try {
+        while (first !== undefined && more && first > p.seq && older.length < 3000) {
+          const r = await chatApi.messages(conversationId, { before: first, limit: 100 })
+          if (!r.messages.length) break
+          older = [...r.messages, ...older]
+          more = r.hasMore
+          first = r.messages[0].seq
+        }
+      } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not load that message') }); return }
+      if (older.length) {
+        atBottom.current = false
+        keepScroll.current = (scroller.current?.scrollHeight ?? 0) - (scroller.current?.scrollTop ?? 0)
+        setMsgs((cur) => [...older.filter((m) => !cur.some((x) => x.id === m.id)), ...cur])
+        setHasMore(more)
+      }
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(`msg-${p.id}`)
+      if (!el) { addToast({ type: 'info', message: 'That message is no longer in this chat' }); return }
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      setFlash(p.id)
+      window.setTimeout(() => setFlash((f) => (f === p.id ? null : f)), 1800)
+    }, 60)
   }
 
   const otherReadSeq = conv?.type === 'DIRECT' ? reads.find((r) => r.userId !== meId)?.lastReadSeq ?? 0 : 0
@@ -359,8 +419,8 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   const selfChat = !!conv?.self
   const me = conv?.members.find((x) => x.id === meId)
   // Latest handlers for the memoised message list (it only redraws when messages change).
-  const h = useRef({ react, remove, nameOrYou })
-  h.current = { react, remove, nameOrYou }
+  const h = useRef({ react, remove, nameOrYou, togglePin })
+  h.current = { react, remove, nameOrYou, togglePin }
   const messageList = useMemo(() => (
     <>
         {msgs.map((m, i) => {
@@ -368,6 +428,7 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
         const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString()
         const grouped = !newDay && prev && prev.user.id === m.user.id && new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < 5 * 60000
         const mine = m.user.id === meId
+        const pinned = pinnedIds.has(m.id)
         if (m.system && !m.deleted) {
           return (
             <Fragment key={m.id}>
@@ -385,7 +446,7 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
         return (
           <Fragment key={m.id}>
             {newDay && <div className="my-4 flex items-center gap-3 text-[11.5px] font-medium text-ink-muted"><span className="h-px flex-1 bg-line" /><span className="rounded-full border border-line bg-card px-2.5 py-0.5 shadow-xs">{new Date(m.createdAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span className="h-px flex-1 bg-line" /></div>}
-            <div className={cn('group relative flex gap-2', mine && 'flex-row-reverse', grouped ? 'mt-0.5' : 'mt-4')}>
+            <div id={`msg-${m.id}`} className={cn('group relative flex gap-2', mine && 'flex-row-reverse', grouped ? 'mt-0.5' : 'mt-4')}>
               {!mine && <div className="w-8 shrink-0">{!grouped && <PersonAvatar person={m.user} size={32} />}</div>}
               <div className={cn('flex min-w-0 flex-col', compact ? 'max-w-[85%]' : 'max-w-[85%] sm:max-w-[72%]', mine ? 'items-end' : 'items-start')}>
                 {!grouped && (
@@ -394,12 +455,14 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
                     <span className="text-[11px] tabular-nums text-ink-faint" title={fmtDateTime(m.createdAt)}>{new Date(m.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
                   </div>
                 )}
+                {pinned && !m.deleted && <span className="mb-0.5 inline-flex items-center gap-1 px-1 text-[11px] font-medium text-ink-muted"><Pin size={11} /> Pinned</span>}
                 <div className={cn('flex max-w-full flex-wrap items-end gap-1', mine && 'flex-row-reverse')}>
                 <div className={cn(
                   'min-w-0 max-w-full rounded-[14px] px-3 py-[7px]',
                   mine ? 'bg-primary/[0.11]' : 'bg-card shadow-xs ring-1 ring-line/80',
                   !grouped && (mine ? 'rounded-tr-[5px]' : 'rounded-tl-[5px]'),
                   TOUCH && !m.deleted && 'cursor-pointer select-none',
+                  flash === m.id && 'outline outline-2 outline-offset-2 outline-primary/60',
                 )} onClick={TOUCH && !m.deleted ? (e) => { if ((e.target as HTMLElement).closest('button,a,audio,input,textarea')) return; setTapped((t) => (t === m.id ? null : m.id)) } : undefined}>
                   {m.replyTo && !m.deleted && (
                     <div className="mb-1.5 line-clamp-2 rounded-md border-l-2 border-primary/50 bg-black/[0.03] py-0.5 pl-2 pr-1 text-body-sm text-ink-muted"><span className="font-medium text-ink">{m.replyTo.userName}</span> {m.replyTo.body}</div>
@@ -420,6 +483,7 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
                     mine && 'flex-row-reverse')}>
                     <button type="button" onClick={(e) => { const el = e.currentTarget; setReactAt((cur) => (cur?.id === m.id ? null : { id: m.id, el, mine })) }} className={cn('flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-slate-100 hover:text-ink', reactAt?.id === m.id && 'bg-slate-100 text-ink')} aria-label="React" title="React"><SmilePlus size={15} /></button>
                     <button type="button" onClick={() => { setReplyTo(m); setEditing(null); inputRef.current?.focus() }} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink" aria-label="Reply" title="Reply"><CornerUpLeft size={15} /></button>
+                    <button type="button" onClick={() => void h.current.togglePin(m.id)} className={cn('flex h-7 w-7 items-center justify-center rounded-md hover:bg-slate-100 hover:text-ink', pinned ? 'text-primary-ink' : 'text-ink-muted')} aria-label={pinned ? 'Unpin' : 'Pin'} title={pinned ? 'Unpin for everyone' : 'Pin for everyone in this chat'}>{pinned ? <PinOff size={14} /> : <Pin size={14} />}</button>
                     {mine && !m.call && (
                       <>
                         {!m.file && <button type="button" onClick={() => { setEditing(m); setReplyTo(null); setText(m.body); inputRef.current?.focus() }} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink" aria-label="Edit" title="Edit"><Pencil size={14} /></button>}
@@ -451,7 +515,7 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
         )
       })}
     </>
-  ), [msgs, conv, meId, compact, menuFor, reactAt, tapped, isDirect, lastMine?.id, otherReadSeq, seenBy, conversationId]) // eslint-disable-line react-hooks/exhaustive-deps
+  ), [msgs, conv, meId, compact, menuFor, reactAt, tapped, isDirect, lastMine?.id, otherReadSeq, seenBy, conversationId, pinnedIds, flash]) // eslint-disable-line react-hooks/exhaustive-deps
 
 
   return (
@@ -510,6 +574,45 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
         {conv?.project && !compact && <Link to={`/app/projects/${conv.project.key}`} className="hidden h-8 shrink-0 sm:inline-flex items-center rounded-btn border border-line bg-card px-2.5 text-body-sm font-medium text-ink shadow-xs hover:bg-slate-50">Open board</Link>}
         {actions}
       </div>
+
+      {/* Pinned: the one pinned last; click it to go to the message, or see them all. */}
+      {pins.length > 0 && (
+        <div className={cn('flex shrink-0 items-center gap-2 border-b border-line bg-card', compact ? 'px-3 py-1.5' : 'px-5 py-1.5')}>
+          <button type="button" onClick={() => void jumpTo(pins[0])} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-0.5 text-left hover:bg-slate-50" title="Go to the message">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary-ink"><Pin size={14} /></span>
+            <span className="min-w-0">
+              <span className="block text-[11.5px] font-semibold text-primary-ink">{pins.length > 1 ? `${pins.length} pinned messages` : 'Pinned message'}</span>
+              <span className="block truncate text-[12.5px] text-ink"><span className="font-medium">{pins[0].user.id === meId ? 'You' : pins[0].user.name}:</span> <span className="text-ink-muted">{pins[0].body || 'Message'}</span></span>
+            </span>
+          </button>
+          <button type="button" onClick={() => setPinsOpen(true)} className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-body-sm font-medium text-ink-muted hover:bg-slate-100 hover:text-ink" title="See all pinned messages">
+            {pins.length > 1 ? `All ${pins.length}` : 'Open'}
+          </button>
+        </div>
+      )}
+      {pinsOpen && (
+        <Modal open onClose={() => setPinsOpen(false)} title={`Pinned messages (${pins.length})`}>
+          {pins.length === 0 ? <p className="text-body-md text-ink-muted">Nothing is pinned in this chat.</p> : (
+            <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+              {pins.map((p) => (
+                <li key={p.id} className="flex items-start gap-3 px-3 py-2.5">
+                  <PersonAvatar person={p.user} size={28} />
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-baseline gap-2 text-body-sm"><span className="font-semibold text-ink">{p.user.id === meId ? 'You' : p.user.name}</span><span className="text-[11px] tabular-nums text-ink-faint">{fmtDateTime(p.createdAt)}</span></p>
+                    <p className="line-clamp-3 whitespace-pre-wrap break-words text-body-sm text-ink">{p.body || 'Message'}</p>
+                    {p.pinnedBy && <p className="mt-0.5 text-[11px] text-ink-muted">Pinned by {p.pinnedBy.id === meId ? 'you' : p.pinnedBy.name}</p>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button type="button" onClick={() => void jumpTo(p)} className="inline-flex h-7 items-center rounded-md px-2 text-body-sm font-medium text-primary-ink hover:bg-primary/10">Go to</button>
+                    <button type="button" onClick={() => void togglePin(p.id)} className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink" aria-label="Unpin" title="Unpin for everyone"><PinOff size={14} /></button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-body-sm text-ink-muted">Everyone in this chat sees what is pinned. Up to {MAX_PINNED_MESSAGES} messages can be pinned.</p>
+        </Modal>
+      )}
 
       {/* Messages */}
       <div className="relative flex min-h-0 flex-1 flex-col">

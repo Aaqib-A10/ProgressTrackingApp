@@ -143,6 +143,8 @@ export interface TeamAttendanceRow {
   workModeToday: WorkMode | null
   /** Days marked work from home in the period. */
   wfhDays: number
+  /** Set when the viewer may only look: the department names who changes this person's attendance (the message says who). */
+  editLock: string | null
 }
 
 export interface TeamBoardEntry {
@@ -154,6 +156,8 @@ export interface TeamBoardEntry {
   workMode: WorkMode | null
   /** The break running now, if any (a team lead can end it). */
   openBreak?: { id: string; type: BreakType; since: string; minutes: number } | null
+  /** Set when the viewer may not change this person's attendance (see TeamAttendanceRow.editLock). */
+  editLock?: string | null
 }
 
 export interface TeamAttendanceResponse {

@@ -154,8 +154,9 @@ export async function deleteOwnCompany(req: AuthedRequest, res: Response): Promi
 async function departmentList() {
   const rows = await prisma.department.findMany({
     orderBy: { createdAt: 'asc' },
-    select: { id: true, name: true, type: true, sectionsOff: true, layout: true, dashboard: true, createdAt: true, _count: { select: { users: true, userMemberships: true } } },
+    select: { id: true, name: true, type: true, sectionsOff: true, layout: true, dashboard: true, attendanceEditorIds: true, createdAt: true, _count: { select: { users: true, userMemberships: true } } },
   })
+  const editors = await prisma.user.findMany({ where: { id: { in: rows.flatMap((d) => d.attendanceEditorIds) } }, select: { id: true, name: true } })
   return rows.map((d) => ({
     id: d.id, name: d.name, type: d.type, kind: DEPARTMENT_KINDS.find((k) => k.type === d.type)?.label ?? d.type, people: Math.max(d._count.users, d._count.userMemberships), createdAt: d.createdAt,
     sectionsOff: d.sectionsOff.filter((k) => SECTION_KEYS.includes(k)),
@@ -163,6 +164,8 @@ async function departmentList() {
     layout: readLayout(d.layout),
     // Part B: its own member and team lead dashboards (null: the dashboard of its kind).
     dashboard: readDashboard(d.dashboard),
+    // The people who alone change its people's attendance, breaks and leave (empty: its team leads and the Super Admins).
+    attendanceEditors: editors.filter((p) => d.attendanceEditorIds.includes(p.id)),
   }))
 }
 
@@ -242,6 +245,32 @@ export async function setDepartmentSections(req: AuthedRequest, res: Response): 
     if (!d) throw new Refused(404, 'Department not found')
     await prisma.department.update({ where: { id: d.id }, data: { sectionsOff: checkSections(d.type, sectionsOff) } })
     forgetSections()
+    res.json({ departments: await departmentList() })
+  } catch (e) { send(res, e) }
+}
+
+/**
+ * PUT /api/company/departments/:id/attendance-editors { userIds } — a Super Admin names the people who alone change
+ * this department's people's attendance: check-in and check-out times, breaks, leave and off days, work from home,
+ * shifts, and the requests that change them (lib/attendanceEditors). An empty list lifts the lock. Only a Super Admin,
+ * not someone given Company settings, so nobody names themself.
+ */
+export async function setDepartmentAttendanceEditors(req: AuthedRequest, res: Response): Promise<void> {
+  try {
+    const u = await me(req)
+    if (u.role !== 'SUPER_ADMIN') throw new Refused(403, 'Only a Super Admin can choose who changes attendance.')
+    const { userIds } = z.object({ userIds: z.array(z.string().min(1).max(40)).max(10, 'Pick at most 10 people.') }).parse(req.body)
+    const d = await prisma.department.findUnique({ where: { id: req.params.id }, select: { id: true, name: true } })
+    if (!d) throw new Refused(404, 'Department not found')
+    const ids = [...new Set(userIds)]
+    const people = await prisma.user.findMany({ where: { id: { in: ids }, isActive: true, status: 'ACTIVE' }, select: { id: true, name: true, role: true } })
+    if (people.length !== ids.length) throw new Refused(400, 'Pick people who are active in the company.')
+    // Changing attendance needs a Team Lead or a Super Admin account (the attendance screens are theirs).
+    const notLead = people.find((p) => p.role !== 'TEAM_LEAD' && p.role !== 'SUPER_ADMIN')
+    if (notLead) throw new Refused(400, `${notLead.name} is not a Team Lead or Super Admin, so cannot change attendance.`)
+    await prisma.department.update({ where: { id: d.id }, data: { attendanceEditorIds: ids } })
+    const names = ids.map((id) => people.find((p) => p.id === id)!.name).join(', ')
+    await recordActivity(u.id, 'UPDATE', 'Department', d.id, { after: { summary: ids.length ? `Only ${names} can change attendance, breaks and leave in ${d.name}` : `Attendance, breaks and leave in ${d.name} can be changed by its team leads and the Super Admins again` } })
     res.json({ departments: await departmentList() })
   } catch (e) { send(res, e) }
 }

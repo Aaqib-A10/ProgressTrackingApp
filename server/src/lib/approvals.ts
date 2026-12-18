@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
+import { lockedApprovers } from './attendanceEditors'
 import { dbDateFromString } from './time'
 
 /**
@@ -38,7 +39,13 @@ export async function chainFor(kind: string, amount: number | null): Promise<str
 const active = { isActive: true, status: 'ACTIVE' as const }
 
 /** The people who may decide a step: never the requester themself. */
-export async function approversOf(approver: string, requester: Person): Promise<string[]> {
+export async function approversOf(approver: string, requester: Person, kind?: string): Promise<string[]> {
+  // Leave of someone in a department that names who changes its attendance (lib/attendanceEditors):
+  // those people decide every step, whoever the rule names.
+  if (kind === 'LEAVE') {
+    const named = await lockedApprovers(requester.id)
+    if (named) return named
+  }
   const admins = async () => (await prisma.user.findMany({ where: { role: 'SUPER_ADMIN', ...active, id: { not: requester.id } }, select: { id: true } })).map((u) => u.id)
   if (approver === 'ADMIN') return admins()
   if (approver === 'LEAD') {
@@ -82,7 +89,7 @@ export async function advance(requestId: string): Promise<FullRequest> {
       await onApproved(r)
       return prisma.approvalRequest.findUniqueOrThrow({ where: { id: requestId }, include: REQUEST_INCLUDE })
     }
-    const who = await approversOf(next.approver, r.requester)
+    const who = await approversOf(next.approver, r.requester, r.kind)
     if (!who.length) {
       await prisma.approvalStep.update({ where: { id: next.id }, data: { status: 'SKIPPED', note: 'Nobody else could decide this step.', decidedAt: new Date() } })
       continue
@@ -112,7 +119,7 @@ export async function canDecideNow(r: FullRequest, meId: string): Promise<boolea
   if (r.status !== 'PENDING') return false
   const step = r.steps.find((s) => s.status === 'PENDING')
   if (!step) return false
-  return (await approversOf(step.approver, r.requester)).includes(meId)
+  return (await approversOf(step.approver, r.requester, r.kind)).includes(meId)
 }
 
 /** Decide the waiting step. A "no" ends the request; a "yes" moves it on. */

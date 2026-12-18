@@ -119,7 +119,7 @@ function Column({ stage, posts, onOpen, onAdd, dragging }: { stage: Stage; posts
   const allowed = target && dragging!.steps.includes(STEP_TO[stage])
   return (
     <div ref={setNodeRef} className={cn('flex w-[264px] shrink-0 flex-col rounded-card border bg-slate-50/70 transition-colors', isOver && target ? (allowed ? 'border-primary/50 bg-primary/[0.06]' : 'border-danger/40 bg-danger/[0.05]') : 'border-line')}>
-      <div className="flex items-center gap-2 px-3 pb-1.5 pt-2.5">
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-2.5">
         <span className={cn('h-2 w-2 rounded-full', meta.dot)} />
         <span className="text-[13px] font-semibold text-ink">{meta.label}</span>
         <span className="text-[12px] tabular-nums text-ink-faint">{posts.length}</span>
@@ -163,7 +163,8 @@ export function PostBoard({ posts, onOpen, onStep, onAdd }: { posts: PostCard[];
 
   return (
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={start} onDragEnd={end} onDragCancel={() => setActive(null)}>
-      <div className="flex gap-3 overflow-x-auto pb-3" style={{ minHeight: 320 }}>
+      {/* From tablets up, at most as tall as the place the page gives the board: the columns stretch to it and their posts scroll inside them. */}
+      <div className="flex gap-3 overflow-x-auto pb-3 md:max-h-full" style={{ minHeight: 320 }}>
         {STAGES.map((s) => <Column key={s} stage={s} posts={byStage[s]} onOpen={onOpen} onAdd={s === 'DRAFT' ? onAdd : undefined} dragging={active} />)}
       </div>
       <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' }}>
