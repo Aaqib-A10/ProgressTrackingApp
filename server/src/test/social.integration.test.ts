@@ -662,3 +662,15 @@ describe('a clean start: a brand is a social project only once someone starts it
     await post(sam, '/api/social/projects', { name: 'Old Brand' }).expect(409)
   })
 })
+
+describe('the posts board', () => {
+  it('a post that changes stage goes to the top of its new column, for everyone', async () => {
+    const mk = async (title: string) => (await post(sam, `/api/social/projects/${S}/posts`, { title, accountIds: [insta] }).expect(201)).body.post.id as string
+    const first = await mk('Sent first'), second = await mk('Sent second')
+    await step(sam, first, { step: 'SUBMIT', reviewerId: lead.id }).expect(200)
+    await step(sam, second, { step: 'SUBMIT', reviewerId: lead.id }).expect(200)
+    const order = (await get(lead, `/api/social/posts?project=${S}`).expect(200)).body.posts
+      .filter((p: { stage: string }) => p.stage === 'REVIEW').map((p: { id: string }) => p.id)
+    expect(order.slice(0, 2)).toEqual([second, first])
+  })
+})

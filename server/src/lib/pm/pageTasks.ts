@@ -131,9 +131,10 @@ export async function closePageTasks(fileIds: string[], role: PageRole | null, h
   for (const t of tasks) {
     const done = how === 'DONE' ? await prisma.pmColumn.findFirst({ where: { projectId: t.projectId, category: 'DONE' }, orderBy: { position: 'asc' } }) : null
     if (done) {
-      const max = await prisma.pmTask.aggregate({ where: { columnId: done.id, deletedAt: null }, _max: { position: true } })
+      // The top of the Done column, as any task whose status changes.
+      const min = await prisma.pmTask.aggregate({ where: { columnId: done.id, deletedAt: null }, _min: { position: true } })
       await prisma.$transaction(async (tx) => {
-        await tx.pmTask.update({ where: { id: t.id }, data: { columnId: done.id, position: (max._max.position ?? 0) + RANK_STEP, completedAt: new Date(), isOverdue: false, overdueSince: null, lastOverdueNotifiedAt: null } })
+        await tx.pmTask.update({ where: { id: t.id }, data: { columnId: done.id, position: min._min.position == null ? RANK_STEP : min._min.position - RANK_STEP, completedAt: new Date(), isOverdue: false, overdueSince: null, lastOverdueNotifiedAt: null } })
         await logActivity(t.id, actorId, 'status_changed', { from: t.column.name, to: done.name }, tx)
         await logActivity(t.id, actorId, 'completed', {}, tx)
       })

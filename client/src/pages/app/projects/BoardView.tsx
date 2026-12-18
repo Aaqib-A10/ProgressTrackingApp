@@ -28,7 +28,8 @@ import { usePhone } from '../../../mobile/usePhone'
 
 /**
  * Kanban board with drag and drop (dnd-kit):
- *  - drag a card within a column to reorder, or into another column to change status
+ *  - drag a card within a column to reorder, or into another column to change status: it lands where it is dropped
+ *    (above or below the card under it), and at the top of the column when dropped on its free space
  *  - project admins can drag column headers to reorder columns
  *  - mouse, touch (long press) and keyboard (space to pick up, arrows, space to drop)
  * The parent owns the data; this component reports the final drop as
@@ -221,12 +222,15 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
     const from = findCol(a)
     const to = findCol(o)
     if (!from || !to || from === to) return
+    // Over a card of the other column: next to that card, and from there the card follows the pointer between the cards
+    // (the gap shows where it will land), so a task can be put anywhere in a column. Over the column's free space
+    // (under its cards, or an empty column): the top of the column, so a moved task comes first by default.
     setItems((prev) => {
       if (!prev) return prev
       const src = prev[from].filter((x) => x !== a)
-      const dst = [...prev[to]]
+      const dst = prev[to].filter((x) => x !== a)
       const overIdx = dst.indexOf(o)
-      const insertAt = overIdx >= 0 ? overIdx : dst.length
+      const insertAt = overIdx >= 0 ? overIdx : 0
       dst.splice(insertAt, 0, a)
       return { ...prev, [from]: src, [to]: dst }
     })
@@ -275,12 +279,12 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
 
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={finish}>
-      {/* Filling: the row takes the board's height and each column is at most that tall; its cards scroll inside it. */}
+      {/* Filling: the row takes the board's height (down to the bottom of the screen) and every column is that tall; its cards scroll inside it. */}
       <div className={cn('-mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 xl:mx-0 xl:overflow-x-visible xl:px-0', fill && 'flex h-full flex-col')}>
         <SortableContext items={orderedCols.map((c) => colKey(c.id))} strategy={horizontalListSortingStrategy}>
-          <div className={cn('flex snap-x snap-mandatory items-start gap-3 sm:snap-none xl:gap-2.5', fill ? 'min-h-0 flex-1' : !compact && 'min-h-[60vh]')}>
-            {orderedCols.map((c) => (
-              <Column key={c.id} column={c} ids={view[c.id] ?? []} byId={byId} canMove={canMove} canDragColumn={canManage} onOpen={onOpen} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} keep={justDone.current} activeId={activeId} fill={fill} />
+          <div className={cn('flex snap-x snap-mandatory gap-3 sm:snap-none xl:gap-2.5', fill ? 'min-h-0 flex-1 items-stretch' : cn('items-start', !compact && 'min-h-[60vh]'))}>
+            {orderedCols.map((c, i) => (
+              <Column key={c.id} last={fill && i === orderedCols.length - 1} column={c} ids={view[c.id] ?? []} byId={byId} canMove={canMove} canDragColumn={canManage} onOpen={onOpen} onQuickAdd={onQuickAdd} onAddTask={onAddTask ?? null} showAllDone={showAllDone} keep={justDone.current} activeId={activeId} fill={fill} />
             ))}
           </div>
         </SortableContext>
@@ -292,8 +296,10 @@ function DeskBoard({ columns, tasks, canMove, canManage, onOpen, onMoveTask, onR
   )
 }
 
-function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQuickAdd, onAddTask, showAllDone, keep, activeId, fill }: {
+function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQuickAdd, onAddTask, showAllDone, keep, activeId, fill, last = false }: {
   column: BoardColumn
+  /** The last column of a board that fills the screen: room under its last card, clear of the Ask Metra button in the corner. */
+  last?: boolean
   ids: string[]
   byId: Map<string, TaskCard>
   canMove: boolean
@@ -347,7 +353,7 @@ function Column({ column, ids: allIds, byId, canMove, canDragColumn, onOpen, onQ
           </button>
         )}
       </header>
-      <div ref={dropRef} className={cn('flex min-h-[96px] flex-1 flex-col gap-1.5 px-1.5 pb-1.5', fill && 'overflow-y-auto pt-0.5')}>
+      <div ref={dropRef} className={cn('flex min-h-[96px] flex-1 flex-col gap-1.5 px-1.5 pb-1.5', fill && 'overflow-y-auto pt-0.5', last && 'pb-24')}>
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           {ids.map((id) => {
             const t = byId.get(id)

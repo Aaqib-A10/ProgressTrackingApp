@@ -11,6 +11,7 @@ import { useAuth } from '../../lib/auth'
 import { apiErrorText } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { role } from '../../theme/css'
+import { useFillPage } from '../../lib/fillPage'
 
 /**
  * /app/tasks — every task given to me (or that I gave to others), across all projects and boards,
@@ -18,7 +19,7 @@ import { role } from '../../theme/css'
  * in place). A task opens in its project's drawer right here. ?view=list, ?task=CODE.
  */
 
-type Card = TaskCard & { project: { key: string; name: string; color: string } }
+type Card = TaskCard & { project: { key: string; name: string; color: string }; /** When it last came into its status. */ movedAt?: string }
 /** One row: a project task, or a task from the Marketing / E-commerce boards (opens there). */
 type Row =
   | { kind: 'project'; id: string; card: Card }
@@ -150,7 +151,8 @@ export default function MyTasks() {
     return [...m.values()].sort((a, b) => CAT_ORDER[a.category] - CAT_ORDER[b.category] || a.position - b.position || a.name.localeCompare(b.name))
   }, [rows, columns])
 
-  const replaceCard = (c: TaskCard) => setCards((cur) => (cur ?? []).map((x) => (x.id === c.id ? { ...x, ...c } : x)))
+  // A status changed anywhere (here, in the task) makes the task the latest in its new column.
+  const replaceCard = (c: TaskCard & { movedAt?: string }) => setCards((cur) => (cur ?? []).map((x) => (x.id === c.id ? { ...x, ...c, ...(c.columnId !== x.columnId && !c.movedAt ? { movedAt: new Date().toISOString() } : {}) } : x)))
 
   /** Move a project task to a status of its own project (same name, else the first of that stage). */
   const moveTo = async (card: Card, target: { name: string; category: ColumnCategory }) => {
@@ -159,7 +161,7 @@ export default function MyTasks() {
     if (!col) { addToast({ type: 'warning', message: `${card.project.name} has no "${target.name}" column` }); return }
     if (col.id === card.columnId) return
     const before = { ...card }
-    replaceCard({ ...card, columnId: col.id, status: col.name, category: col.category })
+    replaceCard({ ...card, columnId: col.id, status: col.name, category: col.category, movedAt: new Date().toISOString() })
     try {
       const r = await projectsApi.moveTask(card.code, col.id, null, null)
       replaceCard({ ...r.task })
@@ -181,11 +183,16 @@ export default function MyTasks() {
   const openRow = (r: Row) => { if (r.kind === 'project') setParam({ task: r.card.code }) }
   const setView = (v: 'board' | 'list') => { try { localStorage.setItem(VIEW_KEY, v) } catch { /* private mode */ } setParam({ view: v }) }
 
-  if (failed) return <p className="text-body-md text-ink-muted">Could not load your tasks.</p>
-  const stats = summary?.stats
   // From tablets up the board is as tall as the screen and each column scrolls inside itself, so the page does not
   // grow with a long column. Phones (one column at a time) scroll the page, as before.
-  const fill = view === 'board' && !!cards && rows.length > 0
+  const fill = !failed && view === 'board' && !!cards && rows.length > 0
+  useFillPage(fill)
+
+  if (failed) return <p className="text-body-md text-ink-muted">Could not load your tasks.</p>
+  const stats = summary?.stats
+  const finished = stats && scope === 'mine'
+    ? <>Finished: today <b className="tabular-nums text-ink">{stats.completedToday}</b> · this week <b className="tabular-nums text-ink">{stats.completedThisWeek}</b> · this month <b className="tabular-nums text-ink">{stats.completedThisMonth}</b></>
+    : null
 
   return (
     <div className={cn('mx-auto w-full max-w-[1800px] space-y-4', fill && 'md:flex md:h-full md:flex-col')}>
@@ -243,7 +250,9 @@ export default function MyTasks() {
           </select>
         )}
         {filtered && <button type="button" onClick={clear} className="inline-flex h-8 items-center gap-1 rounded-btn px-2 text-body-md font-medium text-primary-ink hover:bg-primary/5"><X size={14} />Clear filters</button>}
-        <span className="ml-auto text-body-sm text-ink-muted">{cards ? `${shown.length} of ${rows.length}` : 'Loading…'}</span>
+        {/* On the board (tablets up) the finished counts sit up here, so the board reaches the bottom of the screen. */}
+        {fill && finished && <span className="ml-auto hidden text-body-sm text-ink-muted md:inline">{finished}</span>}
+        <span className={cn('ml-auto text-body-sm text-ink-muted', fill && finished && 'md:ml-0')}>{fill && finished && <span className="hidden md:inline">· </span>}{cards ? `${shown.length} of ${rows.length}` : 'Loading…'}</span>
       </div>
 
       {!cards ? (
@@ -259,9 +268,7 @@ export default function MyTasks() {
         <RemoveOther.Provider value={removeOther}><ListView rows={shown} columns={columns} group={group} sort={sort} onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : 1 }))} onOpen={openRow} onStatus={moveTo} showAssignees={scope === 'byme'} /></RemoveOther.Provider>
       )}
 
-      {stats && scope === 'mine' && (
-        <p className="text-body-sm text-ink-muted">Finished: today <b className="tabular-nums text-ink">{stats.completedToday}</b> · this week <b className="tabular-nums text-ink">{stats.completedThisWeek}</b> · this month <b className="tabular-nums text-ink">{stats.completedThisMonth}</b></p>
-      )}
+      {finished && <p className={cn('text-body-sm text-ink-muted', fill && 'md:hidden')}>{finished}</p>}
 
       {openCode && openKey && boards[openKey] && (
         <TaskDrawer
@@ -323,7 +330,11 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
   const byCol = useMemo(() => {
     const m = new Map<string, Row[]>(statusColumns.map((c) => [c.name.toLowerCase(), []]))
     for (const r of rows) m.get(rowStatus(r).toLowerCase())?.push(r)
+    // The task that came into a status last is first in its column (a task just moved is at the top for everyone);
+    // Marketing board tasks, which have no such time, follow, overdue first, then by due date.
     for (const list of m.values()) list.sort((a, b) => {
+      if (a.kind === 'project' && b.kind === 'project') return (b.card.movedAt ?? b.card.createdAt).localeCompare(a.card.movedAt ?? a.card.createdAt)
+      if (a.kind !== b.kind) return a.kind === 'project' ? -1 : 1
       const da = rowDue(a), db = rowDue(b)
       if (rowOverdue(a) !== rowOverdue(b)) return rowOverdue(a) ? -1 : 1
       if (da && db) return da.localeCompare(db)
@@ -355,9 +366,9 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
         </div>
         {pc && <BoardColumnView col={pc} rows={byCol.get(pc.name.toLowerCase()) ?? []} onOpen={onOpen} showAssignees={showAssignees} moveTo={{ columns: statusColumns, onMove }} />}
       </div>
-      {/* At most as tall as the board's place on the page; the columns stretch to it and their cards scroll inside them. */}
-      <div className="flex max-h-full gap-3 overflow-x-auto pb-3 max-md:hidden">
-        {statusColumns.map((c) => <BoardColumnView key={c.name} col={c} rows={byCol.get(c.name.toLowerCase()) ?? []} onOpen={onOpen} showAssignees={showAssignees} />)}
+      {/* As tall as the board's place on the page (down to the bottom of the screen); the columns stretch to it and their cards scroll inside them. */}
+      <div className="flex h-full gap-3 overflow-x-auto pb-3 max-md:hidden">
+        {statusColumns.map((c, i) => <BoardColumnView key={c.name} last={i === statusColumns.length - 1} col={c} rows={byCol.get(c.name.toLowerCase()) ?? []} onOpen={onOpen} showAssignees={showAssignees} />)}
       </div>
       <DragOverlay dropAnimation={{ duration: 200, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' }}>
         {dragging ? <div className="w-[300px] rotate-[1.5deg] cursor-grabbing rounded-btn border border-primary/40 bg-card p-3 shadow-overlay"><CardBody row={dragging} showAssignees={showAssignees} /></div> : null}
@@ -366,7 +377,7 @@ function Board({ rows, statusColumns, onOpen, onMove, showAssignees }: { rows: R
   )
 }
 
-function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo }: { col: StatusCol; rows: Row[]; onOpen: (r: Row) => void; showAssignees: boolean; moveTo?: { columns: StatusCol[]; onMove: (c: Card, to: StatusCol) => void } }) {
+function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo, last = false }: { col: StatusCol; rows: Row[]; onOpen: (r: Row) => void; showAssignees: boolean; moveTo?: { columns: StatusCol[]; onMove: (c: Card, to: StatusCol) => void }; /** The last column: room under its last card, clear of the Ask Metra button in the corner. */ last?: boolean }) {
   const { setNodeRef, isOver } = useDroppable({ id: `col:${col.name.toLowerCase()}`, disabled: !col.tasks })
   return (
     <section ref={setNodeRef} className={cn('flex min-h-[260px] flex-1 shrink-0 flex-col rounded-card border max-md:max-h-[calc(100vh-300px)] bg-slate-100/70 transition-colors dark:bg-white/[0.03]', moveTo ? 'w-full' : 'min-w-[260px] max-w-[340px]', isOver ? 'border-primary bg-primary/[0.06]' : 'border-transparent')}>
@@ -375,7 +386,7 @@ function BoardColumnView({ col, rows, onOpen, showAssignees, moveTo }: { col: St
         <h3 className="text-label-md uppercase text-ink-muted">{col.name}</h3>
         <span className="text-body-sm tabular-nums text-ink-faint">{rows.length}</span>
       </header>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+      <div className={cn('min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2', last && 'pb-24')}>
         {rows.map((r) => (
           <div key={r.id}>
             <BoardCard row={r} onOpen={onOpen} showAssignees={showAssignees} />

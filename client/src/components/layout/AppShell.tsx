@@ -25,6 +25,7 @@ import { refreshFlags } from '../../lib/flags'
 import { warmPages } from '../../lib/staleChunks'
 import { dropNotice, useNotices } from '../../lib/notices'
 import { markNotificationRead } from '../../lib/notificationsApi'
+import { useIsFillPage } from '../../lib/fillPage'
 
 // The selected date range is shared with every dashboard under the shell.
 interface RangeContextValue {
@@ -95,6 +96,8 @@ export function AppShell({ user, children }: AppShellProps) {
   // Room under the page for the corner buttons (Quick Log, Ask Metra), so the last rows can scroll clear of them.
   const dock = useDock(location.pathname)
   const dockRoom = dock.any && !dock.tucked && dock.place === 'page'
+  // A board that fills the screen scrolls inside its columns: no room kept under it, so it reaches the bottom (tablets up).
+  const fillPage = useIsFillPage()
   // Inside the Metriq phone app: a tapped notification or an outside link opens its place here.
   const goTo = useNavigate()
   useEffect(() => { setNativeNavigator((to) => goTo(to)); return () => setNativeNavigator(null) }, [goTo])
@@ -189,7 +192,7 @@ export function AppShell({ user, children }: AppShellProps) {
             <AccountBanners user={user} />
             <TopBar user={user} range={shownRange} custom={shownCustom} onRangeChange={setRange} onApplyCustom={setCustom} customName={last30 ? LAST_30 : undefined} onMenu={toggleSidebar} />
             {/* Phones: room at the bottom for the tab bar (and the home indicator under it). */}
-            <main ref={mainRef} className={cn('relative flex-1 overflow-y-auto overscroll-contain p-4 sm:px-8 sm:pt-7', dockRoom ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))] sm:pb-36' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-7')}>
+            <main ref={mainRef} className={cn('relative flex-1 overflow-y-auto overscroll-contain p-4 sm:px-8 sm:pt-7', dockRoom ? 'pb-[calc(9.5rem+env(safe-area-inset-bottom))] sm:pb-36' : 'pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-7', fillPage && 'md:pb-3')}>
               <PullIndicator pull={ptr.pull} busy={ptr.busy} />
               <Suspense fallback={<div className="flex h-64 items-center justify-center"><Activity size={26} className="animate-pulse text-primary-ink" /></div>}>
                 {/* The chat fills the whole page area; its banners wait for the next screen. */}

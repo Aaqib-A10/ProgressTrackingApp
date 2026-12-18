@@ -168,6 +168,19 @@ describe('board: drag and drop', () => {
       .sort((x: { position: number }, y: { position: number }) => x.position - y.position).map((t: { title: string }) => t.title)
     expect(todo.slice(0, 3)).toEqual(['B', 'C', 'A'])
   })
+
+  it('My Tasks says when each task came into its status, so the task moved last is first for everyone', async () => {
+    const mk = async (title: string) => (await request(app).post('/api/projects/RTI/tasks').set(...auth(w.itadMember)).send({ title, columnId: col('To Do'), assigneeIds: [w.itadMember.id] }).expect(201)).body.task
+    const x = await mk('Moved first'), y = await mk('Moved last'), z = await mk('Never moved')
+    await request(app).patch(`/api/projects/tasks/${x.id}/move`).set(...auth(w.itadMember)).send({ columnId: col('In Review') }).expect(200)
+    await new Promise((r) => setTimeout(r, 25))
+    await request(app).patch(`/api/projects/tasks/${y.id}`).set(...auth(w.itadMember)).send({ columnId: col('In Review') }).expect(200)
+    const r = await request(app).get('/api/projects/me/tasks').set(...auth(w.itadMember)).expect(200)
+    const at = (id: string) => (r.body.tasks as { id: string; movedAt: string }[]).find((t) => t.id === id)!.movedAt
+    expect(Date.parse(at(y.id))).toBeGreaterThan(Date.parse(at(x.id)))
+    expect(Date.parse(at(x.id))).toBeGreaterThan(Date.parse(x.createdAt))
+    expect(at(z.id)).toBe(z.createdAt)
+  })
 })
 
 describe('deadline watcher', () => {

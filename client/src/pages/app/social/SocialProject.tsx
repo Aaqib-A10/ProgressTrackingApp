@@ -18,6 +18,7 @@ import { StepDialog } from './StageActions'
 import { GrowthView } from './GrowthView'
 import { WorkView } from './WorkView'
 import { ProjectSettings } from './ProjectSettings'
+import { useFillPage } from '../../../lib/fillPage'
 
 /**
  * /app/social/p/:slug — one social project: its posts as a board or a list, its calendar, the growth
@@ -100,6 +101,11 @@ export default function SocialProject() {
   const waiting = useMemo(() => (posts ?? []).filter((p) => waitsFor(p, meId, !!project?.me.manages)).length, [posts, meId, project?.me.manages])
   const open = project ? project.stages.DRAFT + project.stages.DESIGN + project.stages.REVIEW + project.stages.CHANGES + project.stages.APPROVED + project.stages.SCHEDULED : 0
 
+  // The posts board, from tablets up, is as tall as the screen and each column scrolls inside itself, so the page does
+  // not grow with a long column. Phones scroll the page, as before.
+  const board = !missing && !!project && view === 'posts' && !!posts && !(!posts.length && showing === 'current') && layout === 'board' && showing !== 'archived'
+  useFillPage(board)
+
   if (missing) {
     return (
       <div className="mx-auto w-full max-w-[1800px]">
@@ -110,9 +116,6 @@ export default function SocialProject() {
 
   const works = !!project?.me.works
   const accounts = project?.accounts.filter((a) => a.status !== 'ARCHIVED') ?? []
-  // The posts board, from tablets up, is as tall as the screen and each column scrolls inside itself, so the page does
-  // not grow with a long column. Phones scroll the page, as before.
-  const board = !!project && view === 'posts' && !!posts && !(!posts.length && showing === 'current') && layout === 'board' && showing !== 'archived'
 
   return (
     <div className={cn('mx-auto w-full max-w-[1800px] space-y-4', board && 'md:flex md:h-full md:flex-col')}>

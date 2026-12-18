@@ -24,6 +24,7 @@ import { AgileContext, TASK_TYPES, TYPE_META, TypeIcon, daysLeft, fmtPoints, spr
 import { ProjectPicture } from '../../../components/ui/Pictures'
 import { TaskDrawer } from './TaskDrawer'
 import { usePhone } from '../../../mobile/usePhone'
+import { useFillPage } from '../../../lib/fillPage'
 
 /**
  * /app/projects/:key — one project's board (or list). Only this project's columns
@@ -200,6 +201,11 @@ export default function ProjectBoard() {
     } catch (e) { addToast({ type: 'error', message: errMsg(e, 'Could not add the task') }) }
   }
 
+  // The plain board (not on a phone, not cut into lanes) is as tall as the screen and scrolls inside its columns,
+  // so the page itself does not grow with a long column. Phones and lanes scroll the page, as before.
+  const fill = !notFound && !!data && !phone && view === 'board' && !group && (data.tasks.length > 0 || creating)
+  useFillPage(fill)
+
   if (notFound) {
     return (
       <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -228,9 +234,6 @@ export default function ProjectBoard() {
   const people = data.members.map((m) => ({ id: m.id, name: m.name }))
   const epics = agile ? data.tasks.filter((t) => t.type === 'EPIC') : []
   const canWork = perms.canContribute && project.status === 'ACTIVE'
-  // The plain board (not on a phone, not cut into lanes) is as tall as the screen and scrolls inside its columns,
-  // so the page itself does not grow with a long column. Phones and lanes scroll the page, as before.
-  const fill = !phone && view === 'board' && !group && (data.tasks.length > 0 || creating)
 
   return (
     <AgileContext.Provider value={agile}>

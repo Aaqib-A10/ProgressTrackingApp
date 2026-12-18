@@ -797,10 +797,14 @@ export async function myTasks(req: AuthedRequest, res: Response): Promise<void> 
   const cols = projectIds.length ? await prisma.pmColumn.findMany({ where: { projectId: { in: projectIds } }, orderBy: { position: 'asc' }, include: { project: { select: { key: true } } } }) : []
   const columns: Record<string, { id: string; name: string; category: PmColumnCategory; position: number; color: string | null; wipLimit: number | null; isDefault: boolean }[]> = {}
   for (const c of cols) (columns[c.project.key] ??= []).push({ id: c.id, name: c.name, category: c.category, position: c.position, color: c.color, wipLimit: c.wipLimit, isDefault: c.isDefault })
+  // When each task last came into its status (its last status change, else when it was made): My Tasks shows the
+  // latest first in each column, so a task someone just moved is at the top for everyone it is given to.
+  const moves = tasks.length ? await prisma.pmActivity.groupBy({ by: ['taskId'], where: { taskId: { in: tasks.map((t) => t.id) }, action: 'status_changed' }, _max: { createdAt: true } }) : []
+  const movedAt = new Map(moves.map((m) => [m.taskId, m._max.createdAt]))
   res.json({
     scope,
     doneDays,
-    tasks: tasks.map((t) => ({ ...serializeCard(t), project: t.project })),
+    tasks: tasks.map((t) => ({ ...serializeCard(t), project: t.project, movedAt: (movedAt.get(t.id) ?? t.createdAt).toISOString() })),
     columns,
   })
 }

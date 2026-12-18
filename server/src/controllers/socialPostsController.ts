@@ -321,6 +321,11 @@ export async function step(req: AuthedRequest, res: Response): Promise<void> {
   }
   const next = stageAfter(d.step, { stage })
   const data: Prisma.SocialPostUncheckedUpdateInput = { stage: next }
+  // A post that changes stage goes to the top of its new column on the board, for everyone.
+  if (next !== stage) {
+    const top = await prisma.socialPost.aggregate({ where: { brandId: ctx.brand.id, stage: next, archivedAt: null, id: { not: post.id } }, _min: { position: true } })
+    data.position = (top._min.position ?? 1) - 1
+  }
   const events: Prisma.SocialPostEventUncheckedCreateInput[] = []
   const now = new Date()
   const sender = post.sentById ?? post.ownerId ?? post.createdById

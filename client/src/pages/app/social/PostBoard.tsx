@@ -112,7 +112,7 @@ function DragCard({ post, onOpen }: { post: PostCard; onOpen: () => void }) {
   )
 }
 
-function Column({ stage, posts, onOpen, onAdd, dragging }: { stage: Stage; posts: PostCard[]; onOpen: (id: string) => void; onAdd?: () => void; dragging: PostCard | null }) {
+function Column({ stage, posts, onOpen, onAdd, dragging, last = false }: { stage: Stage; posts: PostCard[]; onOpen: (id: string) => void; onAdd?: () => void; dragging: PostCard | null; /** The last column: room under its last post, clear of the Ask Metra button in the corner. */ last?: boolean }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage })
   const meta = STAGE_META[stage]
   const target = !!dragging && dragging.stage !== stage
@@ -125,7 +125,7 @@ function Column({ stage, posts, onOpen, onAdd, dragging }: { stage: Stage; posts
         <span className="text-[12px] tabular-nums text-ink-faint">{posts.length}</span>
         {onAdd && <button type="button" onClick={onAdd} className="ml-auto rounded-md p-1 text-ink-muted hover:bg-slate-200 hover:text-ink" aria-label="New post" title="New post"><Plus size={14} /></button>}
       </div>
-      <div className="flex min-h-[80px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+      <div className={cn('flex min-h-[80px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2', last && 'md:pb-24')}>
         {posts.map((p) => <DragCard key={p.id} post={p} onOpen={() => onOpen(p.id)} />)}
         {!posts.length && <p className="px-2 py-5 text-center text-[12px] text-ink-faint">{isOver && target ? (allowed ? `Drop to move to ${meta.label.toLowerCase()}` : 'Cannot move here') : meta.hint}</p>}
       </div>
@@ -163,9 +163,9 @@ export function PostBoard({ posts, onOpen, onStep, onAdd }: { posts: PostCard[];
 
   return (
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={start} onDragEnd={end} onDragCancel={() => setActive(null)}>
-      {/* From tablets up, at most as tall as the place the page gives the board: the columns stretch to it and their posts scroll inside them. */}
-      <div className="flex gap-3 overflow-x-auto pb-3 md:max-h-full" style={{ minHeight: 320 }}>
-        {STAGES.map((s) => <Column key={s} stage={s} posts={byStage[s]} onOpen={onOpen} onAdd={s === 'DRAFT' ? onAdd : undefined} dragging={active} />)}
+      {/* From tablets up, as tall as the place the page gives the board (down to the bottom of the screen): the columns stretch to it and their posts scroll inside them. */}
+      <div className="flex gap-3 overflow-x-auto pb-3 md:h-full" style={{ minHeight: 320 }}>
+        {STAGES.map((s, i) => <Column key={s} last={i === STAGES.length - 1} stage={s} posts={byStage[s]} onOpen={onOpen} onAdd={s === 'DRAFT' ? onAdd : undefined} dragging={active} />)}
       </div>
       <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' }}>
         {active && <PostCardView post={active} className="w-[248px] rotate-1 shadow-overlay" />}
