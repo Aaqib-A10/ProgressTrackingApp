@@ -26,6 +26,7 @@ import { warmPages } from '../../lib/staleChunks'
 import { dropNotice, useNotices } from '../../lib/notices'
 import { markNotificationRead } from '../../lib/notificationsApi'
 import { useIsFillPage } from '../../lib/fillPage'
+import { DownloadTray } from '../ui/DownloadTray'
 
 // The selected date range is shared with every dashboard under the shell.
 interface RangeContextValue {
@@ -208,6 +209,7 @@ export function AppShell({ user, children }: AppShellProps) {
         <CommandPalette />
         <MetraLauncher key={user.id} firstName={user.name?.split(' ')[0]} />
         <SilentUpdater />
+        <DownloadTray />
       </CallProvider>
     </RangeContext.Provider>
   )

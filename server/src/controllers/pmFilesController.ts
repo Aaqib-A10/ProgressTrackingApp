@@ -22,7 +22,7 @@ import { recordActivity } from '../lib/audit'
 import { contentDisposition } from '../lib/contentDisposition'
 import { companyFileName, ensureFolderFor } from '../lib/companyFiles'
 import {
-  BLOCKED_EXT, FILES_DIR, MAX_BIG_FILE_BYTES, MAX_FILE_BYTES, PIECE_BYTES, PREVIEW_TYPES, TRASH_DAYS,
+  BLOCKED_EXT, FILES_DIR, KEEP_VERSIONED, MAX_BIG_FILE_BYTES, MAX_FILE_BYTES, PIECE_BYTES, PREVIEW_TYPES, TRASH_DAYS,
   canAdd, canChange, canRestore, cleanName, extOf, folderNameTaken, freeFileName, hiddenFolders, innermostLock, loadTree, pathOf, purgeItem,
   readFileTextLater, shareCovering, subtreeOf, type ShareRow, type Tree,
 } from '../lib/pm/files'
@@ -395,7 +395,8 @@ export function fileOut(f: FileRow, a: Access, n?: Counts) {
     url: f.kind === 'LINK' ? f.url : null, mimeType: f.mimeType, size: f.size, ext, folderId: f.folderId, version: f.version,
     uploadedBy: f.uploadedBy, createdAt: f.createdAt.toISOString(), updatedAt: f.updatedAt.toISOString(),
     downloadUrl: f.kind === 'FILE' ? fileUrl(f.id) : null,
-    previewUrl: f.kind === 'FILE' && PREVIEW_TYPES[ext] ? `${fileUrl(f.id)}?inline=1` : null,
+    // The address names the version, so the browser keeps what it showed and a second look needs no request.
+    previewUrl: f.kind === 'FILE' && PREVIEW_TYPES[ext] ? `${fileUrl(f.id)}?inline=1&v=${f.version}-${f.size}` : null,
     hasText: !!f.textAt && !!f.textContent,
     canEdit: edit, canDelete: mayDeleteFile(a, f), canMove: mayMoveFile(a, f), canVersion: f.kind === 'FILE' && edit,
     canShare: mayShare(a, f.folderId), canLink: mayLink(a, f.folderId, f),
@@ -665,7 +666,7 @@ export async function sharedWithMe(req: AuthedRequest, res: Response): Promise<v
       project: { key: s.project.key, name: s.project.name, archived: s.project.status !== 'ACTIVE' },
       kind: s.file ? (s.file.kind === 'LINK' ? 'LINK' : s.file.kind === 'DOC' ? 'DOC' : 'FILE') : 'FOLDER',
       name: item.name,
-      file: s.file ? { id: s.file.id, size: s.file.size, ext: extOf(s.file.name), url: s.file.kind === 'LINK' ? s.file.url : null, downloadUrl: s.file.kind === 'FILE' ? fileUrl(s.file.id) : null, previewUrl: s.file.kind === 'FILE' && PREVIEW_TYPES[extOf(s.file.name)] ? `${fileUrl(s.file.id)}?inline=1` : null } : null,
+      file: s.file ? { id: s.file.id, size: s.file.size, ext: extOf(s.file.name), url: s.file.kind === 'LINK' ? s.file.url : null, downloadUrl: s.file.kind === 'FILE' ? fileUrl(s.file.id) : null, previewUrl: s.file.kind === 'FILE' && PREVIEW_TYPES[extOf(s.file.name)] ? `${fileUrl(s.file.id)}?inline=1&v=${s.file.version}-${s.file.size}` : null } : null,
     })
   }
   res.json({ items: out })
@@ -1110,7 +1111,10 @@ export async function downloadFile(req: AuthedRequest, res: Response): Promise<v
     await sendStored(req, res, old.storedName, old.name)
     return
   }
-  await sendStored(req, res, file.storedName, file.name)
+  // Asked for by its version (`&v=`, as the lists give it): that address never shows anything else, so what was shown
+  // is kept for a month with no asking and a second look is at once.
+  const byVersion = req.query.inline === '1' && req.query.v === `${file.version}-${file.size}`
+  await sendStored(req, res, file.storedName, file.name, byVersion ? KEEP_VERSIONED : undefined)
 }
 
 // ---------- Versions ----------

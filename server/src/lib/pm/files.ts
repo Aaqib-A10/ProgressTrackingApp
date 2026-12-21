@@ -39,7 +39,11 @@ const DAY = 24 * 60 * 60 * 1000
 export const BLOCKED_EXT = new Set(['exe', 'bat', 'cmd', 'com', 'msi', 'scr', 'sh', 'ps1', 'vbs', 'js', 'mjs', 'cjs', 'jar', 'apk', 'app', 'html', 'htm', 'svg', 'xhtml', 'php', 'dll'])
 
 /** Shown in the browser instead of downloaded: the content type comes from the name, never from the uploader. */
-export const PREVIEW_TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+// A video plays in the page as it arrives (the server answers the browser's requests for parts of it), so it is looked
+// at without being downloaded first.
+export const PREVIEW_TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
+/** How long the browser keeps what it showed when its address names the version (`&v=`): that address never shows anything else. */
+export const KEEP_VERSIONED = 'private, max-age=2592000, immutable'
 
 export const extOf = (name: string) => path.extname(name).replace('.', '').toLowerCase()
 

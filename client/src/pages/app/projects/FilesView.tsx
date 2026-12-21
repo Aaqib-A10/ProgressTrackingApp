@@ -9,6 +9,8 @@ import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../
 import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory, type FileStatus, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
 import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf, whenLabel } from './FileStatus'
 import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
+import { saveFile } from '../../../lib/fastDownload'
+import { SmartVideo } from '../../../components/ui/SmartVideo'
 import { cn } from '../../../lib/cn'
 import { flagOn } from '../../../lib/flags'
 import { docsApi } from '../../../lib/pmDocsApi'
@@ -270,7 +272,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'DOC' ? openDoc(f.id) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? openDoc(f.id) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : void saveFile(apiUrl(f.downloadUrl!), f.name))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       <CategoryChip category={f.category} onClick={() => f.category && setFilter('category', f.category.id)} />
@@ -533,10 +535,17 @@ function MoveDialog({ projectKey, moving, onClose, onMove }: { projectKey: strin
 
 export function PreviewDialog({ file, onClose }: { file: PmFileItem; onClose: () => void }) {
   const src = apiUrl(file.previewUrl!)
-  const image = file.ext !== 'pdf'
+  const video = ['mp4', 'm4v', 'webm', 'mov'].includes(file.ext)
+  const image = !video && file.ext !== 'pdf'
+  const [noPlay, setNoPlay] = useState(false)
   return (
     <Modal open onClose={onClose} title={file.name} size="xl" footer={<><a href={apiUrl(file.downloadUrl!)} className="inline-flex h-9 items-center gap-1.5 rounded-btn border border-line bg-card px-3 text-body-md font-medium text-ink shadow-xs hover:bg-slate-50"><Download size={15} /> Download</a><Button onClick={onClose}>Close</Button></>}>
-      {image
+      {video
+        // Plays as it arrives: the browser asks for the parts it needs, so nothing is downloaded first.
+        ? noPlay
+          ? <p className="py-10 text-center text-body-md text-ink-muted">This browser cannot play this video. Download it to watch it.</p>
+          : <div className="relative flex min-h-40 justify-center"><SmartVideo src={src} autoPlay preload="auto" label={file.name} onError={() => setNoPlay(true)} className="max-h-[70vh] max-w-full rounded-lg bg-slate-950" /></div>
+        : image
         ? <img src={src} alt={file.name} className="mx-auto max-h-[70vh] max-w-full rounded-lg object-contain" />
         : <iframe src={src} title={file.name} className="h-[70vh] w-full rounded-lg border border-line" />}
     </Modal>

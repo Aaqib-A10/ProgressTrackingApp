@@ -149,6 +149,32 @@ describe('project files', () => {
     expect(r.body.files).toEqual([expect.objectContaining({ name: 'brief.pdf', canEdit: false, task: { code: t.body.task.code, title: 'Home page' } })])
   })
 
+  it('a video plays in the page in parts; a preview named by its version is kept by the browser; a download comes in parts', async () => {
+    const v = await upload(w.itadMember, 'Walkthrough.mp4').expect(201)
+    const id = v.body.file.id
+    expect(v.body.file.previewUrl).toMatch(/inline=1&v=1-\d+$/)
+    const whole = await request(app).get(v.body.file.previewUrl).set(...auth(w.inventoryMember)).expect(200)
+    expect(whole.headers['content-type']).toContain('video/mp4')
+    expect(whole.headers['content-disposition']).toMatch(/^inline/)
+    expect(whole.headers['cache-control']).toBe('private, max-age=2592000, immutable')
+    expect(whole.headers['accept-ranges']).toBe('bytes')
+    const size = Number(whole.headers['content-length'])
+    // The player asks for a part of it.
+    const part = await request(app).get(v.body.file.previewUrl).set(...auth(w.inventoryMember)).set('Range', 'bytes=2-5').expect(206)
+    expect(part.headers['content-range']).toBe(`bytes 2-5/${size}`)
+    expect(part.headers['content-length']).toBe('4')
+    // Without the version in the address the browser asks each time.
+    const plain = await request(app).get(`/api/projects/files/${id}/download?inline=1`).set(...auth(w.inventoryMember)).expect(200)
+    expect(plain.headers['cache-control']).toBe('private, no-cache')
+    // A download is never kept, comes in parts when asked (the app fetches four at a time), and says how long the file is.
+    const piece = await request(app).get(`/api/projects/files/${id}/download`).set(...auth(w.inventoryMember)).set('Range', `bytes=0-${size - 2}`).expect(206)
+    expect(piece.headers['cache-control']).toBe('private, no-store')
+    expect(piece.headers['content-range']).toBe(`bytes 0-${size - 2}/${size}`)
+    expect(piece.headers['content-disposition']).toMatch(/^attachment/)
+    // Still nothing for an outsider, with or without the version.
+    await request(app).get(v.body.file.previewUrl).set(...auth(w.leadgenLead)).expect(404)
+  })
+
   it('switched off: the files cannot be reached', async () => {
     await setCompanyFlag('project-files', HOME_COMPANY_ID, false, 'test')
     resetFlagCache()

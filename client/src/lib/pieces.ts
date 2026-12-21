@@ -27,7 +27,7 @@ function retryable(e: unknown): boolean {
 // to it, so three files of four lanes each would leave the rest of the app waiting behind them.
 let inFlight = 0
 const queue: (() => void)[] = []
-async function slot<T>(send: () => Promise<T>): Promise<T> {
+export async function oneOfFour<T>(send: () => Promise<T>): Promise<T> {
   if (inFlight >= AT_ONCE) await new Promise<void>((go) => queue.push(go))
   inFlight++
   try { return await send() } finally { inFlight--; queue.shift()?.() }
@@ -70,7 +70,7 @@ export async function sendInPieces(o: {
       const at = index * o.pieceSize
       const piece = o.file.slice(at, Math.min(o.file.size, at + o.pieceSize))
       for (let attempt = 1; ; attempt++) {
-        try { await slot(() => o.send(at, index, piece, (b) => { going.set(index, Math.min(b, piece.size)); tell() })); going.delete(index); break } catch (e) {
+        try { await oneOfFour(() => o.send(at, index, piece, (b) => { going.set(index, Math.min(b, piece.size)); tell() })); going.delete(index); break } catch (e) {
           going.delete(index)
           if (o.cancelled?.()) { failed = new Error('cancelled'); return }
           if (!retryable(e) || attempt >= 4) { failed ??= e; return }

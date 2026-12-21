@@ -663,10 +663,11 @@ export async function downloadAttachment(req: AuthedRequest, res: Response): Pro
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
   const look = req.query.inline === '1' ? LOOK_TYPES[path.extname(a.originalName).replace('.', '').toLowerCase()] : undefined
   // A picture in a comment comes as a small copy when the page asks for one (?w=, lib/thumbs.ts).
-  if (look?.startsWith('image/') && await sendThumb(req.query, res, filePath, a.originalName, 'private, max-age=3600')) return
+  if (look?.startsWith('image/') && await sendThumb(req.query, res, filePath, a.originalName, 'private, max-age=2592000, immutable')) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  // A picture looked at in a comment is kept an hour (an attachment never changes under its address); a download is not kept.
-  res.setHeader('Cache-Control', look ? 'private, max-age=3600' : 'private, no-store')
+  // A picture or video looked at in a comment is kept a month with no asking (an attachment never changes under its
+  // address), so a second look is at once; a download is not kept.
+  res.setHeader('Cache-Control', look ? 'private, max-age=2592000, immutable' : 'private, no-store')
   if (look) {
     res.setHeader('Content-Type', look)
     if (look.startsWith('image/')) res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")

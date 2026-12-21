@@ -160,7 +160,8 @@ const publicFile = (token: string, f: PmFile) => {
     id: f.id, kind: f.kind as 'FILE' | 'LINK' | 'DOC', name: f.name, description: f.description, size: f.size, ext,
     url: f.kind === 'LINK' ? f.url : null, updatedAt: f.updatedAt.toISOString(),
     // A document written in Metriq opens as a read-only page, and downloads as that page.
-    downloadUrl: f.kind === 'FILE' || f.kind === 'DOC' ? url : null, previewUrl: f.kind === 'DOC' || (f.kind === 'FILE' && PREVIEW_TYPES[ext]) ? `${url}?inline=1` : null,
+    downloadUrl: f.kind === 'FILE' || f.kind === 'DOC' ? url : null, // A video is not opened here: every part its player asks for would count as a download of the link.
+    previewUrl: f.kind === 'DOC' || (f.kind === 'FILE' && PREVIEW_TYPES[ext] && !PREVIEW_TYPES[ext].startsWith('video/')) ? `${url}?inline=1` : null,
   }
 }
 

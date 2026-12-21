@@ -60,6 +60,25 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
   const [reviewOpen, setReviewOpen] = useState(false)
   const [extOpen, setExtOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // Deleting a comment or a file is asked first: what is asked, and what a yes does.
+  const [ask, setAsk] = useState<{ title: string; text: string; yes: string; run: () => Promise<unknown> } | null>(null)
+  const [asking, setAsking] = useState(false)
+  const askDeleteFile = (a: TaskDetail['attachments'][number]) => {
+    // Its comment, when that is still there; a comment that was only this file goes with it.
+    const of = a.commentId ? task?.comments.find((c) => c.id === a.commentId) : undefined
+    const alone = !!of && !of.body.trim() && !task?.attachments.some((x) => x.commentId === a.commentId && x.id !== a.id)
+    setAsk({
+    title: 'Delete this file?',
+    text: `"${a.originalName}" is removed from the task${of ? ' and from its comment' : ''} for everyone. ${alone ? 'The comment has nothing else in it, so it goes too. ' : ''}It cannot be brought back.`,
+    yes: 'Delete file',
+    run: async () => {
+      await projectsApi.deleteAttachment(a.id)
+      addToast({ type: 'success', message: `${a.originalName} deleted` })
+      await load()
+      await projectsApi.task(code).then((r) => onChanged(r.task)).catch(() => undefined)
+    },
+    })
+  }
   const [acc, setAcc] = useState('')
   const [editingAcc, setEditingAcc] = useState(false)
   const [newSub, setNewSub] = useState('')
@@ -83,7 +102,7 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
       })
       .catch(() => setMissing(true))
 
-  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setReviewOpen(false); setEditingAcc(false); setEditingDesc(false); setNewSub(''); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTask(null); setActivity(null); setTab('comments'); setAsk(null); setReviewOpen(false); setEditingAcc(false); setEditingDesc(false); setNewSub(''); load() }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
   // Opened away from its board (My Tasks): read the project's sprints and tasks once, for the Sprint and Part of fields.
   const agileKey = task?.agile ? task.projectKey : ''
   useEffect(() => {
@@ -98,10 +117,10 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !extOpen && !confirmDelete) onCloseRef.current() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !extOpen && !confirmDelete && !ask) onCloseRef.current() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [extOpen, confirmDelete])
+  }, [extOpen, confirmDelete, ask])
   // Focus the panel once when a task opens, never while someone is typing in it.
   useEffect(() => {
     if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus()
@@ -322,7 +341,7 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
                   <AttachmentName file={a} />
                   <span className="tabular-nums text-ink-faint">{fmtBytes(a.size)}</span>
                   <a href={(import.meta.env.VITE_API_URL ?? '/api') + a.downloadUrl.replace(/^\/api/, '')} className="text-ink-muted hover:text-primary-ink" aria-label={`Download ${a.originalName}`}><Download size={14} /></a>
-                  {(a.uploadedBy.id === meId || perms.canManage) && <button type="button" onClick={() => projectsApi.deleteAttachment(a.id).then(load).then(() => projectsApi.task(code).then((r) => onChanged(r.task))).catch((e) => addToast({ type: 'error', message: errMsg(e) }))} aria-label="Remove file"><Trash2 size={14} className="text-ink-muted hover:text-danger-ink" /></button>}
+                  {(a.uploadedBy.id === meId || perms.canManage) && <button type="button" onClick={() => askDeleteFile(a)} aria-label={`Delete ${a.originalName}`} title="Delete"><Trash2 size={14} className="text-ink-muted hover:text-danger-ink" /></button>}
                 </li>
               ))}
             </ul>
@@ -371,7 +390,9 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
               {task.comments.length === 0 && <p className="py-2 text-body-sm text-ink-muted">No comments yet. Start the discussion below.</p>}
               <ul className="mb-4 space-y-4">
                 {task.comments.map((c) => (
-                  <Comment key={c.id} comment={c} files={task.attachments.filter((a) => a.commentId === c.id)} members={people} mine={c.author.id === meId} canDelete={c.author.id === meId || !!perms.canManage} onChanged={load} />
+                  <Comment key={c.id} comment={c} files={task.attachments.filter((a) => a.commentId === c.id)} members={people} mine={c.author.id === meId} canDelete={c.author.id === meId || !!perms.canManage} onChanged={load}
+                    onAskDelete={(files) => setAsk({ title: 'Delete this comment?', text: files > 0 ? `The comment is removed for everyone. Its ${files === 1 ? 'file stays' : `${files} files stay`} with the task, under Attachments.` : 'The comment is removed for everyone.', yes: 'Delete comment', run: async () => { await projectsApi.deleteComment(c.id); await load() } })}
+                    canDeleteFile={(a) => a.uploadedBy.id === meId || !!perms.canManage} onDeleteFile={askDeleteFile} />
                 ))}
               </ul>
               <TaskCommentBox key={code} code={code} members={people} canAttach={!!perms.canMove} onPosted={async () => { await load(); const r = await projectsApi.task(code); onChanged(r.task) }} />
@@ -546,6 +567,11 @@ export function TaskDrawer({ code, columns, members, labels, meId, sprints: spri
       </div>
 
       {extOpen && task && <ExtensionModal code={code} dueAt={task.dueAt} onClose={() => setExtOpen(false)} onDone={() => { setExtOpen(false); load() }} />}
+      {ask && (
+        <Modal open onClose={() => { if (!asking) setAsk(null) }} title={ask.title} size="sm" footer={<><Button variant="secondary" disabled={asking} onClick={() => setAsk(null)}>Cancel</Button><Button variant="danger" disabled={asking} onClick={async () => { setAsking(true); try { await ask.run(); setAsk(null) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } finally { setAsking(false) } }}>{asking ? 'Deleting…' : ask.yes}</Button></>}>
+          <p className="break-words text-body-md text-ink">{ask.text}</p>
+        </Modal>
+      )}
       {confirmDelete && (
         <Modal open onClose={() => setConfirmDelete(false)} title={`Delete ${code}?`} size="sm" footer={<><Button variant="secondary" onClick={() => setConfirmDelete(false)}>Cancel</Button><Button variant="danger" onClick={async () => { try { await projectsApi.deleteTask(code); onDeleted(code); addToast({ type: 'success', message: `${code} deleted` }) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) } }}>Delete</Button></>}>
           <p className="text-body-md text-ink">The task, its comments and files will be removed from the board.</p>
@@ -565,7 +591,13 @@ function linkify(text: string): React.ReactNode[] {
   return parts.map((p, i) => (/^https?:\/\//.test(p) ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="text-primary-ink underline">{p}</a> : p))
 }
 
-function Comment({ comment, files, members, mine, canDelete, onChanged }: { comment: TaskDetail['comments'][number]; files: TaskDetail['attachments']; members: { id: string; name: string }[]; mine: boolean; canDelete: boolean; onChanged: () => void }) {
+function Comment({ comment, files, members, mine, canDelete, onChanged, onAskDelete, canDeleteFile, onDeleteFile }: {
+  comment: TaskDetail['comments'][number]; files: TaskDetail['attachments']; members: { id: string; name: string }[]; mine: boolean; canDelete: boolean; onChanged: () => void
+  /** Ask before the comment is deleted (it is told how many files it has). */
+  onAskDelete: (files: number) => void
+  canDeleteFile: (a: TaskDetail['attachments'][number]) => boolean
+  onDeleteFile: (a: TaskDetail['attachments'][number]) => void
+}) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(comment.body)
   const { addToast } = useToast()
@@ -578,7 +610,7 @@ function Comment({ comment, files, members, mine, canDelete, onChanged }: { comm
           <span className="text-body-sm text-ink-faint" title={fmtDateTime(comment.createdAt)}>{fmtAgo(comment.createdAt)}{comment.editedAt ? ' · edited' : ''}</span>
           <span className="ml-auto flex gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {mine && !editing && <button type="button" onClick={() => setEditing(true)} className="text-body-sm text-ink-muted hover:text-ink">Edit</button>}
-            {canDelete && !editing && <button type="button" onClick={() => projectsApi.deleteComment(comment.id).then(onChanged).catch((e) => addToast({ type: 'error', message: errMsg(e) }))} className="text-body-sm text-ink-muted hover:text-danger-ink">Delete</button>}
+            {canDelete && !editing && <button type="button" onClick={() => onAskDelete(files.length)} className="text-body-sm text-ink-muted hover:text-danger-ink">Delete</button>}
           </span>
         </div>
         {editing ? (
@@ -590,7 +622,7 @@ function Comment({ comment, files, members, mine, canDelete, onChanged }: { comm
             </div>
           </div>
         ) : comment.body ? <p className="mt-0.5 whitespace-pre-wrap break-words text-body-md leading-relaxed text-ink">{highlightMentions(comment.body, comment.mentions, members)}</p> : null}
-        {!editing && <CommentFileList files={files} />}
+        {!editing && <CommentFileList files={files} canDelete={canDeleteFile} onDelete={onDeleteFile} />}
       </div>
     </li>
   )

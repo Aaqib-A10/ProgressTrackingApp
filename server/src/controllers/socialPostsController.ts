@@ -611,7 +611,9 @@ export async function assetFile(req: AuthedRequest, res: Response): Promise<void
   if (type && /^video\//.test(type)) {
     res.setHeader('Content-Type', type)
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Cache-Control', 'private, no-cache')
+    // Asked for with its size in the address (&v=): the browser keeps it a week, so a second look is at once (a cut
+    // changes the size, and with it the address).
+    res.setHeader('Cache-Control', req.query.v === String(asset.size) ? 'private, max-age=604800' : 'private, no-cache')
     res.setHeader('Content-Disposition', 'inline')
     await new Promise<void>((done) => res.sendFile(storedPath(asset.storedName!), (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
     return

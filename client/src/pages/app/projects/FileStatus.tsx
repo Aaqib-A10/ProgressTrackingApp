@@ -261,24 +261,51 @@ function WhenFilter({ range, start, end, onRange, pill }: { range: string | null
   const [from, setFrom] = useState(start ?? isoDay(new Date(Date.now() - 29 * 86400000)))
   const [to, setTo] = useState(end ?? today)
   const label = whenLabel(range, start, end)
+  const custom = range === 'custom' && !!label
+  // How many days the two dates take in; 0 while they cannot be shown.
+  const days = from && to && from <= to ? Math.round((Date.parse(`${to}T12:00:00`) - Date.parse(`${from}T12:00:00`)) / 86400000) + 1 : 0
+  const wrong = !!from && !!to && from > to
   useEffect(() => { if (start && end) { setFrom(start); setTo(end) } }, [start, end])
   const pick = (r: string | null) => { setAnchor(null); onRange(r) }
+  // Opening shows the dates in use, not ones typed earlier and left.
+  const toggle = (el: HTMLElement) => { if (!anchor && start && end) { setFrom(start); setTo(end) } setAnchor(anchor ? null : el) }
+  const row = (key: string | null, text: string, on: boolean) => (
+    <MenuButton key={key ?? 'any'} onClick={() => pick(key)} active={on}>
+      <span className="flex-1">{text}</span>{on && <Check size={14} className="shrink-0 text-primary-ink" />}
+    </MenuButton>
+  )
+  // The calendar icon: quieter, and light on a dark field (the page's own rule for dark turns it dark again).
+  const dateCls = cn(fieldCls, 'min-w-0 flex-1 aria-[invalid=true]:border-danger [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-60 dark:[&::-webkit-calendar-picker-indicator]:invert-0')
   return (
     <>
-      <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} aria-haspopup="menu" aria-expanded={!!anchor} className={pill(!!label)} title="Show what was added or changed in a period">
+      <button type="button" onClick={(e) => toggle(e.currentTarget)} aria-haspopup="menu" aria-expanded={!!anchor} className={pill(!!label)} title="Show what was added or changed in a period">
         <CalendarDays size={13} />{label ?? 'Any time'}<ChevronDown size={13} />
       </button>
       {anchor && (
-        <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={236}>
-          <MenuButton onClick={() => pick(null)} active={!label}>Any time</MenuButton>
-          {WHEN.map((w) => <MenuButton key={w.key} onClick={() => pick(w.key)} active={range === w.key}>{w.label}</MenuButton>)}
-          <form onSubmit={(e) => { e.preventDefault(); if (from && to && from <= to) { setAnchor(null); onRange('custom', from, to) } }} className="mt-1 space-y-1.5 border-t border-line px-3 pb-2 pt-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Custom</p>
-            <div className="flex items-center gap-1.5">
-              <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From" className={cn(fieldCls, 'h-8 px-2 text-[12.5px]')} />
-              <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" className={cn(fieldCls, 'h-8 px-2 text-[12.5px]')} />
+        <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={264}>
+          {row(null, 'Any time', !label)}
+          {WHEN.map((w) => row(w.key, w.label, range === w.key))}
+          <div className="my-1 border-t border-line" />
+          <form onSubmit={(e) => { e.preventDefault(); if (days) { setAnchor(null); onRange('custom', from, to) } }} className="px-3 pb-2">
+            <p className={cn('flex items-center justify-between py-1.5 text-[11px] font-semibold uppercase tracking-wide', custom ? 'text-ink' : 'text-ink-faint')}>
+              Custom range{custom && <Check size={14} className="shrink-0 text-primary-ink" />}
+            </p>
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2">
+                <span className="w-10 shrink-0 text-body-sm text-ink-muted">From</span>
+                <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-invalid={wrong} className={dateCls} />
+              </label>
+              <label className="flex items-center gap-2">
+                <span className="w-10 shrink-0 text-body-sm text-ink-muted">To</span>
+                <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-invalid={wrong} className={dateCls} />
+              </label>
             </div>
-            <Button type="submit" size="sm" className="w-full" disabled={!from || !to || from > to}>Show these days</Button>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <p aria-live="polite" className={cn('min-w-0 truncate text-body-sm tabular-nums', wrong ? 'text-danger-ink' : 'text-ink-muted')}>
+                {wrong ? 'From is after To' : days ? `${days} ${days === 1 ? 'day' : 'days'}` : 'Pick both dates'}
+              </p>
+              <Button type="submit" size="sm" className="px-3.5" disabled={!days}>Apply</Button>
+            </div>
           </form>
         </FloatingMenu>
       )}

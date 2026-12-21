@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { SmartVideo } from './SmartVideo'
 
 export interface MediaItem {
   /** File address without ?inline (that one downloads). */
@@ -47,7 +48,7 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
           <X size={20} />
         </button>
       </div>
-      <div className={cn('flex min-h-0 flex-1 p-4', zoom ? 'overflow-auto' : 'items-center justify-center overflow-hidden')} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className={cn('relative flex min-h-0 flex-1 p-4', zoom ? 'overflow-auto' : 'items-center justify-center overflow-hidden')} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
         {item.kind === 'image' ? (
           <img
             src={`${item.href}?inline=1`}
@@ -56,7 +57,7 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
             className={cn('select-none rounded', zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain')}
           />
         ) : (
-          <video src={`${item.href}?inline=1`} controls autoPlay className="max-h-full max-w-full rounded bg-black" />
+          <SmartVideo src={`${item.href}?inline=1`} autoPlay label={item.name} className="max-h-full max-w-full rounded bg-black" />
         )}
       </div>
     </div>,

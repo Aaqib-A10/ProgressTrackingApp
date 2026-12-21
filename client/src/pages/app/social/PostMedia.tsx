@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, BookmarkPlus, Crop, Download, Ext
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { MediaViewer, type MediaItem } from '../../../components/ui/MediaViewer'
+import { SmartVideo } from '../../../components/ui/SmartVideo'
 import { useToast } from '../../../components/ui/Toast'
 import { fieldCls, fmtBytes } from '../../../components/projects/pmUi'
 import { errMsg } from '../../../lib/projectsApi'
@@ -385,8 +386,8 @@ function VideoPreview({ asset, poster, large, edge, title, onOpen }: { asset: Po
   }
   if (large) {
     return (
-      <div className={cn('aspect-video w-full overflow-hidden rounded-md border bg-slate-950', edge)} title={title}>
-        <video src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} poster={poster} controls playsInline preload="metadata" onError={() => setFailed(true)} className="h-full w-full object-contain" aria-label={asset.name} />
+      <div className={cn('relative aspect-video w-full overflow-hidden rounded-md border bg-slate-950', edge)} title={title}>
+        <SmartVideo src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} poster={poster} preload="metadata" onError={() => setFailed(true)} className="h-full w-full object-contain" label={asset.name} />
       </div>
     )
   }
@@ -525,7 +526,7 @@ function VideoTool({ post, asset, onClose, onChanged }: { post: PostDetail; asse
       <div className="space-y-2">
         {failed
           ? <p className="rounded-btn border border-line bg-slate-50 px-3 py-8 text-center text-body-md text-ink-muted">This browser cannot play the file (a .mov often plays only in Safari). It still goes out as it is; upload a picture as its cover.</p>
-          : <video ref={video} src={`${assetHref(asset.id)}?inline=1`} crossOrigin="use-credentials" controls playsInline preload="metadata" onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" />}
+          : <video ref={video} src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} crossOrigin="use-credentials" controls playsInline preload="metadata" onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" />}
         <p className="text-[11.5px] tabular-nums text-ink-muted">{sizeOf(asset)}</p>
         <p className="text-body-sm text-ink-muted">Stop the video where it looks best, then use that frame as the cover.</p>
       </div>

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Download, ExternalLink, FileText, Film, Play, X } from 'lucide-react'
+import { Download, ExternalLink, FileText, Film, Play, Trash2, X } from 'lucide-react'
 import { MentionBox, type Member } from '../../../components/MentionBox'
 import { MediaViewer, type MediaItem } from '../../../components/ui/MediaViewer'
 import { useToast } from '../../../components/ui/Toast'
@@ -13,7 +13,8 @@ import { useNoStrayDrop } from '../social/socialUi'
  * Files in the comments of a project task. A screenshot pasted into the comment box, files dropped on it or
  * picked with "Attach" go up to the task at once and are sent with the comment; under the comment a picture
  * or a video is a small look that opens here, a PDF opens in a new tab, and every file can be downloaded.
- * They are files of the task too, so they are also listed under Attachments.
+ * They are files of the task too, so they are also listed under Attachments. Whoever added a file (or a project
+ * admin) can delete it from the comment; the task window asks first.
  */
 
 const MAX_FILES = 10
@@ -88,19 +89,21 @@ export function TaskCommentBox({ code, members, canAttach, onPosted }: { code: s
   )
 }
 
-/** The files a comment went out with. */
-export function CommentFileList({ files }: { files: TaskAttachment[] }) {
+/** The files a comment went out with. `onDelete` is given for the ones this person may delete (it asks first). */
+export function CommentFileList({ files, canDelete, onDelete }: { files: TaskAttachment[]; canDelete?: (f: TaskAttachment) => boolean; onDelete?: (f: TaskAttachment) => void }) {
   if (!files.length) return null
-  return <div className="mt-1.5 flex flex-wrap gap-1.5">{files.map((f) => <FileTile key={f.id} file={f} />)}</div>
+  return <div className="mt-1.5 flex flex-wrap gap-1.5">{files.map((f) => <FileTile key={f.id} file={f} onDelete={onDelete && canDelete?.(f) ? () => onDelete(f) : undefined} />)}</div>
 }
 
 /** A picture or a video is a small look that opens in the viewer; anything else a line with its name. */
-function FileTile({ file, onRemove }: { file: TaskAttachment; onRemove?: () => void }) {
+function FileTile({ file, onRemove, onDelete }: { file: TaskAttachment; onRemove?: () => void; onDelete?: () => void }) {
   const kind = showsAs({ name: file.originalName, mimeType: file.mimeType })
   const href = taskFileHref(file)
   const [failed, setFailed] = useState(false)
   const [view, setView] = useState<MediaItem | null>(null)
-  const corner = 'absolute right-0.5 top-0.5 rounded bg-card/95 p-0.5 text-ink-muted shadow-xs ring-1 ring-line hover:text-ink'
+  const corner = 'absolute top-0.5 rounded bg-card/95 p-0.5 text-ink-muted shadow-xs ring-1 ring-line'
+  // Shown when the pointer is over the file; always on a touch screen, where nothing hovers.
+  const onHover = 'opacity-0 focus-visible:opacity-100 group-hover/file:opacity-100 [@media(hover:none)]:opacity-100'
   if ((kind === 'image' || kind === 'video') && !failed) {
     return (
       <span className="group/file relative block h-20 w-20 shrink-0">
@@ -110,20 +113,22 @@ function FileTile({ file, onRemove }: { file: TaskAttachment; onRemove?: () => v
             : <span className="relative block h-full w-full bg-slate-950"><video src={`${href}?inline=1#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} onError={() => setFailed(true)} className="pointer-events-none h-full w-full object-cover" /><span className="absolute inset-0 flex items-center justify-center"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-card/90 text-ink"><Play size={11} className="translate-x-px" /></span></span></span>}
         </button>
         {onRemove
-          ? <button type="button" aria-label={`Take ${file.originalName} off`} title="Take it off" onClick={onRemove} className={corner}><X size={11} /></button>
-          : <a href={href} aria-label={`Download ${file.originalName}`} title="Download" className={cn(corner, 'opacity-0 focus-visible:opacity-100 group-hover/file:opacity-100')}><Download size={11} /></a>}
+          ? <button type="button" aria-label={`Take ${file.originalName} off`} title="Take it off" onClick={onRemove} className={cn(corner, 'right-0.5 hover:text-ink')}><X size={11} /></button>
+          : <a href={href} aria-label={`Download ${file.originalName}`} title="Download" className={cn(corner, onHover, 'right-0.5 hover:text-ink')}><Download size={11} /></a>}
+        {onDelete && <button type="button" aria-label={`Delete ${file.originalName}`} title="Delete" onClick={onDelete} className={cn(corner, onHover, 'left-0.5 hover:text-danger-ink')}><Trash2 size={11} /></button>}
         {view && <MediaViewer item={view} onClose={() => setView(null)} />}
       </span>
     )
   }
   return (
-    <span className="inline-flex h-16 max-w-[240px] items-center gap-2 rounded-md border border-line bg-slate-50 px-2.5 text-[12px]">
+    <span className="inline-flex h-16 max-w-[280px] items-center gap-2 rounded-md border border-line bg-slate-50 px-2.5 text-[12px]">
       {kind === 'video' ? <Film size={16} className="shrink-0 text-ink-muted" /> : <FileText size={16} className="shrink-0 text-ink-muted" />}
       <span className="min-w-0">
         <span className="block truncate font-medium text-ink" title={file.originalName}>{file.originalName}</span>
         <span className="flex items-center gap-2 text-[11px] text-ink-muted">{fmtBytes(file.size)}
           {kind === 'pdf' && <a href={`${href}?inline=1`} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 text-primary-ink hover:underline"><ExternalLink size={10} /> Open</a>}
           {!onRemove && <a href={href} className="inline-flex items-center gap-0.5 text-primary-ink hover:underline"><Download size={10} /> Download</a>}
+          {onDelete && <button type="button" onClick={onDelete} aria-label={`Delete ${file.originalName}`} className="inline-flex items-center gap-0.5 text-ink-muted hover:text-danger-ink"><Trash2 size={10} /> Delete</button>}
         </span>
       </span>
       {onRemove && <button type="button" aria-label={`Take ${file.originalName} off`} title="Take it off" onClick={onRemove} className="shrink-0 rounded p-0.5 text-ink-muted hover:bg-slate-200 hover:text-ink"><X size={12} /></button>}

@@ -10,6 +10,7 @@ import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type PmFileItem, 
 import { cn } from '../../../lib/cn'
 import { Act, Actions, DetailsDialog, LinkDialog, MoreMenu, NameDialog, PreviewDialog, TypeIcon, Who } from './FilesView'
 import { VersionsDialog, apiUrl } from './FileSharing'
+import { saveFile } from '../../../lib/fastDownload'
 import { StatusPicker } from './FileStatus'
 
 /**
@@ -80,7 +81,7 @@ function SharedRow({ it, highlight, onOpenFolder, onForget }: { it: SharedItem; 
   const ref = useRef<HTMLTableRowElement>(null)
   useEffect(() => { if (highlight) ref.current?.scrollIntoView({ block: 'center' }) }, [highlight])
   const f = it.file
-  const openIt = () => (it.kind === 'FOLDER' ? onOpenFolder() : it.kind === 'DOC' && f ? navigate(`/app/projects/${it.project.key}/docs/${f.id}`) : it.kind === 'LINK' ? window.open(f!.url!, '_blank', 'noopener,noreferrer') : f?.previewUrl ? setPreview(true) : f?.downloadUrl && window.open(apiUrl(f.downloadUrl), '_self'))
+  const openIt = () => (it.kind === 'FOLDER' ? onOpenFolder() : it.kind === 'DOC' && f ? navigate(`/app/projects/${it.project.key}/docs/${f.id}`) : it.kind === 'LINK' ? window.open(f!.url!, '_blank', 'noopener,noreferrer') : f?.previewUrl ? setPreview(true) : f?.downloadUrl && void saveFile(apiUrl(f.downloadUrl), it.name))
   return (
     <tr ref={ref} className={cn('group hover:bg-slate-50', highlight && 'bg-primary/[0.05]')}>
       <td className="px-4 py-2.5">
@@ -190,7 +191,7 @@ function SharedFolder({ shareId, item, onBack }: { shareId: string; item: Shared
               {data.files.map((f) => (
                 <tr key={f.id} className="group hover:bg-slate-50">
                   <td className="px-4 py-2.5">
-                    <button type="button" onClick={() => (f.kind === 'DOC' ? navigate(`/app/projects/${data.project.key}/docs/${f.id}`) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : window.open(apiUrl(f.downloadUrl!), '_self'))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
+                    <button type="button" onClick={() => (f.kind === 'DOC' ? navigate(`/app/projects/${data.project.key}/docs/${f.id}`) : f.kind === 'LINK' ? window.open(f.url!, '_blank', 'noopener,noreferrer') : f.previewUrl ? setPreview(f) : void saveFile(apiUrl(f.downloadUrl!), f.name))} className="flex min-w-0 max-w-full items-center gap-2.5 text-left">
                       <span className="shrink-0"><TypeIcon item={f} /></span>
                       <span className="min-w-0 font-medium text-ink line-clamp-2 break-words" title={f.name}>{f.name}</span>
                       {f.version > 1 && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[11px] font-semibold tabular-nums text-ink-muted">v{f.version}</span>}

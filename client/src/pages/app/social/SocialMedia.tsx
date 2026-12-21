@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/Button'
 import { Card } from '../../../components/ui/Card'
 import { EmptyState } from '../../../components/ui/EmptyState'
 import { MediaViewer, type MediaItem as Viewed } from '../../../components/ui/MediaViewer'
+import { saveFile } from '../../../lib/fastDownload'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { fieldCls, fmtAgo, fmtBytes } from '../../../components/projects/pmUi'
@@ -78,7 +79,8 @@ export default function SocialMedia() {
   }
   const look = (m: MediaItem) => {
     if (m.kind === 'image' || m.kind === 'video') setView({ href: mediaHref(m.id), name: m.name, kind: m.kind, size: fmtBytes(m.size) })
-    else window.open(/\.pdf$/i.test(m.name) ? `${mediaHref(m.id)}?inline=1` : mediaHref(m.id), '_blank', 'noopener')
+    else if (/\.pdf$/i.test(m.name)) window.open(`${mediaHref(m.id)}?inline=1`, '_blank', 'noopener')
+    else void saveFile(mediaHref(m.id), m.name)
   }
 
   return (
