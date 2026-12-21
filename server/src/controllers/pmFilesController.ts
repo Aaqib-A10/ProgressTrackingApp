@@ -11,6 +11,8 @@ import { HttpError, loadProjectCtx, type PmViewer, type ProjectCtx } from '../li
 import { piecesComplete, takePiece } from '../lib/pieces'
 import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
+import { DateTime } from 'luxon'
+import { companyTz, periodRange } from '../lib/time'
 import { applyStatus, recordFileEvent } from '../lib/pm/docs'
 import { closePageTasks, givePageTask, hidePageTasks, renamePageTasks, reopenPageTasks, restorePageTasks, type PageRole, type PageTask } from '../lib/pm/pageTasks'
 import { captureError } from '../lib/health/errors'
@@ -33,6 +35,21 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000
 const TASKS_FOLDER = 'tasks' // the read-only folder that shows the files attached to tasks
+
+const RANGES = ['today', 'week', 'month', 'rolling3m', 'custom'] as const
+const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/
+/** ?range=today|week|month|rolling3m|custom(&start&end): the days, on the company's calendar, and the moments they span. */
+function rangeOfQuery(query: Record<string, unknown>): { startDate: string; endDate: string; from: Date; to: Date } | null {
+  const range = String(query.range ?? '') as (typeof RANGES)[number]
+  if (!RANGES.includes(range)) return null
+  const start = String(query.start ?? ''), end = String(query.end ?? '')
+  if (range === 'custom' && !(DAY_TEXT.test(start) && DAY_TEXT.test(end) && start <= end)) return null
+  const zone = companyTz()
+  const r = periodRange(range, { zone, start, end })
+  const from = DateTime.fromISO(r.startDate, { zone }).startOf('day'), to = DateTime.fromISO(r.endDate, { zone }).endOf('day')
+  if (!from.isValid || !to.isValid) return null
+  return { startDate: r.startDate, endDate: r.endDate, from: from.toJSDate(), to: to.toJSDate() }
+}
 
 type Person = { id: string; name: string }
 const PERSON = { select: { id: true, name: true } } as const
@@ -265,7 +282,7 @@ async function reviewerFor(a: Access, file: FileRow, userId: string): Promise<{ 
  * `reviewerId`: with "In review", the person it is sent to for approval (only they are told, and they
  * may approve it or ask for changes); without one it goes to the project admins, as before.
  */
-export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null, reviewerId?: string | null): Promise<PageTask | null> {
+export async function setFileStatus(a: Access, file: FileRow, status: string | null, note?: string | null, reviewerId?: string | null, liveUrl?: string | null): Promise<PageTask | null> {
   // "Approve changes": an approved document whose text changed is approved again as it stands now.
   const again = status === 'APPROVED' && file.status === 'APPROVED' && file.kind === 'DOC' && !!file.doc && file.doc.approvedRevision !== file.doc.revision
   // Sending it to someone else while it already waits for approval.
@@ -279,8 +296,13 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
       ? (status === 'LIVE' ? 'Only a project admin, or the person an approved file was handed to, can put it live' : 'Only a project admin, or the person it was sent to for approval, can approve it')
       : NEEDS_ADMIN.has(file.status ?? '') ? 'This file is approved: only a project admin can change its status' : 'You cannot change the status of this file')
   }
+  // Put live: where it can be seen is asked for (given now, kept from before, or a document's page address).
+  const pageAddress = webUrl.safeParse(file.doc?.pageUrl ?? '').success && /^https?:\/\/[^/\s]+\.[^\s]+$/i.test(file.doc!.pageUrl!) ? file.doc!.pageUrl : null
+  const live = status === 'LIVE' ? (liveUrl?.trim() || file.liveUrl || pageAddress) : null
+  if (status === 'LIVE' && !live) throw new HttpError(422, 'Add the live link: the address where it can be seen now')
   const reviewer = status === 'IN_REVIEW' && reviewerId ? await reviewerFor(a, file, reviewerId) : null
   await applyStatus(file, status, a.me.id, note, reviewer)
+  if (live) await saveLiveUrl(file, live)
   // The tasks that go with it. Sent to a person for approval: a task for them (the open one moves when it is sent
   // to someone else), done once it is approved or sent back, off the board if it leaves review another way. The
   // holder's task is done when it goes live, and leaves the board when it is archived.
@@ -328,9 +350,21 @@ export async function setFileStatus(a: Access, file: FileRow, status: string | n
   } else if (status === 'CHANGES') {
     await pmNotify({ userIds: authors, actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} asked for changes to "${trunc(file.name, 60)}"`, body, link })
   } else {
-    await pmNotify({ userIds: [...authors, file.approvedById], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} put "${trunc(file.name, 60)}" live`, body, link })
+    await pmNotify({ userIds: [...authors, file.approvedById], actorId: a.me.id, type: 'FILE_REVIEWED', title: `${who} put "${trunc(file.name, 60)}" live`, body: live ? `Live at ${live}. ${body}` : body, link })
   }
   return task
+}
+
+/** Keep where a file can be seen live; a document with no page address yet takes it as its page address too. */
+async function saveLiveUrl(file: FileRow, url: string): Promise<void> {
+  if (url !== file.liveUrl) await prisma.pmFile.update({ where: { id: file.id }, data: { liveUrl: url } })
+  if (file.kind === 'DOC' && file.doc && !file.doc.pageUrl) await prisma.pmDoc.update({ where: { fileId: file.id }, data: { pageUrl: url } })
+}
+
+/** Who may change the live link afterwards: whoever may put it live, or who did. */
+function mayChangeLiveUrl(a: Access, f: FileRow): boolean {
+  if (f.deletedAt || !active(a) || f.status !== 'LIVE') return false
+  return mayApprove(a, f) || f.assigneeId === a.me.id || f.statusById === a.me.id
 }
 
 // ---------- Output ----------
@@ -368,6 +402,7 @@ export function fileOut(f: FileRow, a: Access, n?: Counts) {
     shares: n?.shares.get(f.id) ?? 0, links: n?.links.get(f.id) ?? 0,
     status: f.status, statusBy: f.statusBy ?? null, statusAt: f.statusAt?.toISOString() ?? null,
     approvedBy: f.approvedBy ?? null, approvedAt: f.approvedAt?.toISOString() ?? null,
+    liveUrl: f.liveUrl ?? null, canSetLiveUrl: mayChangeLiveUrl(a, f),
     category: f.category ?? null, canApprove: (edit && mayApprove(a, f)) || isReviewer(a, f),
     // Who it waits on for approval (picked by whoever sent it); null = the project admins.
     reviewer: f.status === 'IN_REVIEW' ? f.reviewer ?? null : null,
@@ -439,6 +474,7 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
   const statusParam = String(req.query.status ?? '')
   const status = statusParam === 'NONE' ? null : (FILE_STATUSES as readonly string[]).includes(statusParam) ? statusParam : undefined
   const categoryParam = String(req.query.category ?? '')
+  const when = rangeOfQuery(req.query)
   const [trash, categories] = await Promise.all([trashRoots(a), categoriesOf(a)])
   const categoryId = categoryParam === 'NONE' ? null : categories.some((c) => c.id === categoryParam) ? categoryParam : undefined
   const base = {
@@ -446,7 +482,7 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
     perms: { canAdd: canAdd(ctx), canManage: ctx.canManage, linksOn: a.linksOn, canApprove: active(a) && ctx.canManage },
     trashCount: trash.size,
     categories,
-    filter: { status: status === undefined ? null : status ?? 'NONE', category: categoryId === undefined ? null : categoryId ?? 'NONE' },
+    filter: { status: status === undefined ? null : status ?? 'NONE', category: categoryId === undefined ? null : categoryId ?? 'NONE', range: when ? { startDate: when.startDate, endDate: when.endDate } : null },
   }
   const openable = (id: string) => !a.hidden.has(id)
 
@@ -468,7 +504,9 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
 
   const hiddenIds = [...a.hidden]
   // A search, or a filter by status or category: across every folder this member may open.
-  if (q || status !== undefined || categoryId !== undefined) {
+  if (q || status !== undefined || categoryId !== undefined || when) {
+    // In a period: what was added, changed, given a status or written in then.
+    const inPeriod = when ? { gte: when.from, lte: when.to } : null
     const words = q.split(/\s+/).filter(Boolean).slice(0, 6)
     const [files, folders] = await Promise.all([
       prisma.pmFile.findMany({
@@ -478,11 +516,14 @@ export async function listFiles(req: AuthedRequest, res: Response): Promise<void
           ...(categoryId !== undefined ? { categoryId } : {}),
           // (written with OR: "not in" would also drop the files at the top, whose folder is empty)
           ...(hiddenIds.length ? { OR: [{ folderId: null }, { folderId: { notIn: hiddenIds } }] } : {}),
-          AND: words.map((w) => ({ OR: [{ name: textMatch(w) }, { description: textMatch(w) }, { tags: { has: w.toLowerCase() } }, { textContent: textMatch(w) }] })),
+          AND: [
+            ...words.map((w) => ({ OR: [{ name: textMatch(w) }, { description: textMatch(w) }, { tags: { has: w.toLowerCase() } }, { textContent: textMatch(w) }] })),
+            ...(inPeriod ? [{ OR: [{ createdAt: inPeriod }, { updatedAt: inPeriod }, { statusAt: inPeriod }, { doc: { updatedAt: inPeriod } }] }] : []),
+          ],
         },
-        orderBy: { updatedAt: 'desc' }, take: 200, include: FILE_INCLUDE,
+        orderBy: { updatedAt: 'desc' }, take: when ? 500 : 200, include: FILE_INCLUDE,
       }),
-      words.length && status === undefined && categoryId === undefined
+      words.length && status === undefined && categoryId === undefined && !when
         ? prisma.pmFolder.findMany({ where: { projectId: pid, deletedAt: null, id: { notIn: hiddenIds }, AND: words.map((w) => ({ name: textMatch(w) })) }, orderBy: { name: 'asc' }, take: 50, include: { createdBy: PERSON } })
         : Promise.resolve([]),
     ])
@@ -869,6 +910,7 @@ const fileUpdateSchema = z.object({
   folderId: z.string().nullable().optional(),
   url: webUrl.optional(),
   status: z.enum(FILE_STATUSES).nullable().optional(),
+  liveUrl: webUrl.optional(),
   categoryId: z.string().nullable().optional(),
 })
 
@@ -878,7 +920,7 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
   const body = parse(fileUpdateSchema, req.body)
   // A document's writers (not only whoever made it) can set its status and its section; the rest is for its owner or an admin.
   const writerOnly = !mayEditFile(a, file) && file.kind === 'DOC' && mayWriteDoc(a, file)
-  if (!mayEditFile(a, file) && !(writerOnly && Object.keys(body).every((k) => k === 'status' || k === 'categoryId'))) {
+  if (!mayEditFile(a, file) && !(writerOnly && Object.keys(body).every((k) => k === 'status' || k === 'categoryId' || k === 'liveUrl'))) {
     throw new HttpError(403, 'Only the person who added this or a project admin can change it')
   }
   let folderId = file.folderId
@@ -918,22 +960,38 @@ export async function updateFile(req: AuthedRequest, res: Response): Promise<voi
   // Moved out of one: they come back.
   else if (f.folderId !== file.folderId && innermostLock(a.tree, file.folderId)) await afterwards('file moved', () => reopenPageTasks([file.id]))
   if (statusChange) {
-    await setFileStatus(a, f, body.status ?? null)
+    await setFileStatus(a, f, body.status ?? null, null, null, body.liveUrl)
     f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
   }
   res.json({ file: fileOut(f, a) })
 }
 
-const statusSchema = z.object({ status: z.enum(FILE_STATUSES).nullable(), note: z.string().trim().max(2000).optional(), reviewerId: z.string().min(1).max(64).nullable().optional() })
+const statusSchema = z.object({ status: z.enum(FILE_STATUSES).nullable(), note: z.string().trim().max(2000).optional(), reviewerId: z.string().min(1).max(64).nullable().optional(), liveUrl: webUrl.optional() })
 
 /** POST /api/projects/files/:id/status {status, note?, reviewerId?} — send for approval (to the person picked), approve, ask for changes, put live: with a word for the people told. */
 export async function changeStatus(req: AuthedRequest, res: Response): Promise<void> {
   const { file, a } = await fileAccess(req)
   if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
   const body = parse(statusSchema, req.body)
-  const task = await setFileStatus(a, file, body.status, body.note, body.status === 'IN_REVIEW' ? body.reviewerId : null)
+  const task = await setFileStatus(a, file, body.status, body.note, body.status === 'IN_REVIEW' ? body.reviewerId : null, body.liveUrl)
   const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
   res.json({ file: fileOut(f, a), task: taskOut(task), taskLocked: noTaskLocked(a, file, body.status === 'IN_REVIEW' && !!body.reviewerId, task) })
+}
+
+const liveUrlSchema = z.object({ liveUrl: webUrl.nullable() })
+
+/** POST /api/projects/files/:id/live-url {liveUrl|null} — change (or take off) where a live file can be seen. */
+export async function setLiveUrl(req: AuthedRequest, res: Response): Promise<void> {
+  const { file, a } = await fileAccess(req)
+  if (file.deletedAt) throw new HttpError(409, 'That file is in the Trash')
+  if (!mayChangeLiveUrl(a, file)) throw new HttpError(403, 'Only a project admin, or whoever put it live, can change its live link')
+  const body = parse(liveUrlSchema, req.body)
+  if (!body.liveUrl) throw new HttpError(422, 'A live file keeps its live link: change it, or change the status first')
+  if (body.liveUrl) await saveLiveUrl(file, body.liveUrl)
+  else await prisma.pmFile.update({ where: { id: file.id }, data: { liveUrl: null } })
+  await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { before: { summary: file.liveUrl ?? 'no live link' }, after: { summary: body.liveUrl ? `Live link of "${file.name}" in ${a.project.key} Files: ${body.liveUrl}` : `Took off the live link of "${file.name}"` } })
+  const f = await prisma.pmFile.findUniqueOrThrow({ where: { id: file.id }, include: FILE_INCLUDE })
+  res.json({ file: fileOut(f, a) })
 }
 
 const assignSchema = z.object({ userId: z.string().nullable(), note: z.string().trim().max(2000).optional() })

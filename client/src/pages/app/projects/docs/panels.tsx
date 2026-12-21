@@ -8,7 +8,7 @@ import { PersonAvatar, fieldCls, fmtAgo, fmtDateTime } from '../../../../compone
 import { errMsg, projectsApi, type FileCategory, type FileEvent, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { docImageUrl, docsApi, type DiffLine, type DocComment, type DocDiff, type DocJson, type DocRevision, type DocState } from '../../../../lib/pmDocsApi'
 import { cn } from '../../../../lib/cn'
-import { ApprovedBy, statusOf } from '../FileStatus'
+import { ApprovedBy, LiveLink, statusOf } from '../FileStatus'
 import { docExtensions } from './editorKit'
 import { HandOver, StatusMenu } from './workflow'
 
@@ -334,6 +334,7 @@ export function DetailsPanel({ file, doc, categories, members, version, onFile, 
     <div className="h-full space-y-4 overflow-y-auto p-4">
       <div className="grid grid-cols-[92px_1fr] items-center gap-x-3 gap-y-2.5 text-body-md">
         <span className="text-ink-muted">Status</span><span><StatusMenu file={file} members={members} onChanged={onFile} /></span>
+        {file.status === 'LIVE' && (file.liveUrl || file.canSetLiveUrl) && <><span className="text-ink-muted">Live at</span><LiveLink file={file} onChanged={onFile} className="mt-0" /></>}
         {file.status === 'IN_REVIEW' && file.reviewer && <><span className="text-ink-muted">Sent to</span><span className="flex items-center gap-1.5 text-ink"><PersonAvatar person={file.reviewer} size={20} /><span className="truncate">{file.reviewer.name}</span><span className="text-ink-faint">to approve</span></span></>}
         <span className="text-ink-muted">Handed to</span><span><HandOver file={file} members={members} onChanged={onFile} /></span>
         {file.approvedBy && <><span className="text-ink-muted">Approved</span><span className="flex items-center gap-1.5 text-ink"><CheckCircle2 size={14} className="text-green-ink" /><ApprovedBy file={file} /></span></>}

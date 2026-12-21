@@ -395,8 +395,24 @@ describe('status, approval and categories', () => {
     expect(ok).toMatchObject({ status: 'APPROVED', approvedBy: { id: w.itadLead.id }, canApprove: true })
     expect(ok.approvedAt).toBeTruthy()
     await patch(w.itadMember, doc, { status: 'DRAFT' }).expect(403) // an approved file stays as the admin left it
-    const live = (await patch(w.superAdmin, doc, { status: 'LIVE' }).expect(200)).body.file
+    await patch(w.superAdmin, doc, { status: 'LIVE' }).expect(422) // live asks for where it can be seen
+    const live = (await patch(w.superAdmin, doc, { status: 'LIVE', liveUrl: 'https://example.com/brochure' }).expect(200)).body.file
     expect(live.approvedBy.id).toBe(w.itadLead.id) // live keeps who approved it
+    expect(live).toMatchObject({ liveUrl: 'https://example.com/brochure', canSetLiveUrl: true })
+    // The live link is changed by whoever may put it live, and a live file keeps one.
+    const liveUrl = `/api/projects/files/${doc.split('/').pop()}/live-url`
+    await request(app).post(liveUrl).set(...auth(w.itadMember)).send({ liveUrl: 'https://example.com/x' }).expect(403)
+    await request(app).post(liveUrl).set(...auth(w.itadLead)).send({ liveUrl: null }).expect(422)
+    expect((await request(app).post(liveUrl).set(...auth(w.itadLead)).send({ liveUrl: 'https://example.com/brochure-2' }).expect(200)).body.file.liveUrl).toBe('https://example.com/brochure-2')
+    // Filter by when: today has it, a month long ago does not; a wrong custom range is no filter.
+    const name = live.name as string
+    const today = (await request(app).get(`/api/projects/${K}/files?range=today`).set(...auth(w.itadMember)).expect(200)).body
+    expect(today.filtered).toBe(true)
+    expect(today.filter.range.startDate).toBe(today.filter.range.endDate)
+    expect(today.files.map((f: { name: string }) => f.name)).toContain(name)
+    const old = (await request(app).get(`/api/projects/${K}/files?range=custom&start=2020-01-01&end=2020-01-31`).set(...auth(w.itadMember)).expect(200)).body
+    expect(old.files.map((f: { name: string }) => f.name)).not.toContain(name)
+    expect((await request(app).get(`/api/projects/${K}/files?range=custom&start=2020-02-01&end=2020-01-01`).set(...auth(w.itadMember)).expect(200)).body.filter.range).toBeNull()
     const back = (await patch(w.itadLead, doc, { status: 'CHANGES' }).expect(200)).body.file
     expect(back).toMatchObject({ status: 'CHANGES', approvedBy: null, approvedAt: null })
     const byStatus = (await request(app).get(`/api/projects/${K}/files?status=CHANGES`).set(...auth(w.itadMember)).expect(200)).body

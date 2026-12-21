@@ -192,8 +192,12 @@ describe('project documents', () => {
     await post(w.itadLead, `/api/projects/files/${id}/status`, { status: 'APPROVED' }).expect(200)
     const viewer = (await get(w.inventoryMember, `/api/projects/files/${id}/doc`).expect(200)).body.file
     expect(viewer.statusChoices).toEqual(['LIVE'])
-    const live = await post(w.inventoryMember, `/api/projects/files/${id}/status`, { status: 'LIVE' }).expect(200)
-    expect(live.body.file).toMatchObject({ status: 'LIVE', approvedBy: { id: w.itadLead.id }, doc: { approvedRevision: 3, liveRevision: 3, changedSinceLive: false } })
+    // Live asks where it can be seen; a document with no page address takes it as its page address.
+    await post(w.inventoryMember, `/api/projects/files/${id}/status`, { status: 'LIVE' }).expect(422)
+    await post(w.inventoryMember, `/api/projects/files/${id}/status`, { status: 'LIVE', liveUrl: 'not a link' }).expect(422)
+    const live = await post(w.inventoryMember, `/api/projects/files/${id}/status`, { status: 'LIVE', liveUrl: 'https://example.com/recycling' }).expect(200)
+    expect(live.body.file).toMatchObject({ status: 'LIVE', liveUrl: 'https://example.com/recycling', approvedBy: { id: w.itadLead.id }, doc: { approvedRevision: 3, liveRevision: 3, changedSinceLive: false, pageUrl: 'https://example.com/recycling' } })
+    expect((await notes(w.itadLead, 'FILE_REVIEWED')).at(-1)!.body).toContain('https://example.com/recycling')
     expect((await notes(w.itadLead, 'FILE_REVIEWED')).at(-1)!.title).toContain('live')
   })
 

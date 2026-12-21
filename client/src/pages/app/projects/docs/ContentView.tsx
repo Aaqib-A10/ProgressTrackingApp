@@ -9,7 +9,7 @@ import { useAuth } from '../../../../lib/auth'
 import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { docsApi, type ContentMap, type ContentPage, type ContentSection } from '../../../../lib/pmDocsApi'
 import { cn } from '../../../../lib/cn'
-import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, MenuButton, STATUSES } from '../FileStatus'
+import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, LiveLink, MenuButton, STATUSES } from '../FileStatus'
 import { copyLink, pageUrl } from '../projectLinks'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
 import { PeriodSummary } from './PeriodSummary'
@@ -279,6 +279,7 @@ export function ContentView({ projectKey }: { projectKey: string }) {
                             </td>
                             <td className="px-2 py-2">
                               <div className="flex flex-wrap items-center gap-1.5"><StatusMenu file={p} members={data.members as PersonRef[]} onChanged={patch} /><ChangedBadge short file={p} onClick={() => navigate(`/app/projects/${projectKey}/docs/${p.id}?changes=${p.doc?.changedSinceApproval ? 'approved' : 'live'}`)} /></div>
+                              <LiveLink file={p} onChanged={patch} />
                               {/* Below 1600 px of window: what the Approved by column says. */}
                               {p.approvedBy
                                 ? <p className="mt-1 text-[11.5px] leading-snug text-ink-faint min-[1600px]:hidden" title={p.approvedAt ? `Approved ${fmtDateTime(p.approvedAt)}` : undefined}><CheckCircle2 size={11} className="mr-1 inline align-[-1px] text-green-ink" />Approved by {p.approvedBy.name}</p>

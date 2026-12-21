@@ -7,7 +7,7 @@ import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../components/projects/pmUi'
 import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory, type FileStatus, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
-import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf } from './FileStatus'
+import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf, whenLabel } from './FileStatus'
 import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
 import { cn } from '../../../lib/cn'
 import { flagOn } from '../../../lib/flags'
@@ -41,6 +41,11 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const folder = params.get('folder')
   const status = params.get('status') as FileStatus | 'NONE' | null
   const category = params.get('category')
+  // A period: what was added or changed then (Today, This week, This month, Last 3 months, or days picked).
+  const range = params.get('range')
+  const start = params.get('start')
+  const end = params.get('end')
+  const when = whenLabel(range, start, end)
   const [data, setData] = useState<FilesListing | null>(null)
   const [error, setError] = useState('')
   const [q, setQ] = useState('')
@@ -68,7 +73,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const load = useCallback(async () => {
     const n = ++seq.current
     try {
-      const r = await projectsApi.files(projectKey, search || status || category ? { q: search, status, category } : { folder })
+      const r = await projectsApi.files(projectKey, search || status || category || when ? { q: search, status, category, ...(when ? { range, start, end } : {}) } : { folder })
       if (n === seq.current) { setData(r); setError('') }
     } catch (e) {
       if (n !== seq.current) return
@@ -76,7 +81,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       if (folder && /does not exist/.test(errMsg(e))) { openFolder(null); return }
       setError(errMsg(e, 'Could not load the files'))
     }
-  }, [projectKey, folder, search, status, category]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectKey, folder, search, status, category, when]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t) }, [q])
@@ -84,7 +89,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   function openFolder(id: string | null) {
     const n = new URLSearchParams(params)
     if (id) n.set('folder', id); else n.delete('folder')
-    n.delete('status'); n.delete('category')
+    n.delete('status'); n.delete('category'); n.delete('range'); n.delete('start'); n.delete('end')
     setParams(n, { replace: false })
     setQ(''); setSearch('')
   }
@@ -95,8 +100,16 @@ export function FilesView({ projectKey }: { projectKey: string }) {
     n.delete('folder')
     setParams(n, { replace: true })
   }
+  /** Filter by when it was added or changed (across every folder). */
+  function setRange(r: string | null, from?: string, to?: string) {
+    const n = new URLSearchParams(params)
+    n.delete('range'); n.delete('start'); n.delete('end')
+    if (r) { n.set('range', r); if (r === 'custom' && from && to) { n.set('start', from); n.set('end', to) } }
+    n.delete('folder')
+    setParams(n, { replace: true })
+  }
 
-  const filtered = !!search || !!status || !!category
+  const filtered = !!search || !!status || !!category || !!when
   const inTasks = folder === TASKS && !filtered
   // While a category is picked, new files go to the top of Files, in that category.
   const pickedCategory = category && category !== 'NONE' ? data?.categories.find((c) => c.id === category) ?? null : null
@@ -132,7 +145,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   if (!data) return <div className="h-48 animate-pulse rounded-card bg-slate-100" />
 
   const empty = !data.folders.length && !data.files.length && !(data.taskFiles && !folder && !filtered)
-  const filterWords = [search && `"${search}"`, category && (category === 'NONE' ? 'no category' : pickedCategory?.name), status && (status === 'NONE' ? 'no status' : statusOf(status)?.label)].filter(Boolean).join(' · ')
+  const filterWords = [search && `"${search}"`, category && (category === 'NONE' ? 'no category' : pickedCategory?.name), status && (status === 'NONE' ? 'no status' : statusOf(status)?.label), when].filter(Boolean).join(' · ')
 
   return (
     <div className="space-y-3">
@@ -167,7 +180,13 @@ export function FilesView({ projectKey }: { projectKey: string }) {
         <FilterBar
           categories={data.categories} status={status} category={category} canAddCategory={data.perms.canAdd && data.project.status === 'ACTIVE'}
           onStatus={(v) => setFilter('status', v)} onCategory={(v) => setFilter('category', v)} onManage={() => setManaging(true)}
+          range={when ? range : null} start={start} end={end} onRange={setRange}
         />
+      )}
+      {when && !inTasks && data.filter.range && (
+        <p className="text-body-sm text-ink-muted" role="status">
+          <b className="font-medium tabular-nums text-ink">{data.files.length}{data.files.length >= 500 ? '+' : ''}</b> item{data.files.length === 1 ? '' : 's'} added or changed · {when} · from every folder
+        </p>
       )}
       {pickedCategory && canAdd && <p className="text-body-sm text-ink-muted">Showing <b className="font-medium text-ink">{pickedCategory.name}</b> from every folder. Files you upload or links you add now go into this category.</p>}
 
@@ -448,7 +467,7 @@ export function DetailsDialog({ file, categories, onClose, onSave }: {
           <label className="block text-body-sm font-medium text-ink">Status
             <select value={status} onChange={(e) => setStatus(e.target.value as FileStatus | '')} disabled={!choices.length} className={cn(fieldCls, 'mt-1.5')}>
               <option value="">No status</option>
-              {STATUSES.filter((x) => choices.includes(x.key) || x.key === file.status).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+              {STATUSES.filter((x) => (choices.includes(x.key) && x.key !== 'LIVE') || x.key === file.status).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
             </select>
           </label>
           {categories && (

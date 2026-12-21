@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Plus, Settings2, Trash2, X } from 'lucide-react'
+import { CalendarDays, Check, ChevronDown, ExternalLink, Globe, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
@@ -111,6 +111,7 @@ export function StatusPicker({ file, projectKey, onChanged }: { file: PmFileItem
   const { addToast } = useToast()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [sending, setSending] = useState(false)
+  const [goingLive, setGoingLive] = useState(false)
   // The server says which statuses this person may set (a writer sends for approval, an admin approves...).
   const choices = file.statusChoices ?? (file.canEdit ? statusChoices(file) : [])
   async function pick(s: FileStatus | null) {
@@ -118,6 +119,8 @@ export function StatusPicker({ file, projectKey, onChanged }: { file: PmFileItem
     // In a project, "In review" asks who should approve it.
     if (s === 'IN_REVIEW' && projectKey) { setSending(true); return }
     if (s === (file.status ?? null)) return
+    // Live asks where it can be seen.
+    if (s === 'LIVE') { setGoingLive(true); return }
     try {
       await projectsApi.setFileStatus(file.id, s)
       addToast({ type: 'success', message: s === 'APPROVED' ? `"${file.name}" approved` : `"${file.name}": ${statusOf(s)?.label ?? 'no status'}` })
@@ -125,15 +128,17 @@ export function StatusPicker({ file, projectKey, onChanged }: { file: PmFileItem
     } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
   }
   const title = file.statusBy && file.statusAt ? `Set by ${file.statusBy.name}, ${fmtDateTime(file.statusAt)}` : undefined
-  if (!choices.length) return <div title={title}><StatusPill status={file.status} /><ApprovedBy file={file} /><WaitingFor file={file} className="mt-0.5 block" /></div>
+  if (!choices.length) return <div title={title}><StatusPill status={file.status} /><LiveLink file={file} onChanged={onChanged} /><ApprovedBy file={file} /><WaitingFor file={file} className="mt-0.5 block" /></div>
   return (
     <div>
       <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} title={title ?? 'Set the status'} aria-haspopup="menu" aria-expanded={!!anchor} className="group/st inline-flex items-center gap-0.5 rounded-full hover:ring-2 hover:ring-line">
         <StatusPill status={file.status} />
         <ChevronDown size={12} className="text-ink-faint opacity-0 group-hover/st:opacity-100" />
       </button>
+      <LiveLink file={file} onChanged={onChanged} />
       <ApprovedBy file={file} />
       <WaitingFor file={file} className="mt-0.5 block" />
+      {goingLive && <span onClick={(e) => e.stopPropagation()}><LiveDialog file={file} onClose={() => setGoingLive(false)} onDone={() => { setGoingLive(false); onChanged() }} /></span>}
       {sending && projectKey && <SendForApproval file={file} projectKey={projectKey} onClose={() => setSending(false)} onSent={() => { setSending(false); onChanged() }} />}
       {anchor && (
         <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={190}>
@@ -150,9 +155,144 @@ export function StatusPicker({ file, projectKey, onChanged }: { file: PmFileItem
   )
 }
 
+// ---------- Live: where it can be seen ----------
+
+/** A web address as typed ("example.com/blog/x" becomes "https://example.com/blog/x"), or null when it is not one. */
+export function cleanWebUrl(text: string): string | null {
+  let t = text.trim()
+  if (!t) return null
+  if (!/^https?:\/\//i.test(t)) t = `https://${t.replace(/^\/+/, '')}`
+  try {
+    const u = new URL(t)
+    return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !/\s/.test(t) ? u.toString() : null
+  } catch { return null }
+}
+
+const shortUrl = (u: string) => {
+  try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname === '/' ? '' : x.pathname.replace(/\/$/, '')}` } catch { return u }
+}
+
+/** Put it live (asks where it can be seen, with an optional note), or change the live link of one that is. */
+export function LiveDialog({ file, edit, withNote, onClose, onDone }: { file: PmFileItem; edit?: boolean; withNote?: boolean; onClose: () => void; onDone: (f: PmFileItem) => void }) {
+  const { addToast } = useToast()
+  const page = file.doc?.pageUrl && cleanWebUrl(file.doc.pageUrl) && /^https?:\/\//i.test(file.doc.pageUrl) ? file.doc.pageUrl : ''
+  const [url, setUrl] = useState(file.liveUrl ?? page)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save() {
+    const u = cleanWebUrl(url)
+    if (!u) { setError('Paste the whole address of the live page, e.g. https://example.com/blog/post'); return }
+    setBusy(true); setError('')
+    try {
+      const r = edit ? await projectsApi.setLiveUrl(file.id, u) : await projectsApi.setFileStatus(file.id, 'LIVE', note.trim() || undefined, undefined, u)
+      addToast({ type: 'success', message: edit ? 'Live link saved' : `"${file.name}" is live` })
+      onDone(r.file)
+    } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Modal open onClose={onClose} title={edit ? 'Live link' : 'Mark as live'} size="sm" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={() => void save()} disabled={busy || !url.trim()}>{edit ? 'Save' : 'Mark as live'}</Button></>}>
+      <form onSubmit={(e) => { e.preventDefault(); void save() }} className="space-y-3">
+        <p className="text-body-md text-ink-muted">{edit ? 'Where it can be seen now.' : 'Where can it be seen now? Paste the link of the live page: everyone in the project opens it from the file\'s row.'}</p>
+        <label className="block">
+          <span className="mb-1 block text-body-sm font-medium text-ink">Live link</span>
+          <input autoFocus inputMode="url" value={url} onChange={(e) => { setUrl(e.target.value); setError('') }} placeholder="https://example.com/blog/your-post" maxLength={2000} aria-invalid={!!error} className={fieldCls} />
+        </label>
+        {error && <p role="alert" className="text-body-sm text-danger-ink">{error}</p>}
+        {withNote && !edit && (
+          <label className="block">
+            <span className="mb-1 block text-body-sm font-medium text-ink">A note (optional)</span>
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} className={cn(fieldCls, 'h-auto resize-y py-2')} />
+          </label>
+        )}
+      </form>
+    </Modal>
+  )
+}
+
+/** The live link under the status: opens the live page; a pencil changes it (for who may). */
+export function LiveLink({ file, onChanged, className }: { file: PmFileItem; onChanged?: (f: PmFileItem) => void; className?: string }) {
+  const [editing, setEditing] = useState(false)
+  if (file.status !== 'LIVE') return null
+  const dialog = editing && onChanged && <span onClick={(e) => e.stopPropagation()}><LiveDialog file={file} edit onClose={() => setEditing(false)} onDone={(f) => { setEditing(false); onChanged(f) }} /></span>
+  if (!file.liveUrl) {
+    if (!file.canSetLiveUrl || !onChanged) return null
+    return (
+      <span className={cn('mt-0.5 flex text-[11.5px]', className)}>
+        <button type="button" onClick={(e) => { e.stopPropagation(); setEditing(true) }} className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline"><Globe size={11} />Add live link</button>
+        {dialog}
+      </span>
+    )
+  }
+  return (
+    <span className={cn('mt-0.5 flex max-w-[240px] items-center gap-1 text-[11.5px]', className)}>
+      <a href={file.liveUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} title={`Open the live page: ${file.liveUrl}`} className="inline-flex min-w-0 items-center gap-1 font-medium text-primary-ink hover:underline">
+        <Globe size={11} className="shrink-0" /><span className="truncate">{shortUrl(file.liveUrl)}</span><ExternalLink size={10} className="shrink-0 opacity-70" />
+      </a>
+      {file.canSetLiveUrl && onChanged && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); setEditing(true) }} aria-label="Change the live link" title="Change the live link" className="shrink-0 rounded p-0.5 text-ink-faint hover:bg-slate-100 hover:text-ink"><Pencil size={11} /></button>
+      )}
+      {dialog}
+    </span>
+  )
+}
+
+// ---------- When: what was done in a period ----------
+
+export const WHEN = [
+  { key: 'today', label: 'Today' },
+  { key: 'week', label: 'This week' },
+  { key: 'month', label: 'This month' },
+  { key: 'rolling3m', label: 'Last 3 months' },
+] as const
+
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const shortDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.slice(0, 4) !== String(new Date().getFullYear()) ? { year: 'numeric' } : {}) })
+
+/** "This week", or "1 Dec – 15 Dec" for dates picked; null when there is no period. */
+export function whenLabel(range: string | null, start?: string | null, end?: string | null): string | null {
+  if (range === 'custom') return start && end ? (start === end ? shortDay(start) : `${shortDay(start)} – ${shortDay(end)}`) : null
+  return WHEN.find((w) => w.key === range)?.label ?? null
+}
+
+function WhenFilter({ range, start, end, onRange, pill }: { range: string | null; start: string | null; end: string | null; onRange: (range: string | null, start?: string, end?: string) => void; pill: (on: boolean) => string }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const today = isoDay(new Date())
+  const [from, setFrom] = useState(start ?? isoDay(new Date(Date.now() - 29 * 86400000)))
+  const [to, setTo] = useState(end ?? today)
+  const label = whenLabel(range, start, end)
+  useEffect(() => { if (start && end) { setFrom(start); setTo(end) } }, [start, end])
+  const pick = (r: string | null) => { setAnchor(null); onRange(r) }
+  return (
+    <>
+      <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} aria-haspopup="menu" aria-expanded={!!anchor} className={pill(!!label)} title="Show what was added or changed in a period">
+        <CalendarDays size={13} />{label ?? 'Any time'}<ChevronDown size={13} />
+      </button>
+      {anchor && (
+        <FloatingMenu anchor={anchor} onClose={() => setAnchor(null)} width={236}>
+          <MenuButton onClick={() => pick(null)} active={!label}>Any time</MenuButton>
+          {WHEN.map((w) => <MenuButton key={w.key} onClick={() => pick(w.key)} active={range === w.key}>{w.label}</MenuButton>)}
+          <form onSubmit={(e) => { e.preventDefault(); if (from && to && from <= to) { setAnchor(null); onRange('custom', from, to) } }} className="mt-1 space-y-1.5 border-t border-line px-3 pb-2 pt-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Custom</p>
+            <div className="flex items-center gap-1.5">
+              <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From" className={cn(fieldCls, 'h-8 px-2 text-[12.5px]')} />
+              <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" className={cn(fieldCls, 'h-8 px-2 text-[12.5px]')} />
+            </div>
+            <Button type="submit" size="sm" className="w-full" disabled={!from || !to || from > to}>Show these days</Button>
+          </form>
+        </FloatingMenu>
+      )}
+    </>
+  )
+}
+
 // ---------- The bar above the list: categories and status ----------
 
-export function FilterBar({ categories, status, category, canAddCategory, onStatus, onCategory, onManage }: {
+export function FilterBar({ categories, status, category, canAddCategory, onStatus, onCategory, onManage, range = null, start = null, end = null, onRange }: {
+  range?: string | null
+  start?: string | null
+  end?: string | null
+  onRange?: (range: string | null, start?: string, end?: string) => void
   categories: FileCategory[]
   status: FileStatus | 'NONE' | null
   category: string | null
@@ -178,7 +318,8 @@ export function FilterBar({ categories, status, category, canAddCategory, onStat
           {categories.length ? <Settings2 size={13} /> : <Plus size={13} />}{categories.length ? 'Categories' : 'Add a category'}
         </button>
       )}
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-1.5">
+        {onRange && <WhenFilter range={range} start={start} end={end} onRange={onRange} pill={pill} />}
         <button type="button" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} aria-haspopup="menu" aria-expanded={!!anchor} className={pill(!!status)}>
           {st ? <>Status: {st.label}</> : 'Any status'}<ChevronDown size={13} />
         </button>

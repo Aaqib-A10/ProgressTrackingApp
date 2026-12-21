@@ -138,7 +138,7 @@ describe('a page handed to someone is their task', () => {
   it('the page goes live: the holder\'s task is done by itself', async () => {
     await status(w.itadLead, id, { status: 'APPROVED' }).expect(200)
     expect((await row(code)).column.category).toBe('TODO')
-    await status(w.itadLead, id, { status: 'LIVE' }).expect(200)
+    await status(w.itadLead, id, { status: 'LIVE', liveUrl: 'https://example.com/page' }).expect(200)
     const t = await row(code)
     expect(t.column.category).toBe('DONE')
     expect(t.completedAt).not.toBeNull()
@@ -231,7 +231,7 @@ describe('a page handed to someone is their task', () => {
     const made = await newPage('Live page')
     const page = made.id
     await status(w.itadLead, page, { status: 'APPROVED' }).expect(200)
-    await status(w.itadLead, page, { status: 'LIVE' }).expect(200)
+    await status(w.itadLead, page, { status: 'LIVE', liveUrl: 'https://example.com/page' }).expect(200)
     const held = (await assign(w.itadLead, page, w.inventoryLead.id).expect(200)).body.task.code as string
     expect((await row(held)).description).toContain('is live already')
     await request(app).put(`/api/projects/files/folders/${made.folderId}/access`).set(...auth(w.itadLead)).send({ locked: true, userIds: [w.itadMember.id, w.inventoryLead.id] }).expect(204)
@@ -249,7 +249,7 @@ describe('a page handed to someone is their task', () => {
     const second = (await assign(w.itadLead, page, w.inventoryLead.id).expect(200)).body.task.code as string
     expect(second).not.toBe(first)
     await status(w.itadLead, page, { status: 'APPROVED' }).expect(200)
-    await status(w.itadLead, page, { status: 'LIVE' }).expect(200)
+    await status(w.itadLead, page, { status: 'LIVE', liveUrl: 'https://example.com/page' }).expect(200)
     expect((await row(second)).column.category).toBe('DONE')
     await status(w.itadLead, page, { status: 'ARCHIVED' }).expect(200)
     await status(w.itadLead, page, { status: 'DRAFT' }).expect(200)

@@ -2784,6 +2784,8 @@ model PmFile {
   approvedById String?
   approvedBy   User?           @relation("PmFileApprover", fields: [approvedById], references: [id])
   approvedAt   DateTime?
+  /// Where it can be seen once it is live (the page on the website), asked for when it is put live.
+  liveUrl      String?
   /// The project's own category (Case studies, Blogs...); null = none.
   categoryId   String?
   category     PmFileCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)

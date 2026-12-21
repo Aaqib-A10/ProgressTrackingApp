@@ -222,6 +222,10 @@ export interface PmFileItem {
   statusAt?: string | null
   approvedBy?: PersonRef | null
   approvedAt?: string | null
+  /** Where it can be seen once it is live (asked for when it is put live). */
+  liveUrl?: string | null
+  /** This person may change the live link (whoever may put it live, or who did). */
+  canSetLiveUrl?: boolean
   category?: { id: string; name: string; color: string } | null
   /** May approve it or put it live (project admins, and the person it was sent to while it waits for them). */
   canApprove?: boolean
@@ -251,7 +255,7 @@ export interface FilesListing {
   trashCount: number
   categories: FileCategory[]
   /** The status and category the list is filtered by ('NONE' = without one), or null. */
-  filter: { status: FileStatus | 'NONE' | null; category: string | null }
+  filter: { status: FileStatus | 'NONE' | null; category: string | null; range?: { startDate: string; endDate: string } | null }
   /** Across every folder: a search, or a filter by status or category. */
   filtered?: boolean
   folder: { id: string; name: string; locked?: boolean } | null
@@ -397,8 +401,9 @@ export const projectsApi = {
   deleteChecklist: (id: string) => api.del(`/projects/checklist/${id}`),
   uploadAttachment: (code: string, file: File, name = file.name) => api.postRaw<{ attachment: TaskAttachment }>(`/projects/tasks/${k(code)}/attachments?name=${encodeURIComponent(name)}`, file, file.type || 'application/octet-stream'),
   deleteAttachment: (id: string) => api.del(`/projects/attachments/${id}`),
-  files: (key: string, opts: { folder?: string | null; q?: string; status?: string | null; category?: string | null } = {}) => {
+  files: (key: string, opts: { folder?: string | null; q?: string; status?: string | null; category?: string | null; range?: string | null; start?: string | null; end?: string | null } = {}) => {
     const p = new URLSearchParams()
+    if (opts.range) { p.set('range', opts.range); if (opts.range === 'custom' && opts.start && opts.end) { p.set('start', opts.start); p.set('end', opts.end) } }
     if (opts.folder) p.set('folder', opts.folder)
     if (opts.q) p.set('q', opts.q)
     if (opts.status) p.set('status', opts.status)
@@ -418,7 +423,8 @@ export const projectsApi = {
   updateFile: (id: string, body: { name?: string; description?: string | null; tags?: string[]; folderId?: string | null; url?: string; status?: FileStatus | null; categoryId?: string | null }) => api.patch<{ file: PmFileItem }>(`/projects/files/${id}`, body),
   trashFile: (id: string) => api.del(`/projects/files/${id}`),
   /** Send for approval, approve, ask for changes, put live: with a word for the people who are told. */
-  setFileStatus: (id: string, status: FileStatus | null, note?: string, reviewerId?: string) => api.post<{ file: PmFileItem; task?: PageTaskRef | null; taskLocked?: boolean }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}), ...(reviewerId ? { reviewerId } : {}) }),
+  setFileStatus: (id: string, status: FileStatus | null, note?: string, reviewerId?: string, liveUrl?: string) => api.post<{ file: PmFileItem; task?: PageTaskRef | null; taskLocked?: boolean }>(`/projects/files/${id}/status`, { status, ...(note ? { note } : {}), ...(reviewerId ? { reviewerId } : {}), ...(liveUrl ? { liveUrl } : {}) }),
+  setLiveUrl: (id: string, liveUrl: string | null) => api.post<{ file: PmFileItem }>(`/projects/files/${id}/live-url`, { liveUrl }),
   assignFile: (id: string, userId: string | null, note?: string) => api.post<{ file: PmFileItem; task?: PageTaskRef | null; taskLocked?: boolean }>(`/projects/files/${id}/assign`, { userId, ...(note ? { note } : {}) }),
   fileEvents: (id: string) => api.get<{ events: FileEvent[] }>(`/projects/files/${id}/events`),
   // Locked folders, sharing with colleagues, versions, outside links (stages 2 to 4)

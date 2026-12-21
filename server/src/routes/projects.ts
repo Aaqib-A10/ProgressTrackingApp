@@ -116,6 +116,7 @@ projectsRouter.get('/workbooks/:id/versions/:versionId', h(SH.getSheetVersion))
 projectsRouter.post('/workbooks/:id/versions/:versionId/restore', h(SH.restoreSheetVersion))
 // Where a file stands, who it is with, and what happened to it.
 projectsRouter.post('/files/:id/status', h(F.changeStatus))
+projectsRouter.post('/files/:id/live-url', h(F.setLiveUrl))
 projectsRouter.post('/files/:id/assign', h(F.assignFile))
 projectsRouter.get('/files/:id/events', h(F.listEvents))
 projectsRouter.get('/files/:id/versions', h(F.listVersions))

@@ -6,7 +6,7 @@ import { useToast } from '../../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtDateTime } from '../../../../components/projects/pmUi'
 import { errMsg, pageTaskWords, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { cn } from '../../../../lib/cn'
-import { FloatingMenu, MenuButton, StatusPill, statusOf } from '../FileStatus'
+import { FloatingMenu, LiveDialog, MenuButton, StatusPill, statusOf } from '../FileStatus'
 import { SendForApproval } from '../SendForApproval'
 
 /**
@@ -89,7 +89,8 @@ export function WorkflowButtons({ file, members, onChanged, size = 'sm', before 
       {step?.status === 'IN_REVIEW' && (
         <SendForApproval file={file} members={members} changes={step.label !== 'Send for approval'} before={before} onClose={() => setStep(null)} onSent={(f) => { setStep(null); onChanged(f) }} />
       )}
-      {step && step.status !== 'IN_REVIEW' && (
+      {step?.status === 'LIVE' && <LiveDialog file={file} withNote onClose={() => setStep(null)} onDone={(f) => { setStep(null); onChanged(f) }} />}
+      {step && step.status !== 'IN_REVIEW' && step.status !== 'LIVE' && (
         <NoteDialog
           title={step.title} intro={step.intro} confirm={step.confirm} noteLabel={step.noteLabel} noteRequired={step.noteRequired} onClose={() => setStep(null)}
           onConfirm={async (note) => {
@@ -173,6 +174,7 @@ export function StatusMenu({ file, members, onChanged }: { file: PmFileItem; mem
   const { addToast } = useToast()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [sending, setSending] = useState(false)
+  const [goingLive, setGoingLive] = useState(false)
   const choices = file.statusChoices ?? []
   const title = file.statusBy && file.statusAt ? `Set by ${file.statusBy.name}, ${fmtDateTime(file.statusAt)}` : undefined
   if (!choices.length) return <span title={title}><StatusPill status={file.status} /></span>
@@ -181,6 +183,8 @@ export function StatusMenu({ file, members, onChanged }: { file: PmFileItem; mem
     // "In review" asks who should approve it (also to send it to someone else while it waits).
     if (s === 'IN_REVIEW') { setSending(true); return }
     if (s === (file.status ?? null)) return
+    // Live asks where it can be seen.
+    if (s === 'LIVE') { setGoingLive(true); return }
     try { onChanged((await projectsApi.setFileStatus(file.id, s)).file) } catch (e) { addToast({ type: 'error', message: errMsg(e) }) }
   }
   return (
@@ -200,6 +204,7 @@ export function StatusMenu({ file, members, onChanged }: { file: PmFileItem; mem
         </FloatingMenu>
       )}
       {sending && <SendForApproval file={file} members={members} onClose={() => setSending(false)} onSent={(f) => { setSending(false); onChanged(f) }} />}
+      {goingLive && <span onClick={(e) => e.stopPropagation()}><LiveDialog file={file} onClose={() => setGoingLive(false)} onDone={(f) => { setGoingLive(false); onChanged(f) }} /></span>}
     </>
   )
 }
