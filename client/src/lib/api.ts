@@ -100,9 +100,40 @@ async function request<T>(method: string, path: string, body?: JsonBody): Promis
 
 // Raw (non-JSON) POST — e.g. a file/CSV body the server reads with express.raw().
 // Sends the body verbatim with the given content-type (default octet-stream).
-async function requestRaw<T>(path: string, body: BodyInit, contentType = 'application/octet-stream'): Promise<T> {
+async function requestRaw<T>(path: string, body: BodyInit, contentType = 'application/octet-stream', onBytes?: (sent: number) => void): Promise<T> {
   const release = holdUpdates() // an upload: no silent update until it is done
-  try { return await sendRaw<T>(path, body, contentType) } finally { release() }
+  try { return await (onBytes ? sendRawCounted<T>(path, body, contentType, onBytes) : sendRaw<T>(path, body, contentType)) } finally { release() }
+}
+
+/**
+ * The same POST through XMLHttpRequest, which (unlike fetch) says how much of the body has gone: an upload's bar
+ * then moves from its first second, not only when a whole piece has arrived. A failure of the network rejects with a
+ * TypeError, as fetch does, so it is tried again the same way.
+ */
+function sendRawCounted<T>(path: string, body: BodyInit, contentType: string, onBytes: (sent: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('POST', `${BASE_URL}${path}`)
+    x.withCredentials = true
+    x.setRequestHeader('Content-Type', contentType)
+    for (const [k, v] of Object.entries(sessionHeaders() as Record<string, string>)) x.setRequestHeader(k, v)
+    x.upload.onprogress = (e) => onBytes(e.loaded)
+    x.onerror = () => reject(new TypeError('Failed to fetch'))
+    x.ontimeout = () => reject(new TypeError('Failed to fetch'))
+    x.onabort = () => reject(new TypeError('Failed to fetch'))
+    x.onload = () => {
+      const res = { headers: { get: (n: string) => x.getResponseHeader(n) } } as unknown as Response
+      if (answeredAsSomeoneElse(res, path)) { reject(new ApiError(ACCOUNT_CHANGED, 409)); return }
+      if (x.status < 200 || x.status >= 300) {
+        if (x.status === 401 && !path.startsWith('/auth/')) onUnauthorized?.()
+        reject(new ApiError(x.responseText || `Request failed (${x.status})`, x.status))
+        return
+      }
+      if (x.status === 204 || !x.responseText) { resolve(undefined as T); return }
+      try { resolve(JSON.parse(x.responseText) as T) } catch { reject(new ApiError('The server sent an answer that could not be read', x.status)) }
+    }
+    x.send(body as XMLHttpRequestBodyInit)
+  })
 }
 
 async function sendRaw<T>(path: string, body: BodyInit, contentType: string): Promise<T> {
@@ -127,5 +158,5 @@ export const api = {
   put: <T = unknown>(path: string, body?: JsonBody) => request<T>('PUT', path, body),
   patch: <T = unknown>(path: string, body?: JsonBody) => request<T>('PATCH', path, body),
   del: <T = unknown>(path: string) => request<T>('DELETE', path),
-  postRaw: <T = unknown>(path: string, body: BodyInit, contentType?: string) => requestRaw<T>(path, body, contentType),
+  postRaw: <T = unknown>(path: string, body: BodyInit, contentType?: string, onBytes?: (sent: number) => void) => requestRaw<T>(path, body, contentType, onBytes),
 }

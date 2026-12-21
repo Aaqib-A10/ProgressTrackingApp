@@ -138,7 +138,7 @@ export function uploadChatFile(conversationId: string, file: File, caption: stri
     const id = uploadId
     await sendInPieces({
       file, pieceSize: pieceSizeFor(file.size, piece), onProgress, cancelled: () => cancelled,
-      send: (at, index, blob) => api.postRaw(`/chat/uploads/${id}/piece?index=${index}&at=${at}`, blob).catch((e) => {
+      send: (at, index, blob, onBytes) => api.postRaw(`/chat/uploads/${id}/piece?index=${index}&at=${at}`, blob, undefined, onBytes).catch((e) => {
         if (e instanceof ApiError && e.status === 413) throw Object.assign(new Error('smaller'), { smaller: true })
         throw e
       }),
@@ -168,7 +168,7 @@ async function smallPieces(conversationId: string, file: File, caption: string, 
   const piece = 512 * 1024
   const start = await api.post<{ uploadId: string }>(`/chat/conversations/${conversationId}/uploads`, { name: file.name, mime: file.type, size: file.size })
   try {
-    await sendInPieces({ file, pieceSize: piece, onProgress, cancelled: isCancelled, send: (at, index, blob) => api.postRaw(`/chat/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, blob) })
+    await sendInPieces({ file, pieceSize: piece, onProgress, cancelled: isCancelled, send: (at, index, blob, onBytes) => api.postRaw(`/chat/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, blob, undefined, onBytes) })
   } catch (e) {
     void api.del(`/chat/uploads/${start.uploadId}`).catch(() => undefined)
     throw e

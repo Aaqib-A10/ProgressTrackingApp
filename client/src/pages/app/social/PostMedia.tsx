@@ -21,12 +21,8 @@ import { MediaPicker } from './suiteUi'
  * The file as it was uploaded is kept, so a cut can be taken back.
  */
 
-/**
- * Files up to this size go in one request; bigger ones in pieces, several at once (lib/pieces.ts). A picture up to
- * 25 MB still goes in one request, where the server reads its real size in pixels from the file itself.
- */
+/** Files up to this size go in one request; bigger ones (pictures too) in pieces, several at once (lib/pieces.ts). */
 const SMALL = PIECES_FROM
-const SMALL_PICTURE = 25 * 1024 * 1024
 const LARGE = 250 * 1024 * 1024
 const LONG_SIDE = 4096
 
@@ -128,6 +124,11 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
   const input = useRef<HTMLInputElement>(null)
   const coverInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  /** Files on their way: shown at once as tiles with their own preview and how far they are, as a chat app does. */
+  const [going, setGoing] = useState<Going[]>([])
+  const goingRef = useRef<Going[]>([])
+  goingRef.current = going
+  useEffect(() => () => { for (const g of goingRef.current) if (g.url) URL.revokeObjectURL(g.url) }, [])
   const [link, setLink] = useState<string | null>(null)
   const [view, setView] = useState<MediaItem | null>(null)
   const [tool, setTool] = useState<string | null>(null)
@@ -146,16 +147,17 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
   }, [post.problems])
   const edited = tool ? post.assets.find((a) => a.id === tool) ?? null : null
 
-  async function sendOne(f: File): Promise<PostDetail> {
+  async function sendOne(f: File, key: string): Promise<PostDetail> {
     const m = await measure(f, f.name)
-    if (f.size <= (f.type.startsWith('image/') ? SMALL_PICTURE : SMALL)) return (await socialApi.uploadAsset(post.id, f, f.name, m)).post
+    const at = (p: number) => { setGoing((gs) => gs.map((g) => (g.key === key ? { ...g, p } : g))); setBusy(`${f.name}: ${Math.round(p * 100)}%`) }
+    if (f.size <= SMALL) return (await socialApi.uploadAsset(post.id, f, f.name, m, (b) => at(Math.min(0.99, b / Math.max(1, f.size))))).post
     // A larger file (a video) goes up in pieces, several at once.
     const { uploadId, pieceSize } = await socialApi.startUpload(post.id, { name: f.name, mime: f.type || undefined, size: f.size, ...m })
     try {
       await sendInPieces({
         file: f, pieceSize: pieceSizeFor(f.size, pieceSize),
-        onProgress: (p) => setBusy(`${f.name}: ${Math.round(p * 100)}%`),
-        send: (at, index, piece) => socialApi.uploadPiece(uploadId, index, piece, at),
+        onProgress: at,
+        send: (from, index, piece, onBytes) => socialApi.uploadPiece(uploadId, index, piece, from, onBytes),
       })
       setBusy(`${f.name}: finishing`)
       return (await socialApi.finishUpload(uploadId)).post
@@ -166,17 +168,38 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
   }
   async function upload(files: FileList | null) {
     if (!files?.length) return
-    let last: PostDetail | null = null
+    const picked = Array.from(files).filter((f) => {
+      if (f.size <= LARGE) return true
+      addToast({ type: 'error', message: `${f.name} is larger than 250 MB: add a link to where it is kept instead` })
+      return false
+    })
+    if (input.current) input.current.value = ''
+    if (!picked.length) return
+    // Every file shows at once, with its own picture or video, and fills in as it goes; they are sent one after
+    // another so the carousel keeps the order they were picked in. Each one takes its place in the post when it arrives.
+    const tiles: Going[] = picked.map((f, i) => {
+      const kind = f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'file'
+      return { key: `${Date.now()}-${i}-${f.name}`, name: f.name, kind, url: kind === 'file' ? null : URL.createObjectURL(f), p: 0 }
+    })
+    setGoing((gs) => [...gs, ...tiles])
+    const drop = (key: string) => setGoing((gs) => gs.filter((g) => {
+      if (g.key !== key) return true
+      if (g.url) URL.revokeObjectURL(g.url)
+      return false
+    }))
+    let i = 0
     try {
-      for (const f of Array.from(files)) {
-        if (f.size > LARGE) { addToast({ type: 'error', message: `${f.name} is larger than 250 MB: add a link to where it is kept instead` }); continue }
-        setBusy(`${f.name}…`)
-        last = await sendOne(f)
+      for (; i < picked.length; i++) {
+        setBusy(`${picked[i].name}…`)
+        const next = await sendOne(picked[i], tiles[i].key)
+        onChanged(next)
+        drop(tiles[i].key)
       }
-    } catch (e) { addToast({ type: 'error', message: whyNot(e, 'Could not upload') }) } finally {
+    } catch (e) {
+      addToast({ type: 'error', message: whyNot(e, `Could not upload ${picked[i]?.name ?? 'the file'}`) })
+      for (; i < tiles.length; i++) drop(tiles[i].key)
+    } finally {
       setBusy(null)
-      if (input.current) input.current.value = ''
-      if (last) onChanged(last)
     }
   }
   async function uploadCover(f: File | undefined) {
@@ -231,12 +254,12 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
         return (
           <div key={r} className={cn('mb-2 rounded-btn border px-2.5 py-2', now ? 'border-line' : 'border-dashed border-line opacity-75')}>
             {(rounds.length > 1 || current > 1) && <p className="mb-1.5 text-[11.5px] font-medium text-ink-muted">Round {r}{now ? ' · current' : ' · earlier'}</p>}
-            {!list.length ? <p className="py-3 text-center text-body-sm text-ink-faint">{now && current > 1 ? 'The new creative goes here.' : 'No creative yet. Add the pictures, the video (up to 250 MB) or a link to it.'}</p> : (
-              <div className={cn('grid gap-2', list.length === 1 && (isPicture(list[0]) || (list[0].file && isVideoFile(list[0]))) ? 'grid-cols-1' : 'grid-cols-3 sm:grid-cols-4')}>
+            {!list.length && !(now && going.length) ? <p className="py-3 text-center text-body-sm text-ink-faint">{now && current > 1 ? 'The new creative goes here.' : 'No creative yet. Add the pictures, the video (up to 250 MB) or a link to it.'}</p> : (
+              <div className={cn('grid gap-2', list.length === 1 && !(now && going.length) && (isPicture(list[0]) || (list[0].file && isVideoFile(list[0]))) ? 'grid-cols-1' : 'grid-cols-3 sm:grid-cols-4')}>
                 {list.map((a, i) => {
                   const warn = now ? warned.get(a.id) : undefined
                   // One picture or one video is shown large, and the video plays right here; several are a grid of previews.
-                  const alone = list.length === 1
+                  const alone = list.length === 1 && !(now && going.length)
                   const edge = warn ? (warn.stops ? 'border-danger' : 'border-warning') : 'border-line'
                   return (
                     <div key={a.id} className="group relative">
@@ -282,6 +305,7 @@ export function Creative({ post, canEdit, onChanged }: { post: PostDetail; canEd
                     </div>
                   )
                 })}
+                {now && going.map((g) => <GoingTile key={g.key} g={g} />)}
               </div>
             )}
           </div>
@@ -330,6 +354,25 @@ const IconBtn = ({ label, onClick, children }: { label: string; onClick: () => v
  * other files it is a small picture of its first frame (or its cover) that opens the player. A file the browser
  * cannot play (a .mov outside Safari) falls back to its name.
  */
+/** A file on its way to the post. */
+type Going = { key: string; name: string; kind: 'image' | 'video' | 'file'; url: string | null; p: number }
+
+/** A file on its way: its own picture (or the video's first frame) from the computer, at once, with how far it is. */
+function GoingTile({ g }: { g: Going }) {
+  const pct = Math.round(g.p * 100)
+  return (
+    <div className="relative aspect-square w-full overflow-hidden rounded-md border border-line bg-slate-100" title={`${g.name}: ${pct}%`} role="status" aria-label={`Uploading ${g.name}: ${pct}%`}>
+      {g.kind === 'image' && g.url ? <img src={g.url} alt="" className="h-full w-full object-cover opacity-70" />
+        : g.kind === 'video' && g.url ? <video src={g.url} muted playsInline preload="metadata" className="h-full w-full object-cover opacity-70" />
+        : <span className="flex h-full w-full flex-col items-center justify-center gap-1 px-1.5 text-center text-[11px] text-ink-muted"><FileText size={18} /><span className="line-clamp-2 break-all">{g.name}</span></span>}
+      <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1.5 rounded bg-card/90 px-1.5 py-1">
+        <span className="h-1 flex-1 overflow-hidden rounded-full bg-slate-200"><span className="block h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${Math.max(3, pct)}%` }} /></span>
+        <span className="text-[10px] font-medium tabular-nums text-ink">{pct}%</span>
+      </span>
+    </div>
+  )
+}
+
 function VideoPreview({ asset, poster, large, edge, title, onOpen }: { asset: PostAsset; poster?: string; large: boolean; edge: string; title: string; onOpen: () => void }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => { setFailed(false) }, [asset.id, asset.size])

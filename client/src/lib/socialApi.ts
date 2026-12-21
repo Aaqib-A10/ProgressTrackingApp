@@ -524,10 +524,10 @@ export const socialApi = {
   restorePost: (id: string) => api.post<P>(`/social/posts/${e(id)}/restore`),
   duplicatePost: (id: string) => api.post<P>(`/social/posts/${e(id)}/duplicate`),
   /** One file up to 25 MB. `more`: what the browser measured (w, h, ms), `role: 'COVER'` for a cover, `replaces` + `crop` for a cut or a JPEG made from a file that is there. */
-  uploadAsset: (id: string, file: Blob, name: string, more: { role?: 'COVER'; w?: number | null; h?: number | null; ms?: number | null; replaces?: string; crop?: string } = {}) =>
-    api.postRaw<P>(`/social/posts/${e(id)}/assets${qs({ name, ...more })}`, file, file.type || 'application/octet-stream'),
+  uploadAsset: (id: string, file: Blob, name: string, more: { role?: 'COVER'; w?: number | null; h?: number | null; ms?: number | null; replaces?: string; crop?: string } = {}, onBytes?: (sent: number) => void) =>
+    api.postRaw<P>(`/social/posts/${e(id)}/assets${qs({ name, ...more })}`, file, file.type || 'application/octet-stream', onBytes),
   startUpload: (id: string, body: { name: string; mime?: string; size: number; w?: number; h?: number; ms?: number }) => api.post<{ uploadId: string; pieceSize: number }>(`/social/posts/${e(id)}/uploads`, body),
-  uploadPiece: (uploadId: string, index: number, piece: Blob, at?: number) => api.postRaw<{ ok: true; received: number }>(`/social/uploads/${e(uploadId)}/piece?index=${index}${at === undefined ? '' : `&at=${at}`}`, piece, 'application/octet-stream'),
+  uploadPiece: (uploadId: string, index: number, piece: Blob, at?: number, onBytes?: (sent: number) => void) => api.postRaw<{ ok: true; received: number }>(`/social/uploads/${e(uploadId)}/piece?index=${index}${at === undefined ? '' : `&at=${at}`}`, piece, 'application/octet-stream', onBytes),
   finishUpload: (uploadId: string) => api.post<P>(`/social/uploads/${e(uploadId)}/finish`),
   cancelUpload: (uploadId: string) => api.del<unknown>(`/social/uploads/${e(uploadId)}`),
   updateAsset: (id: string, body: { altText: string | null }) => api.patch<P>(`/social/assets/${e(id)}`, body),

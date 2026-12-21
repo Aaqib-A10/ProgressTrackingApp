@@ -415,8 +415,16 @@ export async function finishUpload(req: AuthedRequest, res: Response): Promise<v
     await needQuiet(post.id)
     storedName = companyFileName(extOf(u.name) || null)
     await ensureFolderFor(FILES_DIR, storedName, u.size)
+    // A picture's size in pixels is read from the file itself, as when it comes in one request, so a wrong size cannot
+    // be claimed (a video keeps what the browser measured: its size is not at the start of the file).
+    let head: Buffer | undefined
+    if (/^image\//i.test(u.mime ?? '') || /\.(png|jpe?g|webp|gif|avif|heic|tiff?|bmp)$/i.test(u.name)) {
+      head = Buffer.alloc(Math.min(u.size, 512 * 1024))
+      const fh = await fs.open(u.tmp, 'r')
+      try { await fh.read(head, 0, head.length, 0) } finally { await fh.close() }
+    }
     await fs.rename(u.tmp, path.join(FILES_DIR, storedName))
-    await addAsset(ctx, post, { name: u.name, storedName, mimeType: u.mime, size: u.size, role: u.role, ...measured(u.query, u.name) })
+    await addAsset(ctx, post, { name: u.name, storedName, mimeType: u.mime, size: u.size, role: u.role, ...measured(u.query, u.name, head) })
     res.status(201).json({ post: await postDetail(ctx.me, post.id) })
   } catch (e) {
     if (storedName) await removeStored([storedName])

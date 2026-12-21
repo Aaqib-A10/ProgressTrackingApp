@@ -14,6 +14,7 @@ import { ChatPicture, PictureEditor } from '../ui/Pictures'
 import { Modal } from '../ui/Modal'
 import { refreshAvatars } from '../../lib/avatars'
 import { MediaViewer } from '../ui/MediaViewer'
+import { shrinkPhoto } from '../../lib/shrinkPhoto'
 import { VoiceRecorder } from './VoiceRecorder'
 import { EmojiPicker, ReactionPicker } from '../ui/EmojiPicker'
 import { VoiceBubble } from './VoiceBubble'
@@ -311,7 +312,12 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
     try {
       for (const p of [...pendingRef.current]) {
         setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: 0, error: null } : x)))
-        const up = uploadChatFile(conversationId, p.file, first ? caption : '', (v) => setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: v } : x))))
+        // A phone photo goes up made smaller, as on WhatsApp (lib/shrinkPhoto); any other file as it is.
+        cancelUpload.current = null
+        const file = p.kind === 'image' ? await shrinkPhoto(p.file) : p.file
+        // Taken off (its X) while it was being made smaller: not sent.
+        if (!pendingRef.current.some((x) => x.key === p.key)) continue
+        const up = uploadChatFile(conversationId, file, first ? caption : '', (v) => setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: v } : x))))
         cancelUpload.current = up.cancel
         try {
           const msg = await up.done

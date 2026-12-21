@@ -40,7 +40,8 @@ async function slot<T>(send: () => Promise<T>): Promise<T> {
 export async function sendInPieces(o: {
   file: Blob
   pieceSize: number
-  send: (at: number, index: number, piece: Blob) => Promise<unknown>
+  /** Sends one piece; `onBytes` (when the sender can tell) says how much of it has gone so far. */
+  send: (at: number, index: number, piece: Blob, onBytes: (sent: number) => void) => Promise<unknown>
   onProgress?: (p: number) => void
   cancelled?: () => boolean
   atOnce?: number
@@ -49,6 +50,18 @@ export async function sendInPieces(o: {
   let next = 0
   let sent = 0
   let failed: unknown = null
+  // What has gone of the pieces still on their way, so the bar moves while they go (told at most once a percent).
+  const going = new Map<number, number>()
+  let told = -1
+  const tell = () => {
+    let p = sent
+    for (const b of going.values()) p += b
+    // Never back: a piece that failed after it had gone is sent again without the bar falling.
+    const share = Math.max(told / 100, Math.min(1, p / Math.max(1, o.file.size)))
+    if (Math.floor(share * 100) === told && share < 1) return
+    told = Math.floor(share * 100)
+    o.onProgress?.(share)
+  }
   o.onProgress?.(0)
   const lane = async () => {
     while (!failed && next < count) {
@@ -57,14 +70,15 @@ export async function sendInPieces(o: {
       const at = index * o.pieceSize
       const piece = o.file.slice(at, Math.min(o.file.size, at + o.pieceSize))
       for (let attempt = 1; ; attempt++) {
-        try { await slot(() => o.send(at, index, piece)); break } catch (e) {
+        try { await slot(() => o.send(at, index, piece, (b) => { going.set(index, Math.min(b, piece.size)); tell() })); going.delete(index); break } catch (e) {
+          going.delete(index)
           if (o.cancelled?.()) { failed = new Error('cancelled'); return }
           if (!retryable(e) || attempt >= 4) { failed ??= e; return }
           await new Promise((ok) => setTimeout(ok, 1500 * attempt))
         }
       }
       sent += piece.size
-      o.onProgress?.(sent / o.file.size)
+      tell()
     }
   }
   await Promise.all(Array.from({ length: Math.min(o.atOnce ?? AT_ONCE, count) }, lane))

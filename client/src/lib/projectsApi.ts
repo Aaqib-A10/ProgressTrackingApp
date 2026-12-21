@@ -539,7 +539,7 @@ export async function sendProjectFile(file: File, target: FileTarget, onProgress
     const path = 'versionOf' in target ? `/projects/files/${target.versionOf}/versions?name=${name}`
       : 'shareId' in target ? `/projects/files/shared/${target.shareId}/upload?name=${name}${folder}`
       : `/projects/${encodeURIComponent(target.key)}/files/upload?name=${name}${folder}`
-    const r = await api.postRaw<{ file: PmFileItem }>(path, file, mime)
+    const r = await api.postRaw<{ file: PmFileItem }>(path, file, mime, (b) => onProgress(Math.min(0.99, b / Math.max(1, file.size))))
     onProgress(1)
     return r.file
   }
@@ -547,7 +547,7 @@ export async function sendProjectFile(file: File, target: FileTarget, onProgress
   try {
     await sendInPieces({
       file, pieceSize: pieceSizeFor(file.size, start.pieceSize), onProgress,
-      send: (at, index, piece) => api.postRaw(`/projects/files/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, piece),
+      send: (at, index, piece, onBytes) => api.postRaw(`/projects/files/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, piece, undefined, onBytes),
     })
     return (await api.post<{ file: PmFileItem }>(`/projects/files/uploads/${start.uploadId}/finish`)).file
   } catch (e) {

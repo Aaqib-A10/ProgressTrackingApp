@@ -695,6 +695,14 @@ describe('the files of a post', () => {
     expect(done.body.post.assets[0]).toMatchObject({ name: 'reel.mp4', size: bytes.length, mimeType: 'video/mp4', width: 1080, height: 1920, durationMs: 21000, role: 'MEDIA' })
     expect(done.body.post.problems.filter((p: { stops: boolean }) => p.stops)).toEqual([])
 
+    // A picture sent in pieces is measured from the file itself, not from what the browser said (it said 10 by 10).
+    const pic = png(1200, 630)
+    const third = await post(sam, `/api/social/posts/${id}/uploads`, { name: 'banner.png', mime: 'image/png', size: pic.length, w: 10, h: 10 }).expect(201)
+    await request(app).post(`/api/social/uploads/${third.body.uploadId}/piece?index=0&at=0`).set(...auth(sam)).set('Content-Type', 'application/octet-stream').send(pic).expect(200)
+    const banner = await post(sam, `/api/social/uploads/${third.body.uploadId}/finish`).expect(201)
+    expect(banner.body.post.assets.find((a: { name: string }) => a.name === 'banner.png')).toMatchObject({ width: 1200, height: 630 })
+    await del(sam, `/api/social/assets/${banner.body.post.assets.find((a: { name: string }) => a.name === 'banner.png').id}`).expect(200)
+
     // A cover is a picture, there is one at a time, and it is not one of the files that go out.
     await upload(sam, id, 'cover.mp4', Buffer.from('x'), '&role=COVER').expect(415)
     await upload(sam, id, 'cover-1.jpg', jpeg(1080, 1920), '&role=COVER').expect(201)
