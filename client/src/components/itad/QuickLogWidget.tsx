@@ -34,7 +34,7 @@ export function QuickLogWidget({ user }: { user: CurrentUser }) {
   useEffect(() => { try { sessionStorage.setItem(openKey(user.id), open ? '1' : '0') } catch { /* fine */ } }, [open, user.id])
   // One of the corner buttons: it can be put aside with Ask Metra (lib/dock, layout/DockTab).
   const { pathname } = useLocation()
-  const { tucked } = useDock(pathname)
+  const { tucked, place } = useDock(pathname)
   useEffect(() => registerDockButton('quicklog', show), [show])
   // Everywhere, the full Daily Log page included (people detach it from there).
   if (!show) return null
@@ -63,7 +63,8 @@ export function QuickLogWidget({ user }: { user: CurrentUser }) {
           type="button"
           onClick={() => setOpen((o) => !o)}
           className={cn('group fixed z-40 flex h-12 w-12 items-center justify-center rounded-full bg-ink text-card shadow-overlay transition-transform hover:scale-105 focus:outline-none focus-visible:ring-4 focus-visible:ring-primary/30',
-            'right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-[7.5rem] md:right-10',
+            // On the chat page higher, above Ask Metra, which moves up clear of the message box there.
+            place === 'chat' ? 'right-4 bottom-[calc(17rem+env(safe-area-inset-bottom))] md:bottom-[14.5rem] md:right-10' : 'right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-[7.5rem] md:right-10',
             open && 'bg-primary text-primary-on max-md:hidden')} // on a phone the open panel covers this corner: its own Close and Minimize take over
           aria-label={open ? 'Hide Quick Log' : 'Quick Log: today’s activity'}
           title="Quick Log: add today’s calls, emails and results from anywhere"

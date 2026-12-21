@@ -24,7 +24,7 @@ export function MetraLauncher({ firstName }: { firstName?: string }) {
   onPageRef.current = onPage
   const ready = metraReady(status)
   // One of the corner buttons: it can be put aside with Quick Log (lib/dock, layout/DockTab).
-  const { tucked } = useDock(pathname)
+  const { tucked, place } = useDock(pathname)
   useEffect(() => registerDockButton('metra', ready && !onPage), [ready, onPage])
 
   useEffect(() => {
@@ -55,8 +55,9 @@ export function MetraLauncher({ firstName }: { firstName?: string }) {
       )}
       {!onPage && !tucked && !open && (
         // Phones: above the bottom tab bar and the Quick Log button. Computers: the bottom-right corner, Quick Log above it.
-        // On the chat page the corner buttons start put aside (lib/dock), so the message box is never under them.
-        <div className="fixed right-3 z-40 bottom-[calc(8.25rem+env(safe-area-inset-bottom))] md:bottom-8 md:right-8 motion-safe:animate-metra-float">
+        // On the chat page the corner buttons start put aside (lib/dock); brought back, they sit higher, clear of the
+        // message box and its emoji, file and voice buttons.
+        <div className={`fixed right-3 z-40 motion-safe:animate-metra-float md:right-8 ${place === 'chat' ? 'bottom-[calc(12.5rem+env(safe-area-inset-bottom))] md:bottom-36' : 'bottom-[calc(8.25rem+env(safe-area-inset-bottom))] md:bottom-8'}`}>
           <button
             ref={button}
             type="button"
