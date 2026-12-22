@@ -6,7 +6,7 @@ import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useToast } from '../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtAgo, fmtBytes, fmtDateTime } from '../../../components/projects/pmUi'
-import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory, type FileStatus, type FilesListing, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
+import { MAX_FILE_BYTES, errMsg, projectsApi, sendProjectFile, type FileCategory, type FileStatus, type FilesListing, type NameTaken, type PmFileItem, type PmFolderItem, type TrashItem } from '../../../lib/projectsApi'
 import { ApprovedBy, CategoriesDialog, CategoryChip, FilterBar, FloatingMenu, MenuButton, STATUSES, StatusPicker, statusChoices, statusOf, whenLabel } from './FileStatus'
 import { LockDialog, OutsideLinksDialog, ShareDialog, VersionsDialog, apiUrl, type ItemRef } from './FileSharing'
 import { saveFile } from '../../../lib/fastDownload'
@@ -14,6 +14,7 @@ import { SmartVideo } from '../../../components/ui/SmartVideo'
 import { cn } from '../../../lib/cn'
 import { flagOn } from '../../../lib/flags'
 import { docsApi } from '../../../lib/pmDocsApi'
+import { AlreadyHere, CopiesBar, FilesAlreadyHere, askNames } from './Copies'
 
 /**
  * The Files tab of a project: its own folders, files and links (case studies, proposals,
@@ -50,8 +51,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const when = whenLabel(range, start, end)
   const [data, setData] = useState<FilesListing | null>(null)
   const [error, setError] = useState('')
-  const [q, setQ] = useState('')
-  const [search, setSearch] = useState('')
+  // What is searched is in the address, so coming back from a document finds the same list.
+  const asked = (params.get('find') ?? '').trim()
+  const [q, setQ] = useState(asked)
+  const [search, setSearch] = useState(asked)
   const [busy, setBusy] = useState<string>('')
   const [dragOver, setDragOver] = useState(false)
   const [newFolder, setNewFolder] = useState(false)
@@ -59,6 +62,10 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const navigate = useNavigate()
   const openDoc = (id: string) => navigate(`/app/projects/${projectKey}/docs/${id}`)
   const [newLink, setNewLink] = useState(false)
+  // Something of that name is in the project already: the person says what to do.
+  const [taken, setTaken] = useState<NameTaken | null>(null)
+  const [again, setAgain] = useState<{ files: File[]; rest: File[]; taken: NameTaken[] } | null>(null)
+  const [round, setRound] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [moving, setMoving] = useState<Editing | null>(null)
   const [deleting, setDeleting] = useState<Editing | null>(null)
@@ -87,11 +94,17 @@ export function FilesView({ projectKey }: { projectKey: string }) {
 
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t) }, [q])
+  useEffect(() => {
+    if (search === asked) return
+    setParams((p) => { const n = new URLSearchParams(p); if (search) n.set('find', search); else n.delete('find'); return n }, { replace: true })
+  }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The address changed by itself (back and forward): the search box follows it.
+  useEffect(() => { if (asked !== search) { setQ(asked); setSearch(asked) } }, [asked]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function openFolder(id: string | null) {
     const n = new URLSearchParams(params)
     if (id) n.set('folder', id); else n.delete('folder')
-    n.delete('status'); n.delete('category'); n.delete('range'); n.delete('start'); n.delete('end')
+    n.delete('status'); n.delete('category'); n.delete('range'); n.delete('start'); n.delete('end'); n.delete('find')
     setParams(n, { replace: false })
     setQ(''); setSearch('')
   }
@@ -119,10 +132,21 @@ export function FilesView({ projectKey }: { projectKey: string }) {
   const here = inTasks || category ? null : folder
   const intoCategory = async (f: PmFileItem) => { if (pickedCategory) await projectsApi.updateFile(f.id, { categoryId: pickedCategory.id }) }
 
+  const makeDoc = async (name: string) => { const r = await docsApi.create(projectKey, { name, folderId: here, categoryId: pickedCategory?.id ?? null }); openDoc(r.file.id) }
+
   async function uploadMany(all: File[]) {
     if (!all.length || !canAdd) return
     const list = all.filter((f) => f.size <= MAX_FILE_BYTES || (addToast({ type: 'error', message: `${f.name} is over 250 MB` }), false))
     if (!list.length) return
+    // The same file (name and size), or one of that name in this very folder: ask first.
+    const found = await askNames(projectKey, 'FILE', [...new Set(list.map((f) => f.name))])
+    const hit = new Map<File, NameTaken>()
+    for (const f of list) { const t = found.find((x) => x.name === f.name && (x.file.size === f.size || x.file.folderId === here)); if (t) hit.set(f, t) }
+    if (hit.size) setAgain({ files: list, rest: list.filter((f) => !hit.has(f)), taken: [...hit.values()] })
+    else await sendMany(list)
+  }
+
+  async function sendMany(list: File[]) {
     // Three files go up side by side (each big one in pieces, several at once: lib/pieces.ts); progress counts bytes.
     const total = list.reduce((n, f) => n + f.size, 0) || 1
     const sent = new Map<File, number>()
@@ -136,6 +160,7 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       show()
     })
     setBusy('')
+    setRound((n) => n + 1)
     await load()
   }
 
@@ -191,6 +216,8 @@ export function FilesView({ projectKey }: { projectKey: string }) {
         </p>
       )}
       {pickedCategory && canAdd && <p className="text-body-sm text-ink-muted">Showing <b className="font-medium text-ink">{pickedCategory.name}</b> from every folder. Files you upload or links you add now go into this category.</p>}
+
+      {!inTasks && <CopiesBar projectKey={projectKey} canTidy={data.perms.canAdd && data.project.status === 'ACTIVE'} stamp={`${round}|${data.trashCount}|${data.categories.map((c) => c.count).join()}`} onChanged={load} />}
 
       {busy && <p className="rounded-lg border border-primary/25 bg-primary/[0.05] px-3 py-2 text-body-sm text-primary-ink">{busy}</p>}
       {data.project.status !== 'ACTIVE' && <p className="text-body-sm text-ink-muted">This project is archived: its files can be opened, not changed.</p>}
@@ -318,7 +345,11 @@ export function FilesView({ projectKey }: { projectKey: string }) {
       </div>
       {inTasks && <p className="text-body-sm text-ink-muted">These are the files attached to this project's tasks. Add or remove them in the task itself.</p>}
 
-      {newDoc && <NameDialog title="New document" label="Name of the document" placeholder="e.g. Home page copy" onClose={() => setNewDoc(false)} onSave={async (name) => { const r = await docsApi.create(projectKey, { name, folderId: here, categoryId: category || null }); setNewDoc(false); openDoc(r.file.id) }} />}
+      {newDoc && <NameDialog title="New document" label="Name of the document" placeholder="e.g. Home page copy" onClose={() => setNewDoc(false)} onSave={async (name) => { const [t] = await askNames(projectKey, 'DOC', [name]); if (t) { setNewDoc(false); setTaken(t) } else await makeDoc(name) }} />}
+      {taken && <AlreadyHere taken={taken} onClose={() => setTaken(null)} onOpen={openDoc} onAnother={() => makeDoc(taken.name)} />}
+      {again && <FilesAlreadyHere taken={again.taken} total={again.files.length} onClose={() => setAgain(null)}
+        onSkip={() => { const { rest } = again; setAgain(null); void sendMany(rest) }}
+        onAll={() => { const all = again.files; setAgain(null); void sendMany(all) }} />}
       {newFolder && <NameDialog title="New folder" label="Folder name" placeholder="e.g. Case studies" onClose={() => setNewFolder(false)} onSave={async (name) => { await projectsApi.createFolder(projectKey, name, here); setNewFolder(false); await load() }} />}
       {newLink && <LinkDialog onClose={() => setNewLink(false)} onSave={async (b) => { const r = await projectsApi.addLink(projectKey, { ...b, folderId: here }); await intoCategory(r.file); setNewLink(false); await load() }} />}
       {editing?.kind === 'folder' && <NameDialog title="Rename folder" label="Folder name" initial={editing.item.name} onClose={() => setEditing(null)} onSave={async (name) => { await projectsApi.updateFolder(editing.item.id, { name }); setEditing(null); await load() }} />}

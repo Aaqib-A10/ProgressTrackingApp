@@ -238,6 +238,8 @@ describe('the self check', () => {
     const apiFails = checks.filter((c) => c.category.startsWith('api') && c.result === 'FAIL').map((c) => `${c.name}: ${c.detail}`)
     expect(apiFails).toEqual([])
     expect(checks.filter((c) => c.category === 'api-read' && c.result !== 'SKIP').length).toBeGreaterThan(100)
+    // The company's whole data as one file is never fetched every hour.
+    expect(checks.find((c) => c.name === 'GET /api/company/export')?.result).toBe('SKIP')
     expect(checks.filter((c) => c.category === 'api-write' && c.result !== 'SKIP').length).toBeGreaterThan(150)
     // Write endpoints really reached their save and were stopped.
     expect(checks.some((c) => c.name === 'POST /api/attendance/check-in' && /stopped by test mode/.test(c.detail ?? ''))).toBe(true)

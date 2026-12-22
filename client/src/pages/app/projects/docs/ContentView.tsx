@@ -6,13 +6,14 @@ import { Modal } from '../../../../components/ui/Modal'
 import { useToast } from '../../../../components/ui/Toast'
 import { PersonAvatar, fieldCls, fmtAgo, fmtDateTime } from '../../../../components/projects/pmUi'
 import { useAuth } from '../../../../lib/auth'
-import { errMsg, projectsApi, type FileStatus, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
+import { errMsg, projectsApi, type FileStatus, type NameTaken, type PersonRef, type PmFileItem } from '../../../../lib/projectsApi'
 import { docsApi, type ContentMap, type ContentPage, type ContentSection } from '../../../../lib/pmDocsApi'
 import { cn } from '../../../../lib/cn'
 import { CATEGORY_TONES, CategoriesDialog, FloatingMenu, LiveLink, MenuButton, STATUSES } from '../FileStatus'
 import { copyLink, pageUrl } from '../projectLinks'
 import { ChangedBadge, HandOver, StatusMenu, WorkflowButtons } from './workflow'
 import { PeriodSummary } from './PeriodSummary'
+import { AlreadyHere, CopiesBar, askNames } from '../Copies'
 
 /**
  * The Content tab of a project: every page the team writes, by section (Home page, Services,
@@ -38,6 +39,8 @@ export function ContentView({ projectKey }: { projectKey: string }) {
   const [who, setWho] = useState<Who>('')
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState<{ sectionId: string | null } | null>(null)
+  // A page of that name is in the project already: open it, or make another all the same.
+  const [taken, setTaken] = useState<{ found: NameTaken; sectionId: string | null } | null>(null)
   const [managing, setManaging] = useState(false)
   const [importing, setImporting] = useState(false)
   const [deleting, setDeleting] = useState<ContentPage | null>(null)
@@ -78,6 +81,7 @@ export function ContentView({ projectKey }: { projectKey: string }) {
   const filtering = !!term || !!status || !!who
 
   const patch = (f: PmFileItem) => setData((d) => d && { ...d, sections: d.sections.map((s) => ({ ...s, pages: s.pages.map((p) => (p.id === f.id ? { ...p, ...f } : p)) })) })
+  const make = async (name: string, sectionId: string | null) => { const r = await docsApi.create(projectKey, { name, categoryId: sectionId }); navigate(`/app/projects/${projectKey}/docs/${r.file.id}`) }
   const open = (p: ContentPage) => navigate(`/app/projects/${projectKey}/docs/${p.id}`)
 
   /** Put a page at a place in a section (its own or another) and save the new order. */
@@ -174,6 +178,8 @@ export function ContentView({ projectKey }: { projectKey: string }) {
       )}
 
       {all.length > 0 && <PeriodSummary projectKey={projectKey} person={person} onPerson={(id) => setWho(id ? `p:${id}` : '')} refresh={stamp} />}
+
+      {all.length > 0 && <div className="mt-4 empty:hidden"><CopiesBar projectKey={projectKey} canTidy={data.perms.canAdd} stamp={stamp} onChanged={() => void load()} /></div>}
 
       {all.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-card px-6 py-14 text-center">
@@ -323,7 +329,8 @@ export function ContentView({ projectKey }: { projectKey: string }) {
           {menu.page.canDelete && <><div className="my-1 border-t border-line" /><MenuButton danger onClick={() => { setDeleting(menu.page); setMenu(null) }}><Trash2 size={14} />Delete</MenuButton></>}
         </FloatingMenu>
       )}
-      {adding && <NewPage sections={data.sections} sectionId={adding.sectionId} onClose={() => setAdding(null)} onCreate={async (name, sectionId) => { const r = await docsApi.create(projectKey, { name, categoryId: sectionId }); navigate(`/app/projects/${projectKey}/docs/${r.file.id}`) }} />}
+      {adding && <NewPage sections={data.sections} sectionId={adding.sectionId} onClose={() => setAdding(null)} onCreate={async (name, sectionId) => { const [found] = await askNames(projectKey, 'DOC', [name]); if (found) { setAdding(null); setTaken({ found, sectionId }) } else await make(name, sectionId) }} />}
+      {taken && <AlreadyHere taken={taken.found} onClose={() => setTaken(null)} onOpen={(id) => navigate(`/app/projects/${projectKey}/docs/${id}`)} onAnother={() => make(taken.found.name, taken.sectionId)} />}
       {importing && <Suspense fallback={null}><ImportDialog projectKey={projectKey} sections={data.sections} canApprove={data.perms.canApprove} onClose={() => setImporting(false)} onDone={() => void load()} /></Suspense>}
       {managing && <CategoriesDialog projectKey={projectKey} categories={data.sections.filter((s) => s.id).map((s) => ({ id: s.id!, name: s.name, color: s.color, count: s.pages.length, canEdit: s.canEdit }))} onClose={() => setManaging(false)} onChanged={() => void load()} />}
       {deleting && (

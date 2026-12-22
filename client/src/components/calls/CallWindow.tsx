@@ -32,7 +32,7 @@ export function CallWindow() {
       if (!ctx?.call || ctx.minimized || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
       const t = e.target as HTMLElement | null
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return
-      const k = e.key.toLowerCase()
+      const k = e.key?.toLowerCase()
       if (k === 'escape') {
         if (ctx.panel) ctx.setPanel(null)
         else ctx.setMinimized(true)

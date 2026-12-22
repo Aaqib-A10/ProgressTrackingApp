@@ -14,9 +14,10 @@ import { parse, viewer } from '../lib/pm/http'
 import { isOn } from '../lib/flags'
 import { DateTime } from 'luxon'
 import { companyTz, periodRange } from '../lib/time'
-import { applyStatus, recordFileEvent } from '../lib/pm/docs'
+import { applyStatus, editingNow, recordFileEvent } from '../lib/pm/docs'
 import { closePageTasks, givePageTask, hidePageTasks, renamePageTasks, reopenPageTasks, restorePageTasks, type PageRole, type PageTask } from '../lib/pm/pageTasks'
 import { captureError } from '../lib/health/errors'
+import { baseKey, findCopies, nameKey, textWanted, type CopyRow } from '../lib/pm/copies'
 import { pmNotify, trunc } from '../lib/pm/pmNotify'
 import { projectAdminIds, projectMemberIds } from '../lib/pm/access'
 import { recordActivity } from '../lib/audit'
@@ -464,6 +465,83 @@ function locationOf(a: Access, folderId: string | null): string {
 
 const textMatch = (w: string) => ({ contains: w, mode: 'insensitive' as const })
 
+// ---------- One document, one time (members) ----------
+
+/** What this member may see of a project, without the Trash and the folders locked away from them. */
+const seenWhere = (a: Access) => ({
+  projectId: a.project.id, deletedAt: null,
+  ...(a.hidden.size ? { OR: [{ folderId: null }, { folderId: { notIn: [...a.hidden] } }] } : {}),
+})
+
+/** GET /api/projects/:key/files/copies — what is in the project more than once (lib/pm/copies), and the empty folders named after a document. */
+export async function listCopies(req: AuthedRequest, res: Response): Promise<void> {
+  const a = await memberAccess(req, req.params.key)
+  const pid = a.project.id
+  const [rows, comments, shares, links] = await Promise.all([
+    prisma.pmFile.findMany({
+      where: { ...seenWhere(a), kind: { in: ['DOC', 'FILE'] } }, orderBy: { createdAt: 'desc' }, take: 5000,
+      select: { id: true, kind: true, name: true, size: true, status: true, liveUrl: true, categoryId: true, assigneeId: true, createdAt: true, versionAt: true, folderId: true, doc: { select: { words: true, updatedAt: true, editingById: true, editingAt: true } } },
+    }),
+    prisma.pmDocComment.groupBy({ by: ['fileId'], where: { file: { projectId: pid }, resolvedAt: null, deletedAt: null }, _count: { _all: true } }),
+    prisma.pmFileShare.findMany({ where: { projectId: pid }, select: { fileId: true, folderId: true } }),
+    prisma.pmFileLink.findMany({ where: { projectId: pid, revokedAt: null, expiresAt: { gt: new Date() } }, select: { fileId: true, folderId: true } }),
+  ])
+  // Talked about, shared with someone or opened by a link from outside: this very one is needed.
+  const needed = new Set([...comments, ...shares, ...links].map((x) => x.fileId))
+  const neededFolders = new Set([...shares, ...links].map((x) => x.folderId))
+  const list: CopyRow[] = rows.map((f) => ({
+    id: f.id, kind: f.kind, name: f.name, size: f.size, words: f.doc?.words ?? 0, status: f.status, liveUrl: f.liveUrl, hasCategory: !!f.categoryId,
+    busy: !!f.assigneeId || needed.has(f.id) || !!(f.doc && editingNow(f.doc)), lock: innermostLock(a.tree, f.folderId), changedAt: (f.doc?.updatedAt ?? f.versionAt ?? f.createdAt).getTime(), createdAt: f.createdAt.getTime(),
+  }))
+  // What is in the possible copies: the database makes a mark of the words and counts the pictures, so no text is read here.
+  const wanted = textWanted(list)
+  const marks = new Map((wanted.length ? await prisma.$queryRaw<{ id: string; mark: string }[]>`
+    SELECT f.id, md5(btrim(regexp_replace(coalesce(f."textContent", ''), '\\s+', ' ', 'g'))) || '-' ||
+      ((length(d.content::text) - length(replace(d.content::text, '"docImage"', ''))) / length('"docImage"'))::text AS mark
+    FROM "PmFile" f JOIN "PmDoc" d ON d."fileId" = f.id
+    WHERE f."projectId" = ${pid} AND f.id = ANY(${wanted})` : []).map((m) => [m.id, m.mark]))
+  const groups = findCopies(list, marks)
+  const ids = [...new Set(groups.flatMap((g) => [g.keep, ...g.copies.map((c) => c.id)]))]
+  const full = new Map((ids.length ? await prisma.pmFile.findMany({ where: { id: { in: ids } }, include: FILE_INCLUDE }) : []).map((f) => [f.id, f]))
+  const out = (id: string) => { const f = full.get(id); return f ? { ...fileOut(f, a), location: locationOf(a, f.folderId) } : null }
+
+  // Folders with nothing at all in them (also nothing this person cannot see), named after a document.
+  const names = new Set(list.filter((r) => r.kind === 'DOC').map((r) => nameKey(r.name)))
+  const inFolders = await prisma.pmFile.groupBy({ by: ['folderId'], where: { projectId: a.project.id, deletedAt: null, folderId: { not: null } }, _count: { _all: true } })
+  const filled = new Set(inFolders.map((x) => x.folderId))
+  const isEmpty = (id: string) => subtreeOf(a.tree, id).every((x) => x === id ? !filled.has(x) : !!a.tree.byId.get(x)?.deletedAt)
+  const hollow = [...a.tree.byId.values()].filter((f) => !f.deletedAt && !f.locked && !a.hidden.has(f.id) && !neededFolders.has(f.id) && names.has(nameKey(f.name)) && isEmpty(f.id)).map((f) => f.id)
+  const folders = hollow.length ? await prisma.pmFolder.findMany({ where: { id: { in: hollow }, deletedAt: null }, orderBy: { name: 'asc' }, include: { createdBy: PERSON } }) : []
+
+  res.json({
+    groups: groups.flatMap((g) => {
+      const keep = out(g.keep)
+      const copies = g.copies.flatMap((c) => { const f = out(c.id); return f ? [{ file: f, reason: c.reason, sameText: c.sameText, tick: c.tick && f.canDelete }] : [] })
+      return keep && copies.length ? [{ keep, copies }] : []
+    }).sort((x, y) => x.keep.name.localeCompare(y.keep.name)),
+    folders: folders.map((f) => ({ ...folderOut(f, a, 0), location: locationOf(a, f.parentId) })),
+  })
+}
+
+const namesSchema = z.object({ kind: z.enum(['DOC', 'FILE']), names: z.array(z.string().max(300)).min(1).max(500) })
+
+/** POST /api/projects/:key/files/names — which of these names the project already has, and where (asked before something is added). */
+export async function namesTaken(req: AuthedRequest, res: Response): Promise<void> {
+  const a = await memberAccess(req, req.params.key)
+  const { kind, names } = parse(namesSchema, req.body)
+  const rows = await prisma.pmFile.findMany({
+    where: { ...seenWhere(a), kind }, orderBy: { updatedAt: 'desc' }, take: 5000,
+    select: { id: true, name: true, size: true, folderId: true, status: true, updatedAt: true, uploadedBy: PERSON, category: { select: { name: true } } },
+  })
+  const at = new Map<string, typeof rows>()
+  for (const r of rows) for (const k of new Set([nameKey(r.name), baseKey(r.name)])) at.set(k, [...(at.get(k) ?? []), r])
+  res.json({
+    taken: names.flatMap((name) => (at.get(nameKey(name)) ?? []).slice(0, 5).map((r) => ({
+      name, file: { id: r.id, name: r.name, size: r.size, folderId: r.folderId, status: r.status, location: locationOf(a, r.folderId), category: r.category?.name ?? null, uploadedBy: r.uploadedBy, updatedAt: r.updatedAt.toISOString() },
+    }))),
+  })
+}
+
 // ---------- Listing (members) ----------
 
 /** GET /api/projects/:key/files?folder=<id|tasks>&q= — one folder, or what matches a search across the project. */
@@ -846,6 +924,11 @@ export async function trashFolder(req: AuthedRequest, res: Response): Promise<vo
   if (folder.deletedAt) { res.status(204).end(); return }
   if (!mayDeleteFolder(a, folder)) throw new HttpError(403, 'Only the person who made this folder or a project admin can delete it')
   const ids = subtreeOf(a.tree, folder.id)
+  // "Only if it is empty" (the tidy-up window): something was put in it meanwhile, so it stays.
+  if (req.query.onlyEmpty === '1') {
+    const inside = ids.some((x) => x !== folder.id && !a.tree.byId.get(x)?.deletedAt) || !!(await prisma.pmFile.findFirst({ where: { projectId: a.project.id, folderId: { in: ids }, deletedAt: null }, select: { id: true } }))
+    if (inside) throw new HttpError(409, `The folder "${trunc(folder.name, 60)}" is not empty any more`)
+  }
   const mark = { deletedAt: new Date(), deletedById: a.me.id, trashRoot: folder.id }
   const inside = (await prisma.pmFile.findMany({ where: { projectId: a.project.id, folderId: { in: ids }, deletedAt: null }, select: { id: true } })).map((f) => f.id)
   await prisma.$transaction([

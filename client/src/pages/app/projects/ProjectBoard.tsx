@@ -119,7 +119,8 @@ export default function ProjectBoard() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (e.key.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey) return
+      // The browser's own autofill sends a key press with no key in it.
+      if (e.key?.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey) return
       if (t.closest('input,textarea,select,[contenteditable=true],[role=dialog]')) return
       if (data?.perms.canContribute) { e.preventDefault(); setCreating(true) }
     }

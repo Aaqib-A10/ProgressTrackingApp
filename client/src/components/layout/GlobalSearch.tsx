@@ -83,7 +83,7 @@ export function CommandPalette() {
   useEffect(() => {
     const show = () => { setOpen(true); setCursor(0) }
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); setCursor(0) }
+      if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); setCursor(0) }
     }
     window.addEventListener(OPEN_EVENT, show)
     window.addEventListener('keydown', onKey)

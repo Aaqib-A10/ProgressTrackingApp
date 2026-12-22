@@ -78,6 +78,7 @@ const SKIP: { re: RegExp; writesOnly?: boolean; why: string }[] = [
   { re: /^\/api\/guest\b/, why: 'Public guest call links' },
   { re: /^\/api\/system-health\b/, writesOnly: true, why: 'Part of System Health itself' },
   { re: /^\/api\/push\/test$/, why: 'Sends a test pop-up' },
+  { re: /^\/api\/company\/export$/, why: "The company's whole data as one file: too big to fetch every hour" },
 ]
 
 function skipReason(e: Endpoint): string | null {

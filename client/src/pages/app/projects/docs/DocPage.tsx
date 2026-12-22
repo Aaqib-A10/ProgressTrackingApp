@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import {
   AlertTriangle, ArrowLeft, CaseSensitive, Check, ChevronDown, ChevronUp, CloudOff, Download, FileText, FileUp, GitCompareArrows, History, Info, Loader2, MessageSquare,
   Link2, MoreHorizontal, PenLine, Printer, Search, X,
 } from 'lucide-react'
 import { useToast } from '../../../../components/ui/Toast'
+import { BackLink } from '../../../../components/ui/BackLink'
 import { fmtAgo } from '../../../../components/projects/pmUi'
 import { useAuth } from '../../../../lib/auth'
 import { flagOn } from '../../../../lib/flags'
@@ -53,7 +54,7 @@ export default function DocPage() {
       <div className="mx-auto mt-16 max-w-md text-center">
         <FileText size={28} className="mx-auto text-ink-faint" />
         <p className="mt-3 text-body-lg font-medium text-ink">{error || 'Documents are switched off for your company.'}</p>
-        <Link to={`/app/projects/${key}?view=content`} className="mt-4 inline-flex items-center gap-1.5 text-body-md font-medium text-primary-ink hover:underline"><ArrowLeft size={14} />Back to the project</Link>
+        <BackLink to={`/app/projects/${key}?view=content`} label="Go back" className="mt-4 inline-flex items-center gap-1.5 text-body-md font-medium text-primary-ink hover:underline"><ArrowLeft size={14} />Go back</BackLink>
       </div>
     )
   }
@@ -398,7 +399,7 @@ function DocEditor({ first }: { first: DocOpen }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return
-      const k = e.key.toLowerCase()
+      const k = e.key?.toLowerCase()
       if (k === 'f') { e.preventDefault(); setFinding(true) }
       else if (k === 's') { e.preventDefault(); void saveNow() }
     }
@@ -435,7 +436,7 @@ function DocEditor({ first }: { first: DocOpen }) {
     <div className="-mx-4 -mt-4 sm:-mx-8 sm:-mt-7" style={{ ['--doc-head' as string]: `${box.head}px` }}>
       <div ref={head} className="sticky z-20 border-b border-line bg-card shadow-xs" style={{ top: -box.pad }}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
-          <Link to={back} title="Back to the project" aria-label="Back to the project" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></Link>
+          <BackLink to={back} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></BackLink>
           <FileText size={18} className="shrink-0 text-primary-ink" />
           <div className="min-w-[140px] flex-1 basis-[220px]">
             <input

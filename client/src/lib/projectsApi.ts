@@ -265,6 +265,11 @@ export interface FilesListing {
   taskFiles: number
   search?: string | null
 }
+/** Something the project has more than once: the one to keep, and the others (server lib/pm/copies). */
+export interface FileCopy { file: PmFileItem; reason: 'NAME' | 'SAME' | 'TEXT'; sameText: boolean; /** Offered for the Trash at once. */ tick: boolean }
+export interface CopiesListing { groups: { keep: PmFileItem; copies: FileCopy[] }[]; folders: PmFolderItem[] }
+/** A name asked about, and the document or file that has it already. */
+export interface NameTaken { name: string; file: { id: string; name: string; size: number; folderId: string | null; status: FileStatus | null; location: string; category: string | null; uploadedBy: PersonRef; updatedAt: string } }
 export interface FolderLock { locked: boolean; createdBy: PersonRef; canEdit: boolean; people: PersonRef[]; members: (PersonRef & { role: string })[] }
 export interface SharePerson { id: string; name: string; department: string | null }
 export interface FileShare { id: string; user: SharePerson; canEdit: boolean; sharedBy: PersonRef; sharedAt: string; canChange: boolean }
@@ -411,9 +416,12 @@ export const projectsApi = {
     const qs = p.toString()
     return api.get<FilesListing>(`/projects/${k(key)}/files${qs ? `?${qs}` : ''}`)
   },
+  copies: (key: string) => api.get<CopiesListing>(`/projects/${k(key)}/files/copies`),
+  namesTaken: (key: string, kind: 'DOC' | 'FILE', names: string[]) => api.post<{ taken: NameTaken[] }>(`/projects/${k(key)}/files/names`, { kind, names }),
   allFolders: (key: string) => api.get<{ folders: { id: string; name: string; parentId: string | null }[] }>(`/projects/${k(key)}/files/folders`),
   createFolder: (key: string, name: string, parentId: string | null) => api.post<{ folder: PmFolderItem }>(`/projects/${k(key)}/files/folders`, { name, parentId }),
   updateFolder: (id: string, body: { name?: string; parentId?: string | null }) => api.patch<{ folder: PmFolderItem }>(`/projects/files/folders/${id}`, body),
+  trashEmptyFolder: (id: string) => api.del(`/projects/files/folders/${id}?onlyEmpty=1`),
   trashFolder: (id: string) => api.del(`/projects/files/folders/${id}`),
   uploadFile: (key: string, file: File, folderId: string | null) => api.postRaw<{ file: PmFileItem }>(`/projects/${k(key)}/files/upload?name=${encodeURIComponent(file.name)}${folderId ? `&folder=${encodeURIComponent(folderId)}` : ''}`, file, file.type || 'application/octet-stream'),
   addLink: (key: string, body: { url: string; name?: string; description?: string; folderId: string | null }) => api.post<{ file: PmFileItem }>(`/projects/${k(key)}/files/links`, body),

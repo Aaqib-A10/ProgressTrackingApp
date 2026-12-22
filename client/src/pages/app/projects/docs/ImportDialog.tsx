@@ -30,7 +30,12 @@ interface Job {
   metaDescription?: string | null
   pageUrl?: string | null
   reviewed?: boolean
-  state: 'waiting' | 'working' | 'done' | 'failed'
+  /** 'here': the project has a page of this name already, so it was left out. */
+  state: 'waiting' | 'working' | 'done' | 'failed' | 'here'
+  /** The person said to bring it in all the same. */
+  anyway?: boolean
+  /** The section the page of this name is in. */
+  where?: string
   error?: string
   pictures?: number
   dropped?: number
@@ -38,6 +43,11 @@ interface Job {
 }
 
 type EditRow = ImportedRow & { on: boolean; here: boolean }
+
+/** Which Google Doc a link opens (its tabs are one document). */
+const docOf = (url: string | null | undefined) => /\/document\/(?:u\/\d+\/)?d\/([\w-]+)/.exec(url ?? '')?.[1] ?? null
+/** Names compared as the server does: capitals, spaces and signs do not count. */
+const plainName = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').trim() || s.trim().toLowerCase()
 
 const SOURCES: { key: Source; icon: typeof Table2; title: string; text: string }[] = [
   { key: 'sheet', icon: Table2, title: 'Google Sheet of pages', text: 'A sheet that lists the pages, each with a link to its Google Doc. Every page and its document is brought in.' },
@@ -86,17 +96,21 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
 
   // What is already in the project, so the same page is not brought in twice.
   const already = useMemo(() => new Set(sections.flatMap((s) => s.pages.map((p) => key(s.id ? s.name : null, p.name)))), [sections])
+  // The same name in another section is most often the same page too: left out unless the person ticks it.
+  const names = useMemo(() => new Map(sections.flatMap((s) => s.pages.map((p) => [plainName(p.name), s.id ? s.name : 'No section'] as const))), [sections])
 
   const rowsOf = (i: number): EditRow[] => {
     if (edits[i]) return edits[i]
     const t = sheet?.tabs[i]
     if (!t) return []
-    return t.rows.map((r) => ({ ...r, on: r.kind !== 'SKIP', here: false }))
+    return t.rows.map((r) => ({ ...r, on: r.kind !== 'SKIP' && !(r.kind === 'PAGE' && names.has(plainName(r.name))), here: false }))
   }
   const shown = useMemo(() => withSections(rowsOf(tab)).map((r) => ({ ...r, here: r.kind === 'PAGE' && already.has(key(r.under, r.name)) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sheet, tab, edits, already])
+    [sheet, tab, edits, already, names])
   const chosen = shown.filter((r) => r.kind === 'PAGE' && r.on && !r.here && r.name.trim() && (r.googleDoc || emptyToo))
+  // Rows that link to one and the same Google Doc: each page would get the whole of it.
+  const oneDoc = useMemo(() => { const m = new Map<string, number>(); for (const r of chosen) { const d = r.googleDoc ? docOf(r.docUrl) : null; if (d) m.set(d, (m.get(d) ?? 0) + 1) } return Math.max(0, ...m.values()) }, [chosen])
   const setRow = (id: string, patch: Partial<EditRow>) => setEdits((e) => ({ ...e, [tab]: rowsOf(tab).map((r) => (r.id === id ? { ...r, ...patch } : r)) }))
   const setAll = (on: boolean) => setEdits((e) => ({ ...e, [tab]: rowsOf(tab).map((r) => (r.kind === 'PAGE' ? { ...r, on } : r)) }))
 
@@ -131,14 +145,21 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
     const sectionId = (j: Job) => (j.section ? ids.get(j.section.toLowerCase()) ?? null : null)
 
     const done = new Map<string, string>()
+    // Made in this very run: two links to the same document make one page.
+    const fresh = new Map<string, string>()
     const one = async (job: Job) => {
       patchJob(job.id, { state: 'working' })
       let fileId: string | null = null
+      let mine = ''
       try {
         let html: string | null = null
         let name = job.name
         if (job.docUrl) { const r = await docsApi.importGoogleDoc(projectKey, job.docUrl); html = r.html; if (!name) name = r.name ?? '' }
-        else if (job.file) html = (await docsApi.convertWord(projectKey, job.file, job.file.name)).html
+        // Asked just before it is made (the name of a Google Doc is known only now).
+        const where = job.anyway ? undefined : names.get(plainName(name)) ?? fresh.get(plainName(name))
+        if (where !== undefined && name.trim()) { patchJob(job.id, { state: 'here', name: name.trim(), where }); return }
+        if (name.trim()) { fresh.set(plainName(name), job.section ?? 'No section'); mine = plainName(name) }
+        if (job.file) html = (await docsApi.convertWord(projectKey, job.file, job.file.name)).html
         const res = await docsApi.create(projectKey, {
           name: name.trim() || 'Untitled page', categoryId: sectionId(job), imported: true,
           ...(job.metaTitle ? { metaTitle: job.metaTitle.slice(0, 300) } : {}), ...(job.metaDescription ? { metaDescription: job.metaDescription.slice(0, 1000) } : {}), ...(job.pageUrl ? { pageUrl: job.pageUrl.slice(0, 500) } : {}),
@@ -157,6 +178,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
       } catch (e) {
         // A page made without its text is taken away again, so trying once more does not leave two.
         if (fileId) { try { await projectsApi.trashFile(fileId) } catch { /* it stays, empty */ } }
+        if (mine) fresh.delete(mine)
         patchJob(job.id, { state: 'failed', error: errMsg(e, 'It could not be brought in') })
       }
     }
@@ -178,7 +200,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
 
   const startSheet = () => run(chosen.map((r) => ({
     id: `${tab}:${r.id}`, name: r.name.trim().slice(0, 200), section: r.under, docUrl: r.googleDoc ? r.docUrl : null,
-    metaTitle: r.metaTitle, metaDescription: r.metaDescription, pageUrl: r.pageUrl, reviewed: r.reviewed, state: 'waiting' as const,
+    metaTitle: r.metaTitle, metaDescription: r.metaDescription, pageUrl: r.pageUrl, reviewed: r.reviewed, anyway: true, state: 'waiting' as const,
   })))
   const linkList = links.split(/\s+/).map((x) => x.trim()).filter((x) => /docs\.google\.com\/document\//.test(x))
   const sectionName = sections.find((s) => s.id === intoSection)?.name ?? null
@@ -187,7 +209,8 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
 
   const failed = jobs.filter((j) => j.state === 'failed')
   const finished = jobs.filter((j) => j.state === 'done').length
-  const settled = jobs.filter((j) => j.state === 'done' || j.state === 'failed').length
+  const left = jobs.filter((j) => j.state === 'here')
+  const settled = jobs.filter((j) => j.state === 'done' || j.state === 'failed' || j.state === 'here').length
   const close = () => { stop.current = true; onClose() }
 
   const sectionPicker = (
@@ -217,6 +240,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
       ? <Button variant="secondary" onClick={() => { stop.current = true }}>Stop after the ones in hand</Button>
       : <>
         {failed.length > 0 && <Button variant="secondary" leadingIcon={<RotateCcw size={15} />} onClick={() => void run(failed)}>Try the {failed.length} again</Button>}
+        {left.length > 0 && <Button variant="secondary" onClick={() => void run(left.map((j) => ({ ...j, anyway: true })))}>Bring in the {left.length} already here too</Button>}
         {sheet && <Button variant="secondary" onClick={() => setStep('check')}>Another tab of the sheet</Button>}
         <Button onClick={close}>Done</Button>
       </>
@@ -322,6 +346,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
                       <td className="truncate px-2 py-1.5">
                         {r.kind !== 'PAGE' ? <span className="text-ink-faint" title={r.note ?? undefined}>{r.kind === 'SKIP' ? r.note ?? '' : ''}</span>
                           : r.here ? <span className="text-ink-muted">Already in Metriq</span>
+                            : !r.on && names.has(plainName(r.name)) ? <span className="text-ink-muted" title={`Already in ${names.get(plainName(r.name))}`}>Already in {names.get(plainName(r.name))}</span>
                             : r.googleDoc ? <a href={r.docUrl!} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-primary-ink hover:underline"><FileText size={13} />Google Doc</a>
                               : <span className="text-ink-muted">{r.docUrl ? 'Not a Google Doc' : 'None'}: empty page</span>}
                       </td>
@@ -331,7 +356,8 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
               </tbody>
             </table>
           </div>
-          <p className="text-body-sm text-ink-muted">We guessed what each row is. Change “This row is” where we guessed wrong, and fix a name by typing over it. Pages this project already has under the same name and section are left out.</p>
+          <p className="text-body-sm text-ink-muted">We guessed what each row is. Change “This row is” where we guessed wrong, and fix a name by typing over it. Pages this project already has under the same name and section are left out; one with the same name in another section is not ticked, tick it to bring it in too.</p>
+          {oneDoc > 1 && <p className="flex items-start gap-2 rounded-btn bg-warning/10 px-3 py-2 text-body-sm text-ink"><AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning-ink" />{oneDoc} rows link to the same Google Doc, so each of those pages would get the whole document, with the text of all of them. Give each page a document of its own first, or untick them.</p>}
         </div>
       )}
 
@@ -339,7 +365,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
         <div className="space-y-3">
           <div>
             <div className="mb-1.5 flex items-baseline justify-between text-body-sm">
-              <span className="font-medium text-ink">{running ? `${settled} of ${jobs.length}` : `${finished} ${finished === 1 ? 'page' : 'pages'} brought in${failed.length ? `, ${failed.length} could not be` : ''}`}</span>
+              <span className="font-medium text-ink">{running ? `${settled} of ${jobs.length}` : `${finished} ${finished === 1 ? 'page' : 'pages'} brought in${failed.length ? `, ${failed.length} could not be` : ''}${left.length ? `, ${left.length} already here` : ''}`}</span>
               {running && <span className="text-ink-muted">You can keep this window open and work in another tab.</span>}
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={jobs.length} aria-valuenow={settled}>
@@ -356,6 +382,7 @@ export default function ImportDialog({ projectKey, sections, canApprove, onClose
                 <span className="min-w-0 flex-1">
                   <span className={cn('block truncate', j.state === 'waiting' ? 'text-ink-muted' : 'text-ink')}>{j.name || j.docUrl || 'Document'}</span>
                   {j.state === 'failed' && <span className="block text-danger-ink">{j.error}</span>}
+                  {j.state === 'here' && <span className="block text-ink-muted">Already here, in {j.where}: left out</span>}
                   {j.state === 'done' && !!j.dropped && <span className="block text-ink-muted">{j.dropped} {j.dropped === 1 ? 'picture' : 'pictures'} could not be kept (too big, or a kind we do not keep).</span>}
                 </span>
                 <span className="shrink-0 text-ink-muted">{j.section ?? ''}</span>

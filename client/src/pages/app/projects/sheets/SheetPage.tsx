@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowLeft, Check, CloudOff, Copy, Download, Eye, FileSym
 import { Button } from '../../../../components/ui/Button'
 import { Modal } from '../../../../components/ui/Modal'
 import { useToast } from '../../../../components/ui/Toast'
+import { BackLink } from '../../../../components/ui/BackLink'
 import { PersonAvatar, fmtAgo, fmtDateTime } from '../../../../components/projects/pmUi'
 import { useAuth } from '../../../../lib/auth'
 import { flagOn } from '../../../../lib/flags'
@@ -47,7 +48,7 @@ export default function SheetPage() {
       <div className="mx-auto mt-16 max-w-md text-center">
         <Table2 size={28} className="mx-auto text-ink-faint" />
         <p className="mt-3 text-body-lg font-medium text-ink">{error || 'Sheets are switched off for your company.'}</p>
-        <Link to={`/app/projects/${key}?view=sheets`} className="mt-4 inline-flex items-center gap-1.5 text-body-md font-medium text-primary-ink hover:underline"><ArrowLeft size={14} />Back to the project</Link>
+        <BackLink to={`/app/projects/${key}?view=sheets`} label="Go back" className="mt-4 inline-flex items-center gap-1.5 text-body-md font-medium text-primary-ink hover:underline"><ArrowLeft size={14} />Go back</BackLink>
       </div>
     )
   }
@@ -270,7 +271,7 @@ function Sheet({ first }: { first: SheetOpen }) {
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (dirty.current || saving.current || handle.current?.isTyping()) { e.preventDefault(); e.returnValue = '' } }
     const hidden = () => { if (document.hidden && dirty.current) void saveNow() }
-    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void settle() } }
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key?.toLowerCase() === 's') { e.preventDefault(); void settle() } }
     window.addEventListener('beforeunload', warn)
     document.addEventListener('visibilitychange', hidden)
     window.addEventListener('keydown', key, true)
@@ -418,7 +419,7 @@ function Sheet({ first }: { first: SheetOpen }) {
     <div ref={wrap} className="-mx-4 -mt-4 sm:-mx-8 sm:-mt-7" style={{ marginBottom: -box.padB }}>
       <div ref={head} className="border-b border-line bg-card">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
-          <Link to={back} title="Back to the project's sheets" aria-label="Back to the project's sheets" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></Link>
+          <BackLink to={back} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-slate-100 hover:text-ink"><ArrowLeft size={16} /></BackLink>
           <Table2 size={18} className="shrink-0 text-green-ink" />
           <div className="min-w-[140px] flex-1 basis-[220px]">
             <input
