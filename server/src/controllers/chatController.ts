@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { removeThumbs, sendThumb } from '../lib/thumbs'
+import { sendLight, warmLight } from '../lib/videoLight'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
@@ -645,6 +646,7 @@ export async function finishUpload(req: AuthedRequest, res: Response): Promise<v
   const storedName = companyFileName(u.ext)
   await ensureFolderFor(UPLOAD_DIR, storedName, u.size)
   await fs.rename(u.tmp, path.join(UPLOAD_DIR, storedName))
+  warmLight(path.join(UPLOAD_DIR, storedName), u.name)
   const msg = await prisma.chatMessage.create({
     data: {
       conversationId: u.conversationId,
@@ -685,6 +687,8 @@ export async function downloadFile(req: AuthedRequest, res: Response): Promise<v
   const isMedia = /^(image\/(png|jpe?g|gif|webp)|video\/(webm|mp4|quicktime|ogg|x-m4v)|audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac))$/i.test(msg.fileMime ?? '')
   // A picture in the conversation comes as a small copy when the page asks for one (?w=, lib/thumbs.ts).
   if (isMedia && req.query.inline === '1' && /^image\//i.test(msg.fileMime ?? '') && await sendThumb(req.query, res, filePath, msg.fileName ?? 'file', 'private, max-age=604800, immutable')) return
+  // A video's light copy (&light=1, lib/videoLight.ts).
+  if (isMedia && /^video\//i.test(msg.fileMime ?? '') && await sendLight(req.query, res, filePath, msg.fileName ?? 'file', 'private, max-age=604800, immutable')) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
   // A sent file never changes: let the browser keep it instead of fetching it on every view.
   res.setHeader('Cache-Control', 'private, max-age=604800, immutable')

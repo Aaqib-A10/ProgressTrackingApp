@@ -8,6 +8,7 @@ import { BLOCKED_EXT, MAX_FILE_BYTES, cleanName, extOf, removeStored } from '../
 import { sendStored, storeBytes } from './pmFilesController'
 import { loadSocialByPost, socialMe, type SocialCtx } from '../lib/social/access'
 import { imageSize, mediaType, storedPath } from '../lib/social/media'
+import { sendLight } from '../lib/videoLight'
 import { MAX_MINUTES, remainingOf } from '../lib/duration'
 import { postCtx } from './socialPostsController'
 
@@ -75,6 +76,7 @@ export async function commentFile(req: AuthedRequest, res: Response): Promise<vo
   const { file } = await commentFileCtx(req)
   const type = req.query.inline === '1' ? mediaType(file.name) : null
   if (type && /^video\//.test(type)) {
+    if (await sendLight(req.query, res, storedPath(file.storedName), file.name, 'private, no-cache')) return
     res.setHeader('Content-Type', type)
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'private, no-cache')

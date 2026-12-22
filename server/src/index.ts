@@ -32,6 +32,7 @@ import { fillPushSites } from './lib/push'
 import { startBreakCutoff } from './lib/breakCutoff'
 import { startBillingReminders } from './lib/billing/cron'
 import { setAuditBaseUrl, startHealthAudit } from './lib/health/audit'
+import { ffmpeg } from './lib/videoLight'
 
 const PORT = Number(process.env.PORT) || 4000
 
@@ -58,6 +59,7 @@ const app = createApp()
 app.listen(PORT, () => {
   // eslint-disable-next-line no-console
   console.log(`[server] Metriq API listening on http://localhost:${PORT}`)
+  void ffmpeg().then((p) => console.log(`[video] light copies of videos: ${p ? 'on' : 'OFF, ffmpeg was not found (videos play as they were uploaded)'}`))
   // 99 Technologies' time zone stays the one the server was set up with (APP_TIMEZONE).
   if (process.env.APP_TIMEZONE) void prisma.company.updateMany({ where: { id: HOME_COMPANY_ID }, data: { timeZone: process.env.APP_TIMEZONE } }).catch(() => undefined)
   startAttendanceReminders()

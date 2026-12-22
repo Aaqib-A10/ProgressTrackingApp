@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { LIGHT, LIGHT_TMP, NO_LIGHT } from './videoLight'
 
 /**
  * Small copies of pictures for lists and grids (a post's cover on the board, a comment's picture, a chat picture).
@@ -78,6 +79,8 @@ export async function thumbOf(full: string, name: string, width: number): Promis
 /** The small copies of a stored picture are thrown away with it. */
 export async function removeThumbs(full: string): Promise<void> {
   await Promise.all(THUMB_WIDTHS.map((w) => fs.rm(`${full}.w${w}.webp`, { force: true }).catch(() => undefined)))
+  // A video's light copy (lib/videoLight.ts) goes with it too.
+  await Promise.all([LIGHT, LIGHT_TMP, NO_LIGHT].map((x) => fs.rm(full + x, { force: true }).catch(() => undefined)))
 }
 
 /**

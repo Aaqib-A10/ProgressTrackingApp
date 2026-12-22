@@ -75,6 +75,6 @@ rsync -a --delete "$APP/client/dist/" "$WEB/"
 echo "== Restarting PulseTrack"
 pm2 restart pulsetrack-api --update-env
 sleep 5
-pm2 logs pulsetrack-api --lines 40 --nostream | grep -E "listening|\[calls\]|rror" | tail -6 || true
+pm2 logs pulsetrack-api --lines 40 --nostream | grep -E "listening|\[calls\]|\[video\]|rror" | tail -6 || true
 echo "DEPLOY DONE"
 echo "If something looks wrong: bash ~/pulsetrack/scripts/rollback.sh"

@@ -6,6 +6,12 @@ import { hashPassword } from '../lib/auth'
 import { setCompanyFlag, resetFlagCache } from '../lib/flags'
 import { HOME_COMPANY_ID } from '../lib/company'
 import { companyToday } from '../lib/time'
+import { ffmpeg, lightsDone } from '../lib/videoLight'
+import { imageSize } from '../lib/social/media'
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 // The Social workspace: social projects (a brand with its accounts and its team), a post from the
 // first words to live (written, handed to a designer, sent to a chosen person for approval, sent
@@ -661,6 +667,36 @@ describe('a clean start: a brand is a social project only once someone starts it
     // Started once: the name is taken now.
     await post(sam, '/api/social/projects', { name: 'Old Brand' }).expect(409)
   })
+})
+
+describe('the video of a post', () => {
+  it('plays as a light copy; its cover is a frame of the video itself, taken here', async () => {
+    const bin = await ffmpeg()
+    const id = (await post(sam, `/api/social/projects/${S}/posts`, { title: 'With a video', accountIds: [insta] }).expect(201)).body.post.id as string
+    const made = path.join(os.tmpdir(), `metriq-social-${process.pid}.mp4`)
+    if (bin) await new Promise<void>((done, fail) => execFile(bin, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=duration=5:size=1920x1080:rate=30', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '9M', '-minrate', '9M', '-maxrate', '9M', '-bufsize', '9M', '-pix_fmt', 'yuv420p', made], (e) => (e ? fail(e) : done())))
+    const bytes = bin ? await fs.readFile(made) : Buffer.from('not a video')
+    await fs.rm(made, { force: true })
+    const up = await request(app).post(`/api/social/posts/${id}/assets?name=promo.mp4`).set(...auth(sam)).set('Content-Type', 'video/mp4').send(bytes).expect(201)
+    const asset = up.body.post.assets.find((a: { name: string }) => a.name === 'promo.mp4') as { id: string; size: number }
+    const url = `/api/social/assets/${asset.id}/file?inline=1&v=${asset.size}`
+    await get(cora, `${url}&light=1`).expect(404)
+    await get(cora, `${url}&frame=1`).expect(404)
+    if (!bin) { await get(sam, `${url}&light=1`).expect(404); await get(sam, `${url}&frame=1`).expect(404); return }
+    await lightsDone()
+    const light = await get(sam, `${url}&light=1`).expect(200)
+    expect(light.headers['content-type']).toContain('video/mp4')
+    expect(light.headers['cache-control']).toBe('private, max-age=604800')
+    expect(Number(light.headers['content-length'])).toBeLessThan(bytes.length * 0.5)
+    // The frame has the size of the video itself, not of the light copy.
+    const frame = await get(sam, `${url}&frame=2.5`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))) }).expect(200)
+    expect(frame.headers['content-type']).toContain('image/jpeg')
+    expect(imageSize(frame.body as Buffer)).toMatchObject({ width: 1920, height: 1080 })
+    // Stopped at the very end: the last frame, not nothing.
+    expect((await get(sam, `${url}&frame=5`).expect(200)).headers['content-type']).toContain('image/jpeg')
+    // Past the end, before the start, or not a number: said so, and the page uses the frame that shows.
+    for (const at of ['999', '-1', 'x', '']) expect((await get(sam, `${url}&frame=${at}`)).status, `frame=${at}`).toBe(at === '' ? 200 : 404)
+  }, 120_000)
 })
 
 describe('the posts board', () => {

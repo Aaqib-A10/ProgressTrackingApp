@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { removeThumbs, sendThumb } from '../lib/thumbs'
+import { sendLight, warmLight } from '../lib/videoLight'
 import { z } from 'zod'
 import type { PmColumnCategory, Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
@@ -642,6 +643,7 @@ export async function uploadAttachment(req: AuthedRequest, res: Response): Promi
     data: { taskId: task.id, uploadedById: ctx.me.id, storedName, originalName, mimeType: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 120), size: buf.length },
     include: { uploadedBy: { select: { id: true, name: true } } },
   })
+  warmLight(path.join(UPLOAD_DIR, storedName), originalName)
   await logActivity(task.id, ctx.me.id, 'attachment_added', { name: originalName })
   res.status(201).json({ attachment: { id: a.id, originalName: a.originalName, mimeType: a.mimeType, size: a.size, uploadedBy: a.uploadedBy, createdAt: a.createdAt.toISOString(), downloadUrl: `/api/projects/attachments/${a.id}/download`, commentId: null } })
 }
@@ -664,6 +666,8 @@ export async function downloadAttachment(req: AuthedRequest, res: Response): Pro
   const look = req.query.inline === '1' ? LOOK_TYPES[path.extname(a.originalName).replace('.', '').toLowerCase()] : undefined
   // A picture in a comment comes as a small copy when the page asks for one (?w=, lib/thumbs.ts).
   if (look?.startsWith('image/') && await sendThumb(req.query, res, filePath, a.originalName, 'private, max-age=2592000, immutable')) return
+  // A video's light copy (&light=1, lib/videoLight.ts).
+  if (look?.startsWith('video/') && await sendLight(req.query, res, filePath, a.originalName, 'private, max-age=2592000, immutable')) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
   // A picture or video looked at in a comment is kept a month with no asking (an attachment never changes under its
   // address), so a second look is at once; a download is not kept.

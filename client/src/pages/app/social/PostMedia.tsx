@@ -498,9 +498,10 @@ const Slide = ({ label, value, min, max, onChange }: { label: string; value: num
 
 function VideoTool({ post, asset, onClose, onChanged }: { post: PostDetail; asset: PostAsset; onClose: () => void; onChanged: (p: PostDetail) => void }) {
   const { addToast } = useToast()
-  const video = useRef<HTMLVideoElement>(null)
+  const video = useRef<HTMLVideoElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const itself = `${assetHref(asset.id)}?inline=1&v=${asset.size}`
 
   async function frame() {
     const v = video.current
@@ -508,16 +509,37 @@ function VideoTool({ post, asset, onClose, onChanged }: { post: PostDetail; asse
     setBusy(true)
     try {
       v.pause()
-      const c = document.createElement('canvas')
-      const scale = Math.min(1, 1920 / Math.max(v.videoWidth, v.videoHeight))
-      c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
-      c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height)
-      let blob = await toBlob(c, 0.9)
-      if (blob.size > 2 * 1024 * 1024) blob = await toBlob(c, 0.75)
-      onChanged((await socialApi.uploadAsset(post.id, blob, `cover-${Math.round(v.currentTime)}s.jpg`, { role: 'COVER', w: c.width, h: c.height })).post)
-      addToast({ type: 'success', message: `The frame at ${length(v.currentTime * 1000)} is the cover` })
+      const at = v.currentTime
+      const best = await itselfAt(at, v).catch(() => null)
+      const cover = best ?? await drawn(v, v.videoWidth, v.videoHeight)
+      const smaller = !best && v.dataset.quality === 'light'
+      onChanged((await socialApi.uploadAsset(post.id, cover.blob, `cover-${Math.round(at)}s.jpg`, { role: 'COVER', w: cover.w, h: cover.h })).post)
+      addToast({ type: 'success', message: `The frame at ${length(at * 1000)} is the cover${smaller ? `, at ${cover.w} by ${cover.h}: pick "Full" on the video and take it again for a larger one` : ''}` })
       onClose()
     } catch (e) { addToast({ type: 'error', message: whyNot(e, 'That frame could not be taken: upload a picture as the cover instead') }) } finally { setBusy(false) }
+  }
+
+  /** What shows, as a JPEG no larger than the networks take (2 MB). */
+  async function drawn(from: CanvasImageSource, w: number, h: number) {
+    const c = document.createElement('canvas')
+    const scale = Math.min(1, 1920 / Math.max(w, h))
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale)
+    c.getContext('2d')?.drawImage(from, 0, 0, c.width, c.height)
+    let blob = await toBlob(c, 0.9)
+    if (blob.size > 2 * 1024 * 1024) blob = await toBlob(c, 0.75)
+    return { blob, w: c.width, h: c.height }
+  }
+  /**
+   * What plays here is usually the light copy, which is smaller: the server then takes the same moment from the video
+   * as it was uploaded. Null when what plays is the video itself (the frame that shows is it).
+   */
+  async function itselfAt(at: number, v: HTMLVideoElement) {
+    if (v.dataset.quality !== 'light') return null
+    const r = await fetch(`${itself}&frame=${at.toFixed(3)}`, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(40_000) })
+    if (!r.ok) return null
+    const blob = await r.blob()
+    const bmp = await createImageBitmap(blob)
+    try { return blob.size <= 2 * 1024 * 1024 ? { blob, w: bmp.width, h: bmp.height } : await drawn(bmp, bmp.width, bmp.height) } finally { bmp.close() }
   }
 
   return (
@@ -526,7 +548,7 @@ function VideoTool({ post, asset, onClose, onChanged }: { post: PostDetail; asse
       <div className="space-y-2">
         {failed
           ? <p className="rounded-btn border border-line bg-slate-50 px-3 py-8 text-center text-body-md text-ink-muted">This browser cannot play the file (a .mov often plays only in Safari). It still goes out as it is; upload a picture as its cover.</p>
-          : <video ref={video} src={`${assetHref(asset.id)}?inline=1&v=${asset.size}`} crossOrigin="use-credentials" controls playsInline preload="metadata" onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" />}
+          : <div className="relative"><SmartVideo videoRef={video} src={itself} crossOrigin="use-credentials" preload="metadata" label={asset.name} onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" /></div>}
         <p className="text-[11.5px] tabular-nums text-ink-muted">{sizeOf(asset)}</p>
         <p className="text-body-sm text-ink-muted">Stop the video where it looks best, then use that frame as the cover.</p>
       </div>

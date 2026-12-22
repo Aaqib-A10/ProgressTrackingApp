@@ -17,6 +17,7 @@ import { isOn } from '../lib/flags'
 import { canAuto, checkTarget, defaultKind, optionsSchema, readOptions, stops } from '../lib/social/rules'
 import { rulePost, ruleTarget, sendPostNow, settle, midSend, mayBeOut, varsOf } from '../lib/social/publish'
 import { imageSize, mediaType, storedPath } from '../lib/social/media'
+import { frameOf, sendLight, warmLight } from '../lib/videoLight'
 
 /**
  * /api/social: the posts of a social project. A post is written, handed to a designer, sent to a
@@ -518,6 +519,8 @@ export async function addAsset(ctx: SocialCtx, post: SocialPost, row: NewAsset):
     flagged = await flagChanged(tx, ctx, post, cover ? 'the cover' : 'the creative')
   })
   await removeStored(old.flatMap((o) => [o.storedName, o.originalName]))
+  // A video's light copy is started now, so it is there when someone looks at it.
+  if (row.storedName && !cover) warmLight(storedPath(row.storedName), row.name)
   if (flagged) await tellChanged(ctx, post, cover ? 'the cover' : 'the creative')
 }
 
@@ -609,11 +612,24 @@ export async function assetFile(req: AuthedRequest, res: Response): Promise<void
   // A video plays in the post window (to look at it, and to pick a frame as its cover): sent as the video it is, never as a page.
   const type = req.query.inline === '1' ? mediaType(asset.name) : null
   if (type && /^video\//.test(type)) {
-    res.setHeader('Content-Type', type)
-    res.setHeader('X-Content-Type-Options', 'nosniff')
+    // One frame of it, for its cover (&frame=12.4, in seconds).
+    if (req.query.frame !== undefined) {
+      const jpg = await frameOf(storedPath(asset.storedName), asset.name, Number(req.query.frame))
+      if (!jpg) throw new HttpError(404, 'That frame could not be taken')
+      res.setHeader('Content-Type', 'image/jpeg')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.end(jpg)
+      return
+    }
     // Asked for with its size in the address (&v=): the browser keeps it a week, so a second look is at once (a cut
     // changes the size, and with it the address).
-    res.setHeader('Cache-Control', req.query.v === String(asset.size) ? 'private, max-age=604800' : 'private, no-cache')
+    const keep = req.query.v === String(asset.size) ? 'private, max-age=604800' : 'private, no-cache'
+    // Its light copy, for looking at it without the player running dry (&light=1, lib/videoLight.ts).
+    if (await sendLight(req.query, res, storedPath(asset.storedName), asset.name, keep)) return
+    res.setHeader('Content-Type', type)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cache-Control', keep)
     res.setHeader('Content-Disposition', 'inline')
     await new Promise<void>((done) => res.sendFile(storedPath(asset.storedName!), (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
     return

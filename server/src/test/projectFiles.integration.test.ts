@@ -7,6 +7,10 @@ import { setCompanyFlag, resetFlagCache } from '../lib/flags'
 import { HOME_COMPANY_ID } from '../lib/company'
 import { FILES_DIR, purgeOldTrash } from '../lib/pm/files'
 import { storageBytes } from '../lib/plans'
+import { removeThumbs } from '../lib/thumbs'
+import { ffmpeg, lightsDone } from '../lib/videoLight'
+import { execFile } from 'node:child_process'
+import os from 'node:os'
 
 // The Files tab of a project: who sees and changes what, uploads, links, search, the Trash
 // (a deleted folder takes its contents, putting it back brings them back), the nightly emptying
@@ -174,6 +178,63 @@ describe('project files', () => {
     // Still nothing for an outsider, with or without the version.
     await request(app).get(v.body.file.previewUrl).set(...auth(w.leadgenLead)).expect(404)
   })
+
+  it('a heavy video gets a light copy to look at; the video itself stays as it is', async () => {
+    // A small video has none: the page plays the video itself.
+    const small = await upload(w.itadMember, 'Clip.mp4').expect(201)
+    const none = await request(app).get(`${small.body.file.previewUrl}&light=1`).set(...auth(w.inventoryMember)).expect(404)
+    expect(none.body.error).toMatch(/no light copy/)
+    expect(none.headers['cache-control']).toBe('private, no-store')
+    // A file that only carries the name is refused, once.
+    const fake = await upload(w.itadMember, 'Fake.mp4', undefined, Buffer.concat([Buffer.from('#EXTM3U\n#EXTINF:10.0,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'), Buffer.alloc(5 * 1024 * 1024, 7)])).expect(201)
+    const bin = await ffmpeg()
+    if (!bin) {
+      // No ffmpeg on this machine: nothing is made and every video plays as before.
+      await request(app).get(`${fake.body.file.previewUrl}&light=1`).set(...auth(w.inventoryMember)).expect(404)
+      return
+    }
+    await lightsDone()
+    await request(app).get(`${fake.body.file.previewUrl}&light=1`).set(...auth(w.inventoryMember)).expect(404)
+    // A real one, as heavy as what comes out of an editor: 6 seconds of 1280 by 720 at 8 Mbit a second.
+    const made = path.join(os.tmpdir(), `metriq-test-${process.pid}.mp4`)
+    await new Promise<void>((done, fail) => execFile(bin, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=duration=6:size=1280x720:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '8M', '-minrate', '8M', '-maxrate', '8M', '-bufsize', '8M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', made], (e) => (e ? fail(e) : done())))
+    const heavy = await fs.readFile(made)
+    await fs.rm(made, { force: true })
+    expect(heavy.length).toBeGreaterThan(4 * 1024 * 1024)
+    const up = await upload(w.itadMember, 'Promo.mp4', undefined, heavy).expect(201)
+    const url = `${up.body.file.previewUrl}&light=1`
+    // It is started when the video arrives; while it is being made the page is told to ask again.
+    const first = await request(app).get(url).set(...auth(w.inventoryMember))
+    expect([200, 409]).toContain(first.status)
+    if (first.status === 409) { expect(first.headers['retry-after']).toBe('5'); expect(first.headers['cache-control']).toBe('private, no-store') }
+    await lightsDone()
+    const light = await request(app).get(url).set(...auth(w.inventoryMember)).expect(200)
+    expect(light.headers['content-type']).toContain('video/mp4')
+    expect(light.headers['content-disposition']).toBe('inline')
+    expect(light.headers['cache-control']).toBe('private, max-age=2592000, immutable')
+    const size = Number(light.headers['content-length'])
+    expect(size).toBeGreaterThan(10_000)
+    expect(size).toBeLessThan(heavy.length * 0.5)
+    // It comes in parts like any video, and the page can ask whether it is there without fetching it.
+    const part = await request(app).get(url).set(...auth(w.inventoryMember)).set('Range', 'bytes=0-99').expect(206)
+    expect(part.headers['content-range']).toBe(`bytes 0-99/${size}`)
+    await request(app).head(url).set(...auth(w.inventoryMember)).expect(200)
+    // The video itself is what it was, to look at in full and to download.
+    const full = await request(app).get(up.body.file.previewUrl).set(...auth(w.inventoryMember)).expect(200)
+    expect(Number(full.headers['content-length'])).toBe(heavy.length)
+    const down = await request(app).head(`/api/projects/files/${up.body.file.id}/download`).set(...auth(w.inventoryMember)).expect(200)
+    expect(Number(down.headers['content-length'])).toBe(heavy.length)
+    // Nothing for an outsider.
+    await request(app).get(url).set(...auth(w.leadgenLead)).expect(404)
+    // The copy is kept next to the video and goes with it.
+    const row = await prisma.pmFile.findUniqueOrThrow({ where: { id: up.body.file.id } })
+    await fs.access(path.join(FILES_DIR, row.storedName!) + '.light.mp4')
+    const tmp = path.join(os.tmpdir(), `metriq-test-${process.pid}-x.mp4`)
+    for (const x of ['', '.light.mp4', '.light.no', '.light.tmp', '.w480.webp']) await fs.writeFile(tmp + x, 'x')
+    await removeThumbs(tmp)
+    for (const x of ['.light.mp4', '.light.no', '.light.tmp', '.w480.webp']) await expect(fs.access(tmp + x)).rejects.toThrow()
+    await fs.rm(tmp, { force: true })
+  }, 120_000)
 
   it('switched off: the files cannot be reached', async () => {
     await setCompanyFlag('project-files', HOME_COMPANY_ID, false, 'test')

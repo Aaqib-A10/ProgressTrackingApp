@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { sendThumb } from '../lib/thumbs'
+import { sendLight, warmLight } from '../lib/videoLight'
 import { z } from 'zod'
 import type { PmFile, PmFolder, PmProject } from '@prisma/client'
 import { prisma } from '../lib/prisma'
@@ -773,6 +774,7 @@ async function createFileRow(a: Access, folderId: string | null, asked: string, 
     data: { projectId: a.project.id, folderId, kind: 'FILE', name, storedName, mimeType: mime.slice(0, 120), size, uploadedById: a.me.id },
     include: FILE_INCLUDE,
   })
+  warmLight(path.join(FILES_DIR, storedName), name)
   readFileTextLater(f.id)
   await recordActivity(a.me.id, 'CREATE', 'PmFile', f.id, { after: { summary: `Uploaded "${name}" to ${a.project.key} Files` } })
   return f
@@ -1078,13 +1080,15 @@ export async function trashFile(req: AuthedRequest, res: Response): Promise<void
  * Send a stored file: PDFs and pictures may open in the browser; everything else downloads.
  * Something looked at in the page is kept by the browser and checked again each time (`keep`, the default asks the
  * server every time and gets "not changed" with no bytes when it is the same file); a picture asked for with `?w=`
- * comes as a small copy (lib/thumbs.ts). A download is never kept.
+ * comes as a small copy (lib/thumbs.ts) and a video asked for with `&light=1` as its light copy. A download is never kept.
  */
 export async function sendStored(req: { query: Record<string, unknown> }, res: Response, storedName: string, name: string, keep = 'private, no-cache'): Promise<void> {
   const filePath = path.join(FILES_DIR, storedName)
   try { await fs.access(filePath) } catch { throw new HttpError(404, 'File missing on server') }
   const preview = req.query.inline === '1' ? PREVIEW_TYPES[extOf(name)] : undefined
   if (preview?.startsWith('image/') && await sendThumb(req.query, res, filePath, name, keep)) return
+  // A video's light copy, for looking at it without the player running dry (&light=1, lib/videoLight.ts).
+  if (preview?.startsWith('video/') && await sendLight(req.query, res, filePath, name, keep)) return
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cache-Control', preview ? keep : 'private, no-store')
   if (preview) {
@@ -1157,6 +1161,7 @@ async function addVersion(a: Access, file: PmFile, next: { storedName: string; s
     }),
   ])
   if (f.name !== file.name) await renamePageTasks(file.id, file.name, f.name)
+  warmLight(path.join(FILES_DIR, next.storedName), f.name)
   readFileTextLater(f.id)
   await recordActivity(a.me.id, 'UPDATE', 'PmFile', file.id, { after: { summary: `${note} "${f.name}" of ${a.project.key} Files (now version ${f.version})` } })
   return f

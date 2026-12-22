@@ -14,6 +14,7 @@ import { loadSocial, loadSocialById, loadSocialByPost, needManage, needWork, soc
 import { FORMATS } from '../lib/social/flow'
 import { postDetail } from '../lib/social/read'
 import { imageSize, mediaType, storedPath } from '../lib/social/media'
+import { sendLight } from '../lib/videoLight'
 import { QUEUE_LEAD_MS, VAR_NAME, namesIn, nextFree, slotTimes, type Slot } from '../lib/social/suite'
 import { SOCIAL_EVENTS, SOCIAL_EVENT_KEYS, badWebhookUrl, forgetWebhooks, newWebhookSecret, sendAgain, sendTest } from '../lib/webhooks'
 import * as P from './socialPostsController'
@@ -121,6 +122,7 @@ export async function mediaFile(req: AuthedRequest, res: Response): Promise<void
   const { item } = await mediaCtx(req)
   const type = req.query.inline === '1' ? mediaType(item.name) : null
   if (type && /^video\//.test(type)) {
+    if (await sendLight(req.query, res, storedPath(item.storedName), item.name, 'private, no-cache')) return
     res.setHeader('Content-Type', type)
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'private, no-cache')
