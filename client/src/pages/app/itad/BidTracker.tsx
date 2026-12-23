@@ -11,7 +11,7 @@ import { useAuth } from '../../../lib/auth'
 import {
   listBids, createBid, updateBid, deleteBid, listTeamActiveBids, findSimilarDeals,
   BID_STATUS_LABEL, BID_TYPE_LABEL, SUBMISSION_LABEL,
-  type Bid, type BidStatus, type BidType, type BidSubmissionType, type BidInput, type BidSummary, type TeamDeal,
+  type Bid, type BidStatus, type BidType, type BidSubmissionType, type BidInput, type TeamDeal,
 } from '../../../lib/bidApi'
 
 const STATUSES: BidStatus[] = ['ACTIVE', 'SUBMITTED', 'WON', 'CONTRACT', 'LOST']
@@ -100,11 +100,10 @@ export default function BidTracker() {
   const { user } = useAuth()
   const { addToast } = useToast()
   const [bids, setBids] = useState<Bid[] | null>(null)
-  const [summary, setSummary] = useState<BidSummary | null>(null)
   const [filter, setFilter] = useState<BidStatus | null>(null)
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<BidType | ''>('')
-  const [agentFilter, setAgentFilter] = useState('')
+  const [pickedAgent, setAgentFilter] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [addOpen, setAddOpen] = useState(false)
@@ -117,8 +116,8 @@ export default function BidTracker() {
 
   function reload() {
     listBids()
-      .then((r) => { setBids(r.bids); setSummary(r.summary) })
-      .catch(() => { setBids([]); setSummary(null) })
+      .then((r) => setBids(r.bids))
+      .catch(() => setBids([]))
     listTeamActiveBids().then((r) => setTeamDeals(r.deals)).catch(() => setTeamDeals([]))
   }
   useEffect(reload, [])
@@ -129,14 +128,16 @@ export default function BidTracker() {
     for (const b of bids ?? []) m.set(b.agentId, b.agentName)
     return [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
   }, [bids])
+  // An agent whose last deal was deleted is no longer in the list: that is "All agents" again, as the list then shows.
+  const agentFilter = agents.some((a) => a.id === pickedAgent) ? pickedAgent : ''
 
   // Effective date for the range filter: when the deal was closed, else its due date.
   const dateOf = (b: Bid) => (b.closedDate ?? b.dueDate).slice(0, 10)
 
-  const filtered = useMemo(() => {
+  // The deals the filters leave (agent, type, dates, search): what the status cards count and add up.
+  const matching = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (bids ?? []).filter((b) => {
-      if (filter && b.status !== filter) return false
       if (typeFilter && b.type !== typeFilter) return false
       if (agentFilter && b.agentId !== agentFilter) return false
       if (from && dateOf(b) < from) return false
@@ -144,25 +145,26 @@ export default function BidTracker() {
       if (!q) return true
       return [b.title, b.company, b.district, b.agentName, `#${b.number}`].some((f) => f?.toLowerCase().includes(q))
     })
-  }, [bids, filter, query, typeFilter, agentFilter, from, to])
+  }, [bids, query, typeFilter, agentFilter, from, to])
+  // The table: those of the status card that is pressed, or all of them. The cards keep their numbers either way.
+  const filtered = useMemo(() => (filter ? matching.filter((b) => b.status === filter) : matching), [matching, filter])
 
   const extraFilters = Boolean(typeFilter || agentFilter || from || to)
 
   // What each card's deals are worth: their quoted prices added up (Won: the awarded prices; Contract: contract values).
-  // A "Total" line joins when Total deal amounts were entered. Every deal this person can see, like the counts.
-  const worth = useMemo(() => {
-    const of = (st: BidStatus) => (bids ?? []).filter((b) => b.status === st)
+  // A "Total" line joins when Total deal amounts were entered. The filters apply: pick an agent and every card is theirs.
+  const cards = useMemo(() => {
     const sum = (list: Bid[], f: (b: Bid) => number | null) => list.reduce((t, b) => t + (f(b) ?? 0), 0)
-    const lines = (st: BidStatus): [string, string][] => {
-      const list = of(st)
+    const card = (st: BidStatus): { count: number; money: [string, string][] } => {
+      const list = matching.filter((b) => b.status === st)
       const main: [string, string] = st === 'WON' ? ['Awarded', money(sum(list, (b) => b.awardedPrice))]
         : st === 'CONTRACT' ? ['Contract value', usd(sum(list, (b) => b.totalAmount))]
         : ['Quoted', money(sum(list, (b) => b.priceQuoted))]
       const total = sum(list, (b) => b.totalAmount)
-      return st !== 'CONTRACT' && total > 0 ? [main, ['Total', usd(total)]] : [main]
+      return { count: list.length, money: st !== 'CONTRACT' && total > 0 ? [main, ['Total', usd(total)]] : [main] }
     }
-    return { ACTIVE: lines('ACTIVE'), SUBMITTED: lines('SUBMITTED'), WON: lines('WON'), CONTRACT: lines('CONTRACT'), LOST: lines('LOST') }
-  }, [bids])
+    return { ACTIVE: card('ACTIVE'), SUBMITTED: card('SUBMITTED'), WON: card('WON'), CONTRACT: card('CONTRACT'), LOST: card('LOST') }
+  }, [matching])
 
   // Total amount of the deals on screen (the filters apply, so a lead can pick one agent or a period).
   const totals = useMemo(() => {
@@ -295,11 +297,11 @@ export default function BidTracker() {
 
       {/* Interactive status filter cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <MetricCard label="Active Opportunities" count={summary?.active ?? 0} money={worth.ACTIVE} tone="primary" active={filter === 'ACTIVE'} onClick={() => setFilter(filter === 'ACTIVE' ? null : 'ACTIVE')} />
-        <MetricCard label="Submitted" count={summary?.submitted ?? 0} money={worth.SUBMITTED} tone="warning" active={filter === 'SUBMITTED'} onClick={() => setFilter(filter === 'SUBMITTED' ? null : 'SUBMITTED')} />
-        <MetricCard label="Won" count={summary?.won ?? 0} money={worth.WON} tone="success" active={filter === 'WON'} onClick={() => setFilter(filter === 'WON' ? null : 'WON')} />
-        <MetricCard label="Contract" count={summary?.contract ?? 0} money={worth.CONTRACT} tone="accent" active={filter === 'CONTRACT'} onClick={() => setFilter(filter === 'CONTRACT' ? null : 'CONTRACT')} />
-        <MetricCard label="Lost" count={summary?.lost ?? 0} money={worth.LOST} tone="danger" active={filter === 'LOST'} onClick={() => setFilter(filter === 'LOST' ? null : 'LOST')} />
+        <MetricCard label="Active Opportunities" {...cards.ACTIVE} tone="primary" active={filter === 'ACTIVE'} onClick={() => setFilter(filter === 'ACTIVE' ? null : 'ACTIVE')} />
+        <MetricCard label="Submitted" {...cards.SUBMITTED} tone="warning" active={filter === 'SUBMITTED'} onClick={() => setFilter(filter === 'SUBMITTED' ? null : 'SUBMITTED')} />
+        <MetricCard label="Won" {...cards.WON} tone="success" active={filter === 'WON'} onClick={() => setFilter(filter === 'WON' ? null : 'WON')} />
+        <MetricCard label="Contract" {...cards.CONTRACT} tone="accent" active={filter === 'CONTRACT'} onClick={() => setFilter(filter === 'CONTRACT' ? null : 'CONTRACT')} />
+        <MetricCard label="Lost" {...cards.LOST} tone="danger" active={filter === 'LOST'} onClick={() => setFilter(filter === 'LOST' ? null : 'LOST')} />
         <div className="rounded-card border border-line bg-card p-4 shadow-card" aria-live="polite">
           <div className="text-body-sm font-medium text-ink-muted">
             {filter || extraFilters || query.trim() ? 'Total amount · shown deals' : user?.role === 'MEMBER' ? 'Total amount · my deals' : 'Total amount · all deals'}
