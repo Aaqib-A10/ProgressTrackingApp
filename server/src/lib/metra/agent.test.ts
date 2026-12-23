@@ -107,7 +107,7 @@ describe('Metra agent loop', () => {
   })
   it('a rate limit from the model becomes a clear message', async () => {
     process.env.GROQ_API_KEY = 'test-key'
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"slow down"}', { status: 429, headers: { 'retry-after': '60' } })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"slow down"}', { status: 429, headers: { 'retry-after': '120' } })))
     await expect(answer(asker, [], 'hi', () => undefined)).rejects.toThrow(/busy/)
   })
 })

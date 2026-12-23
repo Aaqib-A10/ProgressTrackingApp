@@ -48,7 +48,6 @@ export type LlmEvent =
   | { type: 'tool_calls'; calls: ToolCall[] }
   | { type: 'done'; finish: string | null; tokensIn: number; tokensOut: number; /** The model that served this turn. */ model: string; /** Prompt tokens the provider served from its cache (when it says). */ cached: number }
 
-const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
 /**
  * The model that served the last turn, anywhere in the server. Two answers at once share it, so an answer takes its
  * own model from its turns' `done` events instead (agent.ts); this stays for anything that only wants a hint.
@@ -89,6 +88,23 @@ export function affordable(text: string): number | null {
   return m ? Number(m[1]) : null
 }
 
+/**
+ * How long one answer may wait for busy models, in all its turns together (Groq's free limit is counted by the minute,
+ * and an answer takes two turns or more). Each wait takes from it. A call that brings none waits 5 seconds at most:
+ * a summary, a brief or a tidied answer is not worth keeping a person waiting for.
+ */
+export interface WaitBudget { left: number }
+export const answerWait = (): WaitBudget => ({ left: 90_000 })
+/** Waits, or stops at once when the person stops the answer. */
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((ok) => {
+  if (signal?.aborted) return ok()
+  const end = () => { clearTimeout(t); signal?.removeEventListener('abort', end); ok() }
+  const t = setTimeout(end, ms)
+  signal?.addEventListener('abort', end)
+})
+/** Said when the paid account refuses us and the free backup is only busy: asking again soon does help. */
+export const BACKUP_BUSY = 'Metra is on its free backup now, which takes only a few questions a minute. Please try again in a minute.'
+
 /** In plain words, why no model would answer (never the provider's raw answer). */
 export function refusedSays(status: number): string {
   if (status === 402) return 'Metra cannot answer now: the AI account it uses has run out of credit. Tell whoever runs Metriq.'
@@ -100,12 +116,14 @@ export function refusedSays(status: number): string {
 const busyUntil = new Map<string, number>()
 /** Endpoints that refused us (401/402/403) and are left alone for it, so a later question says why, not "busy". */
 const refusedBy = new Map<string, number>()
+/** Endpoints that could not be reached at all: waiting for them is not waiting for a limit to pass. */
+const unreachable = new Set<string>()
 let usedId = ''
 /** Tests: forget which models were busy. */
-export function resetModelBusy(): void { busyUntil.clear(); refusedBy.clear() }
+export function resetModelBusy(): void { busyUntil.clear(); refusedBy.clear(); unreachable.clear() }
 
 /** One streamed model turn. On a rate limit or an outage it moves to the next endpoint; when all are busy it waits (up to 30 s). */
-export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** Ask only `model`, never the usual ones or their backups (follow-up suggestions must not use the answers' budget). */ alone?: boolean; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
+export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[]; toolChoice?: 'auto' | 'none'; maxTokens?: number; signal?: AbortSignal; onWait?: (seconds: number) => void; /** The answer's shared waiting time (answerWait); none = 5 s at most. */ wait?: WaitBudget; /** Ask this model first (same provider), then the usual ones. */ model?: string; /** Ask only `model`, never the usual ones or their backups (follow-up suggestions must not use the answers' budget). */ alone?: boolean; /** A hard question: the stronger model first (METRA_HARD_MODEL), then the usual ones if it is busy or down. */ hard?: boolean }): AsyncGenerator<LlmEvent> {
   const strong = o.hard ? hardEndpoint() : null
   const own = o.model ? { id: `${llmBase()}#${o.model}`, base: llmBase(), key: llmKey(), model: o.model } : null
   const list = o.alone && own ? [own] : strong ? [strong, ...endpoints()] : own && o.model !== llmModel() ? [own, ...endpoints()] : endpoints()
@@ -121,15 +139,30 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
   let res: Response | null = null
   let refused = 0
   let used = list[0]
+  // Models this very question is too big for: waiting does not help, so they are not asked again for it.
+  const tooBig = new Set<string>()
+  const budget = o.wait ?? { left: 5_000 }
+  /** Only busy: it takes us and this question, once its limit has passed. */
+  const worthWaiting = (e: Endpoint) => !tooBig.has(e.id) && !refusedBy.has(e.id) && !unreachable.has(e.id)
   for (let attempt = 0; attempt < list.length + 4; attempt++) {
     // The first endpoint that is not known to be busy; if all are, the one free soonest.
-    const free = list.find((e) => (busyUntil.get(e.id) ?? 0) <= Date.now())
-    used = free ?? [...list].sort((a, b) => (busyUntil.get(a.id) ?? 0) - (busyUntil.get(b.id) ?? 0))[0]
-    if (!free) {
-      const wait = Math.max(500, (busyUntil.get(used.id) ?? 0) - Date.now())
-      if (wait > 30_000) break
-      o.onWait?.(Math.ceil(wait / 1000))
-      await sleep(wait)
+    if (o.signal?.aborted) throw new LlmError('Stopped.')
+    const free = list.find((e) => !tooBig.has(e.id) && (busyUntil.get(e.id) ?? 0) <= Date.now())
+    if (free) used = free
+    else {
+      // A model that is only busy is waited for; one that refused us (no credit) will not be better in a minute.
+      const next = list.filter(worthWaiting).sort((a, b) => (busyUntil.get(a.id) ?? 0) - (busyUntil.get(b.id) ?? 0))[0]
+      if (!next) break
+      const wait = Math.max(500, (busyUntil.get(next.id) ?? 0) - Date.now())
+      if (wait > budget.left) break
+      used = next
+      budget.left -= wait
+      // Said again every 10 seconds: the person sees it count down, and the open answer is not taken for a dead one.
+      for (let left = wait; left > 0 && !o.signal?.aborted; left -= 10_000) {
+        o.onWait?.(Math.ceil(left / 1000))
+        await pause(Math.min(left, 10_000), o.signal)
+      }
+      if (o.signal?.aborted) throw new LlmError('Stopped.')
     }
     // What stopped the last try (a refusal is said in plain words only when it was the last thing that happened).
     refused = 0
@@ -144,16 +177,18 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
       if (o.signal?.aborted) throw e
       res = null
       busyUntil.set(used.id, Date.now() + 60_000) // unreachable: skip it for a minute
+      unreachable.add(used.id)
       continue
     } finally {
       clearTimeout(stopTimer)
       o.signal?.removeEventListener('abort', onAbort)
     }
+    unreachable.delete(used.id)
     // 413: this question is too big for that model's per-minute size limit (free Groq: 8K tokens); another can take it.
     if (res.status === 413) {
-      busyUntil.set(used.id, Date.now() + 60_000)
       await res.text().catch(() => '')
       res = null
+      tooBig.add(used.id)
       continue
     }
     // 401/402/403: this provider will not serve us now (a wrong key, no credit left: OpenRouter answered 402 to the
@@ -174,10 +209,11 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
       // eslint-disable-next-line no-console
       console.warn(`[metra] ${used.model} at ${used.base.replace(/^https?:\/\//, '')} refused (${res.status}): ${said.slice(0, 200)}`)
       res = null
-      if (list.some((e) => e.id !== used.id && (busyUntil.get(e.id) ?? 0) <= Date.now())) continue
+      if (others) continue // another one is free, or only busy: the top of the loop picks it or waits
       break
     }
     if (res.status !== 429 && res.status < 500) break
+    refusedBy.delete(used.id) // it takes our key and account again; it is only busy or down
     const ra = Number(res.headers.get('retry-after'))
     busyUntil.set(used.id, Date.now() + (Number.isFinite(ra) && ra > 0 ? ra * 1000 + 250 : 4000 * 2 ** Math.min(attempt, 3)))
     await res.text().catch(() => '')
@@ -190,6 +226,9 @@ export async function* streamChat(o: { messages: LlmMessage[]; tools?: ToolSpec[
   if (res?.ok) refusedBy.delete(used.id)
   // Nothing answered: if the models were left alone because they refused us, say that (not "busy, try in a minute").
   const why = refused || (!res ? list.map((e) => ((busyUntil.get(e.id) ?? 0) > Date.now() ? refusedBy.get(e.id) : undefined)).find(Boolean) ?? 0 : 0)
+  // The paid account refused us, but a backup is only busy for a moment: that is what the person can act on.
+  const soon = list.some((e) => worthWaiting(e) && (busyUntil.get(e.id) ?? 0) > Date.now() && (busyUntil.get(e.id) ?? 0) - Date.now() <= 2 * 60_000)
+  if (!res && why && soon) throw new LlmError(BACKUP_BUSY, 429)
   if (!res && why) throw new LlmError(refusedSays(why), why)
   if (!res || !res.ok || !res.body) {
     const t = res ? (await res.text().catch(() => '')).slice(0, 300) : ''

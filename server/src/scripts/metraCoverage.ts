@@ -139,6 +139,7 @@ const NOT_DATA: Record<string, string> = {
   '/api/projects/files/:id/download': 'a project file to download; Metra reads project files through PM_FILE',
   '/api/projects/:key/files': "one folder of a project's Files tab; Metra reads project files through PM_FILE",
   '/api/projects/:key/files/folders': 'the folder picker of "Move to"',
+  '/api/projects/:key/files/copies': "the tidy-up window of a project's files (what is in it more than once); Metra reads the files themselves through PM_FILE",
   '/api/projects/:key/files/trash': "a project's Files Trash (deleted items, kept 30 days)",
   '/api/projects/files/shared': '"Shared with me"; Metra reads shared files through PM_FILE (each colleague it is shared with may ask)',
   '/api/projects/files/shared/:shareId': 'one folder shared with me, opened; Metra reads it through PM_FILE',

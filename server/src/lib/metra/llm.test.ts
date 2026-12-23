@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { affordable, completeText, endpoints, refusedSays, resetModelBusy } from './llm'
+import { affordable, answerWait, BACKUP_BUSY, completeText, endpoints, refusedSays, resetModelBusy, streamChat } from './llm'
 
 const OR = 'https://openrouter.ai/api/v1'
 const GROQ = 'https://api.groq.com/openai/v1'
@@ -64,6 +64,104 @@ describe('Metra when the AI account is out of credit', () => {
     const e = await completeText([{ role: 'user', content: 'again' }]).catch((x: Error) => x)
     expect((e as Error).message).toBe(refusedSays(402))
     expect(calls).toHaveLength(1)
+  })
+
+  const limited = (after: string) => new Response('{}', { status: 429, headers: { 'retry-after': after } })
+
+  it('the free backup is busy: it waits for its minute, says so as it counts down, and answers', async () => {
+    vi.useFakeTimers()
+    try {
+      process.env.GROQ_API_KEY = 'gq-test'
+      const start = Date.now()
+      net((u) => (u.startsWith(OR) ? out(402, credit(10)) : Date.now() - start < 40_000 ? limited('40') : out(200, said('Yes, 7 in stock.'))))
+      const waits: number[] = []
+      const run = (async () => { let t = ''; for await (const e of streamChat({ messages: [{ role: 'user', content: '1030?' }], wait: answerWait(), onWait: (s) => waits.push(s) })) if (e.type === 'delta') t += e.text; return t })()
+      await vi.advanceTimersByTimeAsync(45_000)
+      expect(await run).toBe('Yes, 7 in stock.')
+      expect(waits).toEqual([41, 31, 21, 11, 1])
+      expect(calls.filter((c) => c.url.startsWith(OR))).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  const ask = async (o: Partial<Parameters<typeof streamChat>[0]> = {}) => { let t = ''; for await (const e of streamChat({ messages: [{ role: 'user', content: 'hi' }], ...o })) if (e.type === 'delta') t += e.text; return t }
+
+  it('the turns of one answer share the waiting: it ends after it, never minute after minute', async () => {
+    vi.useFakeTimers()
+    try {
+      process.env.GROQ_API_KEY = 'gq-test'
+      net((u) => (u.startsWith(OR) ? out(402, credit(10)) : limited('40')))
+      const start = Date.now(), wait = answerWait()
+      let after = 0
+      const run = (async () => { for (let i = 0; i < 3; i++) await expect(ask({ wait })).rejects.toThrow(BACKUP_BUSY); after = Date.now() - start })()
+      await vi.advanceTimersByTimeAsync(400_000)
+      await run
+      expect(after).toBeGreaterThanOrEqual(40_000)
+      expect(after).toBeLessThanOrEqual(90_000)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a side call (a summary, a brief) does not wait for a busy model', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => (u.startsWith(OR) ? out(402, credit(10)) : limited('20')))
+    const start = Date.now()
+    await expect(completeText([{ role: 'user', content: 'hi' }])).rejects.toThrow(BACKUP_BUSY)
+    expect(Date.now() - start).toBeLessThan(2000)
+  })
+
+  it('credit runs out while the backup is busy from before: the backup is still waited for', async () => {
+    vi.useFakeTimers()
+    try {
+      process.env.GROQ_API_KEY = 'gq-test'
+      const start = Date.now()
+      let credited = false
+      net((u) => (u.startsWith(OR) ? (credited ? out(402, credit(10)) : limited('8')) : Date.now() - start < 20_000 ? limited('20') : out(200, said('From Groq.'))))
+      await expect(ask()).rejects.toThrow(/busy/)
+      credited = true
+      await vi.advanceTimersByTimeAsync(9_000) // OpenRouter can be asked again, Groq cannot yet
+      const run = ask({ wait: answerWait() })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await run).toBe('From Groq.')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('the backup cannot be reached: not waited for, and not called busy', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => { if (u.startsWith(OR)) return out(402, credit(10)); throw new TypeError('fetch failed') })
+    const start = Date.now()
+    await expect(ask({ wait: answerWait() })).rejects.toThrow(refusedSays(402))
+    expect(Date.now() - start).toBeLessThan(2000)
+  })
+
+  it('stopped by the person while it waits: it ends at once', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => (u.startsWith(OR) ? out(402, credit(10)) : limited('40')))
+    const ctl = new AbortController(), start = Date.now()
+    setTimeout(() => ctl.abort(), 100)
+    await expect(ask({ wait: answerWait(), signal: ctl.signal })).rejects.toThrow('Stopped.')
+    expect(Date.now() - start).toBeLessThan(2000)
+    expect(calls).toHaveLength(3)
+  })
+
+  it('busy for longer than it waits: says to try again in a minute, not that credit is the reason', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => (u.startsWith(OR) ? out(402, credit(10)) : limited('90')))
+    const e = await completeText([{ role: 'user', content: 'hi' }]).catch((x: Error) => x)
+    expect((e as Error).message).toBe(BACKUP_BUSY)
+  })
+
+  it('the backup is used up for the day: credit is what helps, and that is said', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => (u.startsWith(OR) ? out(402, credit(10)) : limited('9000')))
+    const e = await completeText([{ role: 'user', content: 'hi' }]).catch((x: Error) => x)
+    expect((e as Error).message).toBe(refusedSays(402))
+  })
+
+  it('a question too big for the free models is not waited for: credit is what helps, and that is said', async () => {
+    process.env.GROQ_API_KEY = 'gq-test'
+    net((u) => (u.startsWith(OR) ? out(402, credit(10)) : out(413, '{"error":{"message":"Request too large: Limit 8000, Requested 8836"}}')))
+    const e = await completeText([{ role: 'user', content: 'hi' }], 1200).catch((x: Error) => x)
+    expect((e as Error).message).toBe(refusedSays(402))
+    expect(calls).toHaveLength(3)
   })
 
   it('a Claude model is not asked for a short answer; the next model answers', async () => {
