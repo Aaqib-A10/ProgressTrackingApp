@@ -1,0 +1,8 @@
+# Search engines may read the pages. The ones that must not be listed (the app, private links, addresses that do
+# not exist) say "noindex" themselves (index.html); a page that is blocked here could not say so.
+User-agent: *
+Allow: /api/auth/open
+Disallow: /api/
+Disallow: /uploads/
+
+Sitemap: https://metriqofficial.com/sitemap.xml

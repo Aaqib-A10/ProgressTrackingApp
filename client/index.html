@@ -2,7 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="theme-color" content="#FAFAFB" />
@@ -18,7 +20,25 @@
       href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap"
       rel="stylesheet"
     />
-    <title>Metriq</title>
+    <title>Metriq: attendance, projects, chat, CRM and daily reports in one app</title>
+    <!-- What Google and a link shared in WhatsApp show. Each page of the website puts in its own title and text
+         (usePageTitle in MarketingLayout.tsx); without these Google kept the text of the domain's owner before us. -->
+    <meta name="description" content="Metriq runs your whole team from one app: attendance and hours, projects and tasks, chat and calls, a CRM, and a daily report done in under a minute." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Metriq" />
+    <meta property="og:title" content="Metriq: attendance, projects, chat, CRM and daily reports in one app" />
+    <meta property="og:description" content="Metriq runs your whole team from one app: attendance and hours, projects and tasks, chat and calls, a CRM, and a daily report done in under a minute." />
+    <meta property="og:image" content="https://metriqofficial.com/icons/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          { "@type": "WebSite", "@id": "https://metriqofficial.com/#website", "url": "https://metriqofficial.com/", "name": "Metriq", "publisher": { "@id": "https://metriqofficial.com/#organization" } },
+          { "@type": "Organization", "@id": "https://metriqofficial.com/#organization", "url": "https://metriqofficial.com/", "name": "Metriq", "logo": "https://metriqofficial.com/icons/icon-512.png" }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
@@ -31,6 +51,15 @@
         var t = localStorage.getItem('pt-theme')
         var darkOnly = app && localStorage.getItem('pt-theme-dark-only') === '1'
         if (app) {
+          document.title = 'Metriq' // the long title is the website's; a tab of the app keeps the short one
+          // Search engines list the website and the sign-in pages only: not the app, not a private link (/join, /f, /c),
+          // and not an address that does not exist (the pages of the domain's owner before us).
+          if (!/^\/(?:login|signup|start)\/?$/.test(location.pathname)) {
+            var robots = document.createElement('meta')
+            robots.name = 'robots'
+            robots.content = 'noindex'
+            document.head.appendChild(robots)
+          }
           root.setAttribute('data-theme', localStorage.getItem('pt-theme-id') || 'metriq')
           var brand = localStorage.getItem('pt-brand-css')
           if (brand) {

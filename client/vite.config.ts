@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import path from 'node:path'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import { SITE, SITE_PAGES } from './src/pages/marketing/pages'
 
 /**
  * Video call backgrounds use MediaPipe. Its engine files (wasm) are served by PulseTrack
@@ -31,9 +32,20 @@ function mediapipeWasm(): Plugin {
   }
 }
 
+/** /sitemap.xml: the pages of the website, for Google (public/robots.txt names it). */
+function sitemap(): Plugin {
+  return {
+    name: 'metriq-sitemap',
+    generateBundle() {
+      const urls = SITE_PAGES.map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join('\n')
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n` })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), mediapipeWasm()],
+  plugins: [react(), mediapipeWasm(), sitemap()],
   build: {
     rollupOptions: {
       output: {

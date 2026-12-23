@@ -266,3 +266,10 @@ export const SOLUTIONS: Solution[] = [
   },
 ]
 export const solutionBySlug = (slug?: string) => SOLUTIONS.find((s) => s.slug === slug)
+
+/** The website's one address, and its pages: the sitemap for Google is made from these at build time (vite.config.ts). */
+export const SITE = 'https://metriqofficial.com'
+export const SITE_PAGES: string[] = [
+  '/', '/pricing', '/product', ...FEATURES.map((f) => `/product/${f.slug}`),
+  '/solutions', ...SOLUTIONS.map((s) => `/solutions/${s.slug}`), '/security', '/terms', '/privacy', '/cookies', '/dpa',
+]

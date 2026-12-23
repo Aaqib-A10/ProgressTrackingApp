@@ -5,7 +5,7 @@ import { useTheme } from '../../lib/theme'
 import { cn } from '../../lib/cn'
 import { api } from '../../lib/api'
 import './marketing.css'
-import { EXTRAS, FEATURES, SOLUTIONS } from './pages'
+import { EXTRAS, FEATURES, SITE, SOLUTIONS } from './pages'
 import { site } from './content'
 import { IconAttendance, IconBoard, IconChat, IconDialer, IconPipeline, IconReport } from './icons'
 import metriqLogo from '../../assets/metriq-logo.svg'
@@ -132,7 +132,16 @@ export function Reveal({ children, className, delay = 0, as: Tag = 'div' }: { ch
   return <Tag ref={ref} className={cn('mk-reveal', seen && 'mk-in', className)} style={{ '--mk-delay': `${delay}ms` } as CSSProperties}>{children}</Tag>
 }
 
+/** A page's own title and text for Google, and its one address (the site also answers on www and with ?... behind it). */
 export function usePageTitle(title: string, description?: string) {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const l = document.createElement('link')
+    l.rel = 'canonical'
+    l.href = SITE + (pathname.replace(/\/+$/, '') || '/')
+    document.head.appendChild(l)
+    return () => l.remove()
+  }, [pathname])
   useEffect(() => {
     document.title = title
     if (description) {
