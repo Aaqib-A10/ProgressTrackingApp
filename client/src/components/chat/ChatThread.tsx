@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowDown, Camera, BellOff, CheckCheck, CornerUpLeft, Download, Expand, FileText, Film, Loader2, Mic, MoreHorizontal, Paperclip, Pencil, Phone, PhoneMissed, Pin, PinOff, Send, Smile, SmilePlus, Sparkles, Trash2, Users, Video, X } from 'lucide-react'
 import { chatApi, uploadChatFile, MAX_FILE_BYTES, MAX_PINNED_MESSAGES, visiblePoll, type ChatMessage, type ConversationDetail, type PinnedMessage } from '../../lib/chatApi'
+import { ApiError } from '../../lib/api'
 import { errMsg } from '../../lib/projectsApi'
 import { useToast } from '../ui/Toast'
 import { PersonAvatar, fmtBytes, fmtDateTime } from '../projects/pmUi'
@@ -14,7 +15,7 @@ import { ChatPicture, PictureEditor } from '../ui/Pictures'
 import { Modal } from '../ui/Modal'
 import { refreshAvatars } from '../../lib/avatars'
 import { MediaViewer } from '../ui/MediaViewer'
-import { shrinkPhoto } from '../../lib/shrinkPhoto'
+import { EarlyUploads, type Early } from '../../lib/earlyUploads'
 import { VoiceRecorder } from './VoiceRecorder'
 import { EmojiPicker, ReactionPicker } from '../ui/EmojiPicker'
 import { VoiceBubble } from './VoiceBubble'
@@ -68,6 +69,22 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   const pendingRef = useRef<PendingFile[]>([])
   pendingRef.current = pending
   const cancelUpload = useRef<(() => void) | null>(null)
+  // Picked photos go up at once, as they are, and are posted on Send (lib/earlyUploads.ts).
+  const early = useMemo(() => new EarlyUploads<ChatMessage>((file, caption, onProgress) => uploadChatFile(conversationId, file, caption, onProgress)), [conversationId])
+  useEffect(() => {
+    // While a batch is being sent its files are looked after there.
+    if (sending) return
+    // A moment later: what was picked in the chat just left is cleared first, and must not start in this one.
+    const t = window.setTimeout(() => early.keep(pending.filter((p) => p.kind === 'image' && p.progress === null && !p.error)), 60)
+    return () => window.clearTimeout(t)
+  }, [early, pending, sending])
+  useEffect(() => {
+    const stop = () => early.stopAll()
+    window.addEventListener('pagehide', stop)
+    return () => { window.removeEventListener('pagehide', stop); stop() }
+  }, [early])
+  /** Of the files being sent now: those that were already going up and wait for their turn. */
+  const begun = useRef(new Map<string, Early<ChatMessage>>())
   const [dragOver, setDragOver] = useState(false)
   const [showEmoji, setShowEmoji] = useState(false)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -298,6 +315,8 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   }
 
   function removePending(key: string) {
+    begun.current.get(key)?.cancel()
+    begun.current.delete(key)
     setPending((cur) => {
       const p = cur.find((x) => x.key === key)
       if (p?.url) URL.revokeObjectURL(p.url)
@@ -309,25 +328,36 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
   async function sendPending(caption: string) {
     setSending(true)
     let first = true
+    // What is already on its way belongs to this sending now: it goes on when the chat is left meanwhile.
+    const batch = [...pendingRef.current]
+    for (const p of batch) { const ahead = early.take(p.key); if (ahead) begun.current.set(p.key, ahead) }
     try {
-      for (const p of [...pendingRef.current]) {
+      for (const p of batch) {
         setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: 0, error: null } : x)))
-        // A phone photo goes up made smaller, as on WhatsApp (lib/shrinkPhoto); any other file as it is.
-        cancelUpload.current = null
-        const file = p.kind === 'image' ? await shrinkPhoto(p.file) : p.file
-        // Taken off (its X) while it was being made smaller: not sent.
+        // Taken off (its X) while the ones before it went: not sent.
         if (!pendingRef.current.some((x) => x.key === p.key)) continue
-        const up = uploadChatFile(conversationId, file, first ? caption : '', (v) => setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: v } : x))))
-        cancelUpload.current = up.cancel
+        // Every file goes as it is, photos too: what the others download is what was sent.
+        const words = first ? caption : ''
+        const bar = (v: number) => setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: v } : x)))
+        const ahead = begun.current.get(p.key)
+        begun.current.delete(p.key)
+        let up = ahead ? ahead.send(words, bar) : uploadChatFile(conversationId, p.file, words, bar)
+        let off = false
+        cancelUpload.current = () => { off = true; up.cancel() }
         try {
-          const msg = await up.done
+          const msg = await up.done.catch((e) => {
+            // It waited for Send so long that the server let it go (or was restarted): sent again from the start.
+            if (off || !ahead || !(e instanceof ApiError) || e.status !== 404) throw e
+            up = uploadChatFile(conversationId, p.file, words, bar)
+            return up.done
+          })
           atBottom.current = true
           setMsgs((cur) => (cur.some((m) => m.id === msg.id) ? cur : [...cur, msg].sort((a, b) => a.seq - b.seq)))
           removePending(p.key)
           if (first) { setText((cur) => (cur.trim() === caption ? '' : cur)); if (caption) { setMentionIds([]); writeDraft(conversationId, '') } }
           first = false
         } catch (e) {
-          if ((e as Error).message === 'cancelled') { removePending(p.key); continue }
+          if (off || (e as Error).message === 'cancelled') { removePending(p.key); continue }
           setPending((cur) => cur.map((x) => (x.key === p.key ? { ...x, progress: null, error: errMsg(e, 'Could not send') } : x)))
           addToast({ type: 'error', message: `${p.file.name}: ${errMsg(e, 'could not be sent')}` })
           break
@@ -336,6 +366,9 @@ export function ChatThread({ conversationId, meId, compact, prefill, onHeaderCli
       refreshChatUnread()
       onSent?.()
     } finally {
+      // Not sent after all (one before it failed): what is up already waits for the next Send.
+      for (const [key, left] of begun.current) early.back(key, left)
+      begun.current.clear()
       cancelUpload.current = null
       setSending(false)
       inputRef.current?.focus()
@@ -847,7 +880,7 @@ function FileBubble({ file, mine }: { file: NonNullable<ChatMessage['file']>; mi
           <button type="button" onClick={() => setOpen(true)} className="block max-w-full cursor-zoom-in" aria-label={`Open ${name}`}>
             <img src={`${href}?inline=1&w=960`} alt={name} onError={() => setMissing(true)} className="max-h-64 max-w-full rounded-btn border border-line object-contain" loading="lazy" decoding="async" />
           </button>
-          <a href={href} onClick={(e) => e.stopPropagation()} className="absolute right-1.5 top-1.5 hidden h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black/80 group-hover/img:inline-flex" aria-label="Download" title="Download">
+          <a href={href} className="absolute right-1.5 top-1.5 hidden h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black/80 group-hover/img:inline-flex" aria-label="Download" title="Download">
             <Download size={15} />
           </a>
         </div>

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { contentDisposition } from './contentDisposition'
 import { LIGHT, LIGHT_TMP, NO_LIGHT } from './videoLight'
 
 /**
@@ -95,7 +96,8 @@ export async function sendThumb(query: Record<string, unknown>, res: import('exp
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cache-Control', cache)
   res.setHeader('Content-Type', 'image/webp')
-  res.setHeader('Content-Disposition', 'inline')
+  // Whatever saves the copy all the same (a picture dragged out of the page) gets a name that says what it is.
+  res.setHeader('Content-Disposition', contentDisposition('inline', `${path.basename(name, path.extname(name))} (small copy for viewing).webp`))
   await new Promise<void>((done) => res.sendFile(path.resolve(thumb), (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
   return true
 }

@@ -138,8 +138,11 @@ export async function lightOf(full: string, name: string): Promise<string | 'mak
 
 /** Start the light copy of a video that has just arrived, so it is there when someone looks at it. */
 export function warmLight(full: string, name: string): void {
-  void lightOf(full, name).catch(() => undefined)
+  const p: Promise<unknown> = lightOf(full, name).catch(() => undefined).finally(() => { starting.delete(p) })
+  starting.add(p)
 }
+/** Copies asked for by warmLight that are not in `making` yet. */
+const starting = new Set<Promise<unknown>>()
 
 let framing: Promise<unknown> = Promise.resolve()
 let framesWaiting = 0
@@ -184,7 +187,7 @@ export async function frameOf(full: string, name: string, at: number): Promise<B
 }
 
 /** Wait for the copies being made (tests). */
-export const lightsDone = async (): Promise<void> => { while (making.size) await Promise.all([...making.values()]) }
+export const lightsDone = async (): Promise<void> => { while (starting.size || making.size) await Promise.all([...starting, ...making.values()]) }
 
 /**
  * Answer a request for the light copy (`?inline=1&light=1`). True when it was answered: the copy itself (in parts,

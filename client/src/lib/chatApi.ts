@@ -125,11 +125,23 @@ export const MAX_FILE_BYTES = 500 * 1024 * 1024
  * Send one file to a chat in pieces (big videos too). Calls onProgress with 0..1.
  * A piece that fails is tried again a few times; if the network refuses big pieces
  * (413), it starts again with small (512 KB) pieces. Stop it with the returned cancel().
+ * `caption` may come later (a promise): the file goes up now and is posted once it is there (lib/earlyUploads.ts).
  */
-export function uploadChatFile(conversationId: string, file: File, caption: string, onProgress: (p: number) => void): { done: Promise<ChatMessage>; cancel: () => void } {
+export function uploadChatFile(conversationId: string, file: File, caption: string | Promise<string>, onProgress: (p: number) => void): { done: Promise<ChatMessage>; cancel: () => void } {
   let cancelled = false
   let uploadId: string | null = null
-  const release = holdUpdates() // no silent update while a file is going up
+  let release = holdUpdates() // no silent update while a file is going up
+  let stopWaiting: () => void = () => undefined
+  const stopped = new Promise<never>((_, no) => { stopWaiting = () => no(new Error('cancelled')) })
+  stopped.catch(() => undefined)
+  /** What is written under it. It is all there while this waits for Send, so an update of the page is not held up. */
+  const words = async (): Promise<string> => {
+    if (typeof caption === 'string') return caption
+    release()
+    const text = await Promise.race([caption, stopped])
+    release = holdUpdates()
+    return text
+  }
   const done = (async () => {
     const start = await api.post<{ uploadId: string; pieceSize: number }>(`/chat/conversations/${conversationId}/uploads`, { name: file.name, mime: file.type, size: file.size })
     uploadId = start.uploadId
@@ -144,7 +156,7 @@ export function uploadChatFile(conversationId: string, file: File, caption: stri
       }),
     })
     if (cancelled) throw new Error('cancelled')
-    const r = await api.post<{ message: ChatMessage }>(`/chat/uploads/${uploadId}/finish`, { caption })
+    const r = await api.post<{ message: ChatMessage }>(`/chat/uploads/${uploadId}/finish`, { caption: await words() })
     return r.message
   })()
   // A piece was too big for the network: start again with small pieces.
@@ -155,25 +167,26 @@ export function uploadChatFile(conversationId: string, file: File, caption: stri
       throw e
     }
     if (uploadId) void api.del(`/chat/uploads/${uploadId}`).catch(() => undefined)
-    return smallPieces(conversationId, file, caption, onProgress, () => cancelled)
+    return smallPieces(conversationId, file, words, onProgress, () => cancelled, (id) => { uploadId = id })
   })
-  void run.then(release, release)
+  void run.then(() => release(), () => release())
   return {
     done: run,
-    cancel: () => { cancelled = true; if (uploadId) void api.del(`/chat/uploads/${uploadId}`).catch(() => undefined) },
+    cancel: () => { cancelled = true; stopWaiting(); if (uploadId) void api.del(`/chat/uploads/${uploadId}`, true).catch(() => undefined) },
   }
 }
 
-async function smallPieces(conversationId: string, file: File, caption: string, onProgress: (p: number) => void, isCancelled: () => boolean): Promise<ChatMessage> {
+async function smallPieces(conversationId: string, file: File, words: () => Promise<string>, onProgress: (p: number) => void, isCancelled: () => boolean, started: (uploadId: string) => void): Promise<ChatMessage> {
   const piece = 512 * 1024
   const start = await api.post<{ uploadId: string }>(`/chat/conversations/${conversationId}/uploads`, { name: file.name, mime: file.type, size: file.size })
+  started(start.uploadId)
   try {
     await sendInPieces({ file, pieceSize: piece, onProgress, cancelled: isCancelled, send: (at, index, blob, onBytes) => api.postRaw(`/chat/uploads/${start.uploadId}/piece?index=${index}&at=${at}`, blob, undefined, onBytes) })
   } catch (e) {
     void api.del(`/chat/uploads/${start.uploadId}`).catch(() => undefined)
     throw e
   }
-  return (await api.post<{ message: ChatMessage }>(`/chat/uploads/${start.uploadId}/finish`, { caption })).message
+  return (await api.post<{ message: ChatMessage }>(`/chat/uploads/${start.uploadId}/finish`, { caption: await words() })).message
 }
 
 /**

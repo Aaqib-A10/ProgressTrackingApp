@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import type { AuthedRequest } from '../middleware/auth'
 import { HttpError, TASK_CODE_RE, loadProjectCtx, visibleProjectIds } from '../lib/pm/access'
-import { piecesComplete, takePiece } from '../lib/pieces'
+import { leftBehind, piecesComplete, takePiece } from '../lib/pieces'
 import { parse, viewer } from '../lib/pm/http'
 import { presenceOf as basePresence, setTyping, touch, typingIn } from '../lib/pm/presence'
 import { pmNotify, trunc } from '../lib/pm/pmNotify'
@@ -610,7 +610,12 @@ export async function startUpload(req: AuthedRequest, res: Response): Promise<vo
   const ext = path.extname(name).replace('.', '').toLowerCase()
   if (BLOCKED_EXT.has(ext)) throw new HttpError(415, 'That file type is not allowed')
   const mine = [...uploads.values()].filter((u) => u.userId === me.id)
-  if (mine.length >= 10) throw new HttpError(429, 'Too many files being sent at once')
+  if (mine.length >= 10) {
+    const old = leftBehind(mine, Date.now())
+    if (!old) throw new HttpError(429, 'Too many files being sent at once')
+    uploads.delete(old.id)
+    void fs.rm(old.tmp, { force: true }).catch(() => undefined)
+  }
   await fs.mkdir(UPLOAD_DIR, { recursive: true })
   const id = randomUUID()
   const tmp = path.join(UPLOAD_DIR, `part-${id}`)
@@ -638,6 +643,7 @@ export async function finishUpload(req: AuthedRequest, res: Response): Promise<v
   const me = viewer(req)
   const u = ownUpload(req)
   if (!piecesComplete(u)) throw new HttpError(409, 'The file did not arrive completely. Please send it again.')
+  u.lastAt = Date.now() // being sent now: not one left behind
   // Still in the chat? (someone may have left or been removed since the upload started)
   const m = await membership(u.conversationId, me.id).catch(async (e) => { uploads.delete(u.id); await fs.rm(u.tmp, { force: true }); throw e })
   rateLimitSend(me.id)

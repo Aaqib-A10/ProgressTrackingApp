@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { app, prisma, auth, seedWorld, type SeededWorld } from './helpers'
+import { app, prisma, auth, seedWorld, type SeededWorld, phonePhoto, wholeBody } from './helpers'
 import { setCompanyFlag, resetFlagCache } from '../lib/flags'
 import { HOME_COMPANY_ID } from '../lib/company'
 import { FILES_DIR, purgeOldTrash } from '../lib/pm/files'
@@ -178,6 +178,19 @@ describe('project files', () => {
     // Still nothing for an outsider, with or without the version.
     await request(app).get(v.body.file.previewUrl).set(...auth(w.leadgenLead)).expect(404)
   })
+
+  it('a photo is downloaded exactly as it was uploaded; the page shows a small copy of it', async () => {
+    const photo = await phonePhoto()
+    const up = await upload(w.itadMember, 'site.jpg', undefined, photo).expect(201)
+    const small = await request(app).get(`/api/projects/files/${up.body.file.id}/download?inline=1&w=480`).set(...auth(w.inventoryMember)).buffer(true).parse(wholeBody as never).expect(200)
+    expect(small.headers['content-type']).toContain('image/webp')
+    expect((small.body as Buffer).length).toBeLessThan(photo.length / 5)
+    for (const q of ['', '?w=480', '?inline=1']) {
+      const saved = await request(app).get(`/api/projects/files/${up.body.file.id}/download${q}`).set(...auth(w.inventoryMember)).buffer(true).parse(wholeBody as never).expect(200)
+      expect(saved.headers['content-disposition'], q).toMatch(/^(attachment|inline); filename="site\.jpg"/)
+      expect(Buffer.compare(saved.body as Buffer, photo), q).toBe(0)
+    }
+  }, 60_000)
 
   it('a heavy video gets a light copy to look at; the video itself stays as it is', async () => {
     // A small video has none: the page plays the video itself.

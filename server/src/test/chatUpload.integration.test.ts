@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
-import { app, auth, prisma, seedWorld, type SeededWorld } from './helpers'
+import { app, auth, prisma, seedWorld, type SeededWorld, phonePhoto, wholeBody } from './helpers'
 import { ffmpeg, lightsDone } from '../lib/videoLight'
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
@@ -94,6 +94,35 @@ describe('pieces sent several at once, and small previews of pictures', () => {
     expect(Buffer.compare(dl.body as Buffer, data)).toBe(0)
   })
 
+  it('ten files left behind do not stop the next one: the one quiet the longest makes room', async () => {
+    const start = () => request(app).post(`/api/chat/conversations/${convId}/uploads`).set(...auth(w.itadMember)).send({ name: 'left.jpg', mime: 'image/jpeg', size: 4 })
+    const ids: string[] = []
+    for (let i = 0; i < 10; i++) { const s = await start(); if (s.status === 201) ids.push(s.body.uploadId) }
+    await start().expect(429) // all of them just began
+    await put(ids[0], 0, 0, Buffer.from('abcd')).expect(200) // all here, not sent
+    const real = Date.now
+    Date.now = () => real() + 40_000
+    try { ids.push((await start().expect(201)).body.uploadId) } finally { Date.now = real }
+    await request(app).post(`/api/chat/uploads/${ids[0]}/finish`).set(...auth(w.itadMember)).send({}).expect(404) // that one made room
+    for (const id of ids.slice(1)) await request(app).delete(`/api/chat/uploads/${id}`).set(...auth(w.itadMember)).expect(204)
+  })
+
+  it('a photo of a phone is downloaded exactly as it was sent; the chat shows a small copy of it', async () => {
+    const photo = await phonePhoto()
+    const s = await request(app).post(`/api/chat/conversations/${convId}/uploads`).set(...auth(w.itadMember)).send({ name: 'site.jpg', mime: 'image/jpeg', size: photo.length }).expect(201)
+    const half = Math.ceil(photo.length / 2)
+    await Promise.all([put(s.body.uploadId, half, 1, photo.subarray(half)).expect(200), put(s.body.uploadId, 0, 0, photo.subarray(0, half)).expect(200)])
+    const f = await request(app).post(`/api/chat/uploads/${s.body.uploadId}/finish`).set(...auth(w.itadMember)).send({}).expect(201)
+    const small = await request(app).get(`${f.body.message.file.url}?inline=1&w=480`).set(...auth(w.itadLead)).buffer(true).parse(wholeBody as never).expect(200)
+    expect(small.headers['content-type']).toContain('image/webp')
+    expect((small.body as Buffer).length).toBeLessThan(photo.length / 5)
+    for (const q of ['', '?w=480', '?inline=1']) {
+      const saved = await request(app).get(`${f.body.message.file.url}${q}`).set(...auth(w.itadLead)).buffer(true).parse(wholeBody as never).expect(200)
+      expect(saved.headers['content-disposition'], q).toMatch(/^(attachment|inline); filename="site\.jpg"/)
+      expect(Buffer.compare(saved.body as Buffer, photo), q).toBe(0)
+    }
+  }, 60_000)
+
   it('a picture asked with a width comes back as a small webp, made once; other widths and files are sent as they are', async () => {
     const sharp = (await import('sharp')).default
     const png = await sharp({ create: { width: 1600, height: 1000, channels: 3, background: { r: 200, g: 40, b: 90 } } }).png().toBuffer()
@@ -103,6 +132,7 @@ describe('pieces sent several at once, and small previews of pictures', () => {
     const url = f.body.message.file.url
     const small = await request(app).get(`${url}?inline=1&w=160`).set(...auth(w.itadLead)).buffer(true).parse(bin).expect(200)
     expect(small.headers['content-type']).toContain('image/webp')
+    expect(small.headers['content-disposition']).toContain('filename="photo (small copy for viewing).webp"') // saved all the same, its name says what it is
     const meta = await sharp(small.body as Buffer).metadata()
     expect(meta.width).toBe(160)
     expect((small.body as Buffer).length).toBeLessThan(png.length)

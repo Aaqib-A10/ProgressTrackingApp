@@ -60,3 +60,16 @@ export async function seedWorld(): Promise<SeededWorld> {
     inventoryMember: pick(inventoryMember),
   }
 }
+
+/** A photo as a phone makes it: a few megabytes, turned by a note in the file (EXIF), so any copy of it is told apart. */
+export async function phonePhoto(): Promise<Buffer> {
+  const sharp = (await import('sharp')).default
+  return sharp({ create: { width: 2400, height: 1800, channels: 3, background: { r: 120, g: 140, b: 90 }, noise: { type: 'gaussian', mean: 128, sigma: 30 } } }).jpeg({ quality: 95 }).withMetadata({ orientation: 6 }).toBuffer()
+}
+
+/** For supertest's `.buffer(true).parse(...)`: the body as it came. */
+export function wholeBody(r: NodeJS.ReadableStream, cb: (e: Error | null, b: Buffer) => void): void {
+  const c: Buffer[] = []
+  r.on('data', (d: Buffer) => c.push(d))
+  r.on('end', () => cb(null, Buffer.concat(c)))
+}

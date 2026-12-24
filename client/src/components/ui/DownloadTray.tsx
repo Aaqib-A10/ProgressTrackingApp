@@ -1,16 +1,19 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { Check, Download as DownloadIcon, RotateCw, TriangleAlert, X } from 'lucide-react'
 import { closeDownload, downloads, retryDownload, watchDownloads, watchFileLinks } from '../../lib/fastDownload'
+import { watchPictures } from '../../lib/originalPictures'
 import { cn } from '../../lib/cn'
 
 const size = (n: number) => (n >= 1024 * 1024 * 1024 ? `${(n / 1024 / 1024 / 1024).toFixed(2)} GB` : n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(n >= 100 * 1024 * 1024 ? 0 : 1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
 /**
  * Files on their way down (lib/fastDownload.ts): a small list at the top of the screen (clear of the chat's message
- * box) with each one's name, how far it is and how fast, an X to stop it and, when it failed, a way to try again. It also makes every "download" link of the app use the fast way.
+ * box) with each one's name, how far it is and how fast, an X to stop it and, when it failed, a way to try again. It also makes every "download" link of the app use the fast way,
+ * and a picture saved with a right click the picture itself (lib/originalPictures.ts).
  */
 export function DownloadTray() {
   useEffect(() => watchFileLinks(), [])
+  useEffect(() => watchPictures(), [])
   const list = useSyncExternalStore(watchDownloads, downloads)
   if (!list.length) return null
   return (

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { FullPicture } from './FullPicture'
 import { SmartVideo } from './SmartVideo'
 
 export interface MediaItem {
@@ -50,9 +51,9 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
       </div>
       <div className={cn('relative flex min-h-0 flex-1 p-4', zoom ? 'overflow-auto' : 'items-center justify-center overflow-hidden')} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
         {item.kind === 'image' ? (
-          <img
+          <FullPicture
             src={`${item.href}?inline=1`}
-            alt={item.name}
+            name={item.name}
             onClick={() => setZoom((z) => !z)}
             className={cn('select-none rounded', zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain')}
           />

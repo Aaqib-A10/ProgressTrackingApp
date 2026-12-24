@@ -4,13 +4,15 @@ import { isNativeApp } from '../mobile/native'
 /**
  * Fetching a file faster. A browser saves a file, and plays a video, over one connection, and on the live site several
  * connections together carry more than one (six at once each came as fast as one alone, 22 Dec 2026; uploads measured
- * four times faster on four, 21 Dec). So a file is fetched as parts of 4 MB, four at a time (each asks the server for
+ * four times faster on four, 21 Dec). So a file is fetched as parts of up to 4 MB, four at a time (each asks the server for
  * its own bytes), put together here and handed to the browser to save, or to the video player to play. These share
  * their four connections with uploads (lib/pieces.ts), and take them one part at a time, so an upload or another
  * download started meanwhile gets its turn. A file that cannot be had this way is left to the browser's own download.
  */
 
 const PART = 4 * 1024 * 1024
+/** A part is not made smaller than this. */
+const SMALLEST = 256 * 1024
 /** The first piece asked for: small, so what the file is comes back at once. */
 const START = 256 * 1024
 /** Bigger than this is left to the browser (the whole file is held here until it is saved). */
@@ -136,7 +138,7 @@ export function originalOf(shown: string): string {
 export interface Fetched { blob: Blob; name: string | null; total: number }
 
 /**
- * The whole file at `href`, fetched as a small start and then parts of 4 MB, four at a time, and put together. `onBytes` is told how many
+ * The whole file at `href`, fetched as a small start and then parts of up to 4 MB, four at a time, and put together. `onBytes` is told how many
  * bytes came (less than nothing when a part is asked again). Throws TooBig when the file is larger than `most`,
  * NotInParts when it cannot be had this way, Refused when the server says no.
  */
@@ -242,17 +244,19 @@ export async function fetchInParts(href: string, o: {
     // The server sent the whole file in one answer (it does not give parts of this one).
     if (!m.ranged) return { blob: new Blob([head], { type: m.type }), name: m.name, total: head.size }
     const total = m.total!
-    // What is left after the start, in parts of 4 MB.
+    // What is left after the start, in parts of 4 MB at most, shared out evenly: with parts of a fixed size a photo of
+    // 6 MB kept only two of the four connections busy and took three times as long (24 Dec 2026).
     const rest = Math.max(0, total - head.size)
-    const count = Math.ceil(rest / PART)
+    const size = Math.max(SMALLEST, Math.ceil(rest / (4 * Math.max(1, Math.ceil(rest / (4 * PART))))))
+    const count = Math.ceil(rest / size)
     const parts: Blob[] = [head]
     // Up to four hands each take the next part, one at a time, so whoever else waits for a connection gets a turn.
     let next = 0
     const hand = async () => {
       while (next < count) {
         const i = next++
-        const from = head.size + i * PART
-        parts[i + 1] = await patiently(() => part(from, Math.min(total, from + PART) - 1, total))
+        const from = head.size + i * size
+        parts[i + 1] = await patiently(() => part(from, Math.min(total, from + size) - 1, total))
       }
     }
     const hands = Array.from({ length: Math.min(4, count) }, hand)

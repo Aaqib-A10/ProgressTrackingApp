@@ -57,6 +57,17 @@ export async function takePiece(u: PieceUpload, query: Record<string, unknown>, 
   return u.received
 }
 
+/**
+ * A person may have ten unfinished files at once. Photos of the chat go up before Send (24 Dec 2026), so a page that was
+ * closed can leave some here; when all ten places are taken, the one that has been quiet the longest makes room: one
+ * that is all here but was not sent for half a minute (the app sends it again if it is still wanted), or one that got
+ * nothing for five minutes. Null when all of them are really on their way.
+ */
+export function leftBehind<T extends PieceUpload>(mine: T[], now: number): T | null {
+  const old = mine.filter((u) => now - u.lastAt > (u.received === u.size ? 30_000 : 5 * 60_000))
+  return old.sort((a, b) => a.lastAt - b.lastAt)[0] ?? null
+}
+
 /** Every byte of the file arrived, once: in order, or as pieces that fit together with no gap and no overlap. */
 export function piecesComplete(u: PieceUpload): boolean {
   if (u.received !== u.size) return false

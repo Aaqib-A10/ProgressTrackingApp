@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
-import { app, prisma, auth, seedWorld, type SeededWorld } from './helpers'
+import { app, prisma, auth, seedWorld, type SeededWorld, phonePhoto, wholeBody } from './helpers'
 import { runDeadlineTick, isQuietHours } from '../lib/pm/deadlines'
 import { resetPresence } from '../lib/pm/presence'
 
@@ -395,6 +395,20 @@ describe('start / end dates, attachments and reviews', () => {
     const d = await request(app).get(`/api/projects/tasks/${t.body.task.code}`).set(...auth(w.itadMember)).expect(200)
     expect(d.body.task.attachments[0].originalName).toBe('brief.pdf')
   })
+
+  it('a photo on a task is downloaded exactly as it was uploaded; the page shows a small copy of it', async () => {
+    const photo = await phonePhoto()
+    const t = await request(app).post('/api/projects/RTI/tasks').set(...auth(w.itadMember)).send({ title: 'With a photo' }).expect(201)
+    const up = await request(app).post(`/api/projects/tasks/${t.body.task.code}/attachments?name=site.jpg`).set(...auth(w.itadMember)).set('Content-Type', 'image/jpeg').send(photo).expect(201)
+    const small = await request(app).get(`/api/projects/attachments/${up.body.attachment.id}/download?inline=1&w=480`).set(...auth(w.itadLead)).buffer(true).parse(wholeBody as never).expect(200)
+    expect(small.headers['content-type']).toContain('image/webp')
+    expect((small.body as Buffer).length).toBeLessThan(photo.length / 5)
+    for (const q of ['', '?w=480', '?inline=1']) {
+      const saved = await request(app).get(`/api/projects/attachments/${up.body.attachment.id}/download${q}`).set(...auth(w.itadLead)).buffer(true).parse(wholeBody as never).expect(200)
+      expect(saved.headers['content-disposition'], q).toMatch(/^(attachment|inline); filename="site\.jpg"/)
+      expect(Buffer.compare(saved.body as Buffer, photo), q).toBe(0)
+    }
+  }, 60_000)
 
   it('a comment carries files (a pasted screenshot, a PDF): its own, once; a picture opens in the page', async () => {
     const t = await request(app).post('/api/projects/RTI/tasks').set(...auth(w.itadMember)).send({ title: 'Comment with a screenshot' }).expect(201)

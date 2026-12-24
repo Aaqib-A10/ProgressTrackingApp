@@ -68,9 +68,10 @@ export function answeredAsSomeoneElse(res: Response, path: string): boolean {
 }
 const ACCOUNT_CHANGED = 'The signed-in account changed in another tab. Reloading.'
 
-async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {
+async function request<T>(method: string, path: string, body?: JsonBody, keepalive?: boolean): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
+    keepalive,
     headers: {
       'Content-Type': 'application/json',
       // Spoof-resistant device signal for the attendance laptop-only gate — set on
@@ -157,6 +158,7 @@ export const api = {
   post: <T = unknown>(path: string, body?: JsonBody) => request<T>('POST', path, body),
   put: <T = unknown>(path: string, body?: JsonBody) => request<T>('PUT', path, body),
   patch: <T = unknown>(path: string, body?: JsonBody) => request<T>('PATCH', path, body),
-  del: <T = unknown>(path: string) => request<T>('DELETE', path),
+  /** `evenIfLeft`: it still arrives when the page is being closed. */
+  del: <T = unknown>(path: string, evenIfLeft?: boolean) => request<T>('DELETE', path, undefined, evenIfLeft),
   postRaw: <T = unknown>(path: string, body: BodyInit, contentType?: string, onBytes?: (sent: number) => void) => requestRaw<T>(path, body, contentType, onBytes),
 }

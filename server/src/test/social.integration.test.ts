@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import type { Role } from '@prisma/client'
-import { app, prisma, auth, seedWorld, type SeededWorld } from './helpers'
+import { app, prisma, auth, seedWorld, type SeededWorld, phonePhoto, wholeBody } from './helpers'
 import { hashPassword } from '../lib/auth'
 import { setCompanyFlag, resetFlagCache } from '../lib/flags'
 import { HOME_COMPANY_ID } from '../lib/company'
@@ -667,6 +667,23 @@ describe('a clean start: a brand is a social project only once someone starts it
     // Started once: the name is taken now.
     await post(sam, '/api/social/projects', { name: 'Old Brand' }).expect(409)
   })
+})
+
+describe('the picture of a post', () => {
+  it('is downloaded exactly as it was uploaded; the page shows a small copy of it', async () => {
+    const photo = await phonePhoto()
+    const id = (await post(sam, `/api/social/projects/${S}/posts`, { title: 'With a photo', accountIds: [insta] }).expect(201)).body.post.id as string
+    const up = await request(app).post(`/api/social/posts/${id}/assets?name=site.jpg`).set(...auth(sam)).set('Content-Type', 'image/jpeg').send(photo).expect(201)
+    const asset = up.body.post.assets.find((a: { name: string }) => a.name === 'site.jpg') as { id: string }
+    const small = await get(lead, `/api/social/assets/${asset.id}/file?inline=1&w=480`).buffer(true).parse(wholeBody as never).expect(200)
+    expect(small.headers['content-type']).toContain('image/webp')
+    expect((small.body as Buffer).length).toBeLessThan(photo.length / 5)
+    for (const q of ['', '?w=480', '?inline=1']) {
+      const saved = await get(lead, `/api/social/assets/${asset.id}/file${q}`).buffer(true).parse(wholeBody as never).expect(200)
+      expect(saved.headers['content-disposition'], q).toMatch(/^(attachment|inline); filename="site\.jpg"/)
+      expect(Buffer.compare(saved.body as Buffer, photo), q).toBe(0)
+    }
+  }, 60_000)
 })
 
 describe('the video of a post', () => {
