@@ -688,6 +688,10 @@ describe('the video of a post', () => {
     expect(light.headers['content-type']).toContain('video/mp4')
     expect(light.headers['cache-control']).toBe('private, max-age=604800')
     expect(Number(light.headers['content-length'])).toBeLessThan(bytes.length * 0.5)
+    // A teammate's download is the video as it was uploaded, byte for byte.
+    const saved = await get(lead, `/api/social/assets/${asset.id}/file`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))) }).expect(200)
+    expect(saved.headers['content-disposition']).toMatch(/^attachment; filename="promo\.mp4"/)
+    expect(Buffer.compare(saved.body as Buffer, bytes)).toBe(0)
     // The frame has the size of the video itself, not of the light copy.
     const frame = await get(sam, `${url}&frame=2.5`).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))) }).expect(200)
     expect(frame.headers['content-type']).toContain('image/jpeg')

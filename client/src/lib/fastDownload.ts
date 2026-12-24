@@ -125,6 +125,14 @@ export function isFileLink(href: string): boolean {
   } catch { return false }
 }
 
+/** The address that saves a stored file as it was uploaded, from the one that shows it in the page (its light copy too). */
+export function originalOf(shown: string): string {
+  const u = new URL(shown, window.location.href)
+  for (const k of ['inline', 'light', 'v', 'w', 'frame']) u.searchParams.delete(k)
+  u.hash = ''
+  return u.href
+}
+
 export interface Fetched { blob: Blob; name: string | null; total: number }
 
 /**

@@ -548,7 +548,7 @@ function VideoTool({ post, asset, onClose, onChanged }: { post: PostDetail; asse
       <div className="space-y-2">
         {failed
           ? <p className="rounded-btn border border-line bg-slate-50 px-3 py-8 text-center text-body-md text-ink-muted">This browser cannot play the file (a .mov often plays only in Safari). It still goes out as it is; upload a picture as its cover.</p>
-          : <div className="relative"><SmartVideo videoRef={video} src={itself} crossOrigin="use-credentials" preload="metadata" label={asset.name} onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" /></div>}
+          : <div className="relative"><SmartVideo videoRef={video} src={itself} download={false} crossOrigin="use-credentials" preload="metadata" label={asset.name} onError={() => setFailed(true)} className="max-h-[440px] w-full rounded-btn bg-slate-950" /></div>}
         <p className="text-[11.5px] tabular-nums text-ink-muted">{sizeOf(asset)}</p>
         <p className="text-body-sm text-ink-muted">Stop the video where it looks best, then use that frame as the cover.</p>
       </div>

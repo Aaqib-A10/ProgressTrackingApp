@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Response } from 'express'
+import { contentDisposition } from './contentDisposition'
 
 /**
  * A light copy of a video, for looking at it in the page. A video as it comes from the editor is often 8 to 10 Mbit a
@@ -202,7 +203,8 @@ export async function sendLight(query: Record<string, unknown>, res: Response, f
   res.setHeader('Content-Type', 'video/mp4')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cache-Control', keep)
-  res.setHeader('Content-Disposition', 'inline')
+  // Whatever saves this answer all the same (a download program that takes what plays) gets a name that says what it is.
+  res.setHeader('Content-Disposition', contentDisposition('inline', `${path.basename(name, path.extname(name))} (small copy for viewing).mp4`))
   await new Promise<void>((done) => res.sendFile(at, (err) => { if (err && !res.headersSent) res.status(404).end(); done() }))
   return true
 }

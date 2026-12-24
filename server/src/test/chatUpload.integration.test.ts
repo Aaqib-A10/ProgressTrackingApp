@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import { app, auth, prisma, seedWorld, type SeededWorld } from './helpers'
+import { ffmpeg, lightsDone } from '../lib/videoLight'
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 let w: SeededWorld
 let convId = ''
@@ -32,6 +37,27 @@ describe('sending big files in pieces', () => {
     expect(dl.headers['content-disposition']).toMatch(/^inline/)
     expect(Buffer.compare(dl.body as Buffer, data)).toBe(0)
   })
+
+  it('a heavy video plays as a small copy, and the others download exactly what was sent', async () => {
+    const bin = await ffmpeg()
+    if (!bin) return // no ffmpeg on this machine: there are no small copies
+    const made = path.join(os.tmpdir(), `metriq-chat-${process.pid}.mp4`)
+    await new Promise<void>((done, fail) => execFile(bin, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=duration=5:size=1280x720:rate=30', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '9M', '-minrate', '9M', '-maxrate', '9M', '-bufsize', '9M', '-x264-params', 'nal-hrd=cbr', '-pix_fmt', 'yuv420p', made], (e) => (e ? fail(e) : done())))
+    const data = await fs.readFile(made)
+    await fs.rm(made, { force: true })
+    expect(data.length).toBeGreaterThan(4 * 1024 * 1024)
+    const s = await request(app).post(`/api/chat/conversations/${convId}/uploads`).set(...auth(w.itadMember)).send({ name: 'site visit.mp4', mime: 'video/mp4', size: data.length }).expect(201)
+    const half = Math.floor(data.length / 2)
+    for (const [i, part] of [data.subarray(0, half), data.subarray(half)].entries()) await request(app).post(`/api/chat/uploads/${s.body.uploadId}/piece?index=${i}`).set(...auth(w.itadMember)).set('Content-Type', 'application/octet-stream').send(part).expect(200)
+    const url = (await request(app).post(`/api/chat/uploads/${s.body.uploadId}/finish`).set(...auth(w.itadMember)).send({}).expect(201)).body.message.file.url as string
+    await lightsDone()
+    const light = await request(app).head(`${url}?inline=1&light=1`).set(...auth(w.itadLead)).expect(200)
+    expect(Number(light.headers['content-length'])).toBeLessThan(data.length * 0.5)
+    expect(light.headers['content-disposition']).toContain('site visit (small copy for viewing).mp4')
+    const saved = await request(app).get(url).set(...auth(w.itadLead)).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))) }).expect(200)
+    expect(saved.headers['content-disposition']).toMatch(/^attachment; filename="site visit\.mp4"/)
+    expect(Buffer.compare(saved.body as Buffer, data)).toBe(0)
+  }, 120_000)
 
   it('refuses blocked types, files over 500 MB, and outsiders', async () => {
     await request(app).post(`/api/chat/conversations/${convId}/uploads`).set(...auth(w.itadMember)).send({ name: 'x.exe', size: 10 }).expect(415)

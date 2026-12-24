@@ -57,7 +57,7 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
             className={cn('select-none rounded', zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain')}
           />
         ) : (
-          <SmartVideo src={`${item.href}?inline=1`} autoPlay label={item.name} className="max-h-full max-w-full rounded bg-black" />
+          <SmartVideo src={`${item.href}?inline=1`} autoPlay download={false} label={item.name} className="max-h-full max-w-full rounded bg-black" />
         )}
       </div>
     </div>,

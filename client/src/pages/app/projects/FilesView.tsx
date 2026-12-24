@@ -575,7 +575,7 @@ export function PreviewDialog({ file, onClose }: { file: PmFileItem; onClose: ()
         // Plays as it arrives: the browser asks for the parts it needs, so nothing is downloaded first.
         ? noPlay
           ? <p className="py-10 text-center text-body-md text-ink-muted">This browser cannot play this video. Download it to watch it.</p>
-          : <div className="relative flex min-h-40 justify-center"><SmartVideo src={src} autoPlay preload="auto" label={file.name} onError={() => setNoPlay(true)} className="max-h-[70vh] max-w-full rounded-lg bg-slate-950" /></div>
+          : <div className="relative flex min-h-40 justify-center"><SmartVideo src={src} autoPlay download={false} preload="auto" label={file.name} onError={() => setNoPlay(true)} className="max-h-[70vh] max-w-full rounded-lg bg-slate-950" /></div>
         : image
         ? <img src={src} alt={file.name} className="mx-auto max-h-[70vh] max-w-full rounded-lg object-contain" />
         : <iframe src={src} title={file.name} className="h-[70vh] w-full rounded-lg border border-line" />}

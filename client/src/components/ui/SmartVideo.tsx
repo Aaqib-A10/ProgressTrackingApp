@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
-import { fetchInParts } from '../../lib/fastDownload'
+import { Download } from 'lucide-react'
+import { fetchInParts, originalOf, saveFile } from '../../lib/fastDownload'
 import { cn } from '../../lib/cn'
 
 /** A video held here whole to be played: larger ones keep playing as they arrive. */
@@ -58,8 +59,13 @@ function ahead(v: HTMLVideoElement): number {
  * player, and then plays from where it was, with nothing more to wait for. A video too large for that (over 300 MB,
  * or more than 75 seconds away) goes on playing as it arrives, and so does one the person asks to. The element this
  * is put in must be positioned (`relative`): the progress and the quality switch are laid over it.
+ *
+ * Saving it always gives the video as it was uploaded. The browser's own ways (Download in the player's menu, "Save
+ * video as" on a right click) save what plays, which is mostly the light copy (24 Dec 2026: "the quality goes down when
+ * someone downloads it"), so the first is taken out and the second is not offered while the light copy plays; the
+ * Download button does it instead: the one in the corner, or that of the window it is in (then `download={false}`).
  */
-export function SmartVideo({ src, className, autoPlay, onError, label, light, videoRef, ...rest }: {
+export function SmartVideo({ src, className, autoPlay, onError, label, light, download = true, videoRef, ...rest }: {
   src: string
   className?: string
   autoPlay?: boolean
@@ -70,6 +76,8 @@ export function SmartVideo({ src, className, autoPlay, onError, label, light, vi
   crossOrigin?: 'anonymous' | 'use-credentials'
   /** Play the light copy when there is one. By default for a video looked at in the page (`inline=1` in its address). */
   light?: boolean
+  /** A Download button in the corner; false where the window around the player already has one in sight. */
+  download?: boolean
   /** The player itself, for whoever needs it (to take a frame). */
   videoRef?: MutableRefObject<HTMLVideoElement | null>
 }) {
@@ -106,6 +114,13 @@ export function SmartVideo({ src, className, autoPlay, onError, label, light, vi
     const t = window.setTimeout(() => setNoFull(false), 5000)
     return () => window.clearTimeout(t)
   }, [noFull])
+  // A right click while the light copy plays: where to save the video from, said for a moment.
+  const [saveHint, setSaveHint] = useState(false)
+  useEffect(() => {
+    if (!saveHint) return
+    const t = window.setTimeout(() => setSaveHint(false), 5000)
+    return () => window.clearTimeout(t)
+  }, [saveHint])
 
   // Another video: start over.
   useEffect(() => {
@@ -249,6 +264,8 @@ export function SmartVideo({ src, className, autoPlay, onError, label, light, vi
         {...rest}
         src={mode === 'held' ? held ?? undefined : mode === 'fetching' ? undefined : addr}
         controls={mode !== 'fetching'}
+        controlsList="nodownload"
+        onContextMenu={(e) => { if (quality === 'light') { e.preventDefault(); setSaveHint(true) } }}
         playsInline
         onLoadedMetadata={onLoaded}
         onError={() => {
@@ -275,13 +292,19 @@ export function SmartVideo({ src, className, autoPlay, onError, label, light, vi
         style={mode === 'fetching' ? box : undefined}
         aria-label={label}
       />
-      {lightable && lightIs === 'ok' && mode !== 'fetching' && (
-        <div role="group" aria-label="Video quality" className="keep-palette absolute left-2 top-2 z-10 flex gap-0.5 rounded-full bg-slate-900/75 p-0.5 text-[11px] font-medium text-white/80 opacity-80 shadow-xs transition-opacity hover:opacity-100 focus-within:opacity-100">
-          {(['light', 'full'] as const).map((q) => (
-            <button key={q} type="button" aria-pressed={quality === q} onClick={() => pick(q)}
-              title={q === 'light' ? 'A light copy of the video: it plays without stopping. The video itself is not changed.' : 'The video as it was uploaded. It may stop to load on a slow connection.'}
-              className={cn('rounded-full px-2 py-0.5', quality === q ? 'bg-white text-slate-900' : 'hover:text-white')}>{q === 'light' ? 'Light' : 'Full'}</button>
-          ))}
+      {mode !== 'fetching' && (download || (lightable && lightIs === 'ok')) && (
+        <div className="keep-palette absolute left-2 top-2 z-10 flex items-center gap-1 text-[11px] font-medium text-white/80 opacity-80 transition-opacity hover:opacity-100 focus-within:opacity-100">
+          {lightable && lightIs === 'ok' && (
+            <div role="group" aria-label="Video quality" className="flex gap-0.5 rounded-full bg-slate-900/75 p-0.5 shadow-xs">
+              {(['light', 'full'] as const).map((q) => (
+                <button key={q} type="button" aria-pressed={quality === q} onClick={() => pick(q)}
+                  title={q === 'light' ? 'A light copy of the video: it plays without stopping. The video itself is not changed.' : 'The video as it was uploaded. It may stop to load on a slow connection.'}
+                  className={cn('rounded-full px-2 py-0.5', quality === q ? 'bg-white text-slate-900' : 'hover:text-white')}>{q === 'light' ? 'Light' : 'Full'}</button>
+              ))}
+            </div>
+          )}
+          {download && <button type="button" onClick={() => void saveFile(originalOf(src), label)} title="Download the video as it was uploaded, in its full quality"
+            className="flex items-center gap-1 rounded-full bg-slate-900/75 px-2 py-1 shadow-xs hover:text-white"><Download size={12} /> Download</button>}
         </div>
       )}
       {fullBad && quality === 'full' && mode === 'direct' && (lightIs === 'wait' || lightIs === 'unknown') && lightable && (
@@ -291,6 +314,9 @@ export function SmartVideo({ src, className, autoPlay, onError, label, light, vi
       )}
       {noFull && quality === 'light' && (
         <p role="status" className="keep-palette pointer-events-none absolute left-2 top-10 z-10 max-w-xs rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-[11.5px] text-white shadow-xs">The full video would not play here. This is the light copy.</p>
+      )}
+      {saveHint && quality === 'light' && mode !== 'fetching' && !noFull && (
+        <p role="status" className="keep-palette pointer-events-none absolute left-2 top-10 z-10 max-w-xs rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-[11.5px] text-white shadow-xs">To save this video press Download: it gives the video in its full quality.</p>
       )}
       {mode === 'fetching' && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">

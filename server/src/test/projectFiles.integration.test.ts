@@ -210,7 +210,8 @@ describe('project files', () => {
     await lightsDone()
     const light = await request(app).get(url).set(...auth(w.inventoryMember)).expect(200)
     expect(light.headers['content-type']).toContain('video/mp4')
-    expect(light.headers['content-disposition']).toBe('inline')
+    // Saved all the same, its name says that it is not the video itself.
+    expect(light.headers['content-disposition']).toBe(`inline; filename="Promo (small copy for viewing).mp4"; filename*=UTF-8''Promo%20(small%20copy%20for%20viewing).mp4`)
     expect(light.headers['cache-control']).toBe('private, max-age=2592000, immutable')
     const size = Number(light.headers['content-length'])
     expect(size).toBeGreaterThan(10_000)
@@ -224,6 +225,12 @@ describe('project files', () => {
     expect(Number(full.headers['content-length'])).toBe(heavy.length)
     const down = await request(app).head(`/api/projects/files/${up.body.file.id}/download`).set(...auth(w.inventoryMember)).expect(200)
     expect(Number(down.headers['content-length'])).toBe(heavy.length)
+    // Someone else's download is the very same file, byte for byte, under its own name; "light" does not count there.
+    for (const q of ['', '?light=1']) {
+      const saved = await request(app).get(`/api/projects/files/${up.body.file.id}/download${q}`).set(...auth(w.inventoryMember)).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))) }).expect(200)
+      expect(saved.headers['content-disposition']).toMatch(/^attachment; filename="Promo\.mp4"/)
+      expect(Buffer.compare(saved.body as Buffer, heavy)).toBe(0)
+    }
     // Nothing for an outsider.
     await request(app).get(url).set(...auth(w.leadgenLead)).expect(404)
     // The copy is kept next to the video and goes with it.
